@@ -243,6 +243,15 @@ export function SmartImportModal({
       });
       return;
     }
+    const unreviewed = items.flatMap((it, i) => (approved.includes(it) && it.needs_answer_review ? [i + 1] : []));
+    if (unreviewed.length > 0) {
+      const shownList = unreviewed.slice(0, 5).join(", ") + (unreviewed.length > 5 ? "..." : "");
+      showAlert(
+        `Còn ${unreviewed.length} câu chưa xác nhận đáp án đúng (câu ${shownList}). Hãy bấm A/B/C/D để chọn, hoặc bỏ tick câu đó.`,
+        { type: "warning", durationMs: 6000 },
+      );
+      return;
+    }
     if (createNewSubject && !newSubName.trim()) {
       showAlert("Vui lòng nhập tên môn học mới.", { type: "warning" });
       return;
@@ -932,7 +941,7 @@ export function SmartImportModal({
                   </label>
                   <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                     {q.needs_answer_review ? (
-                      <span className="badge badge-orange">Kiểm tra đáp án</span>
+                      <span className="badge badge-orange">Chưa xác nhận đáp án</span>
                     ) : null}
                     {q.needs_image && !q.image_url ? (
                       <span className="badge badge-pink">Thiếu ảnh</span>

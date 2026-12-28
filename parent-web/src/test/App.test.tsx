@@ -155,11 +155,11 @@ function setupFetchMock(authenticated: boolean) {
             prompt: "Thiết bị nào dùng để gõ văn bản?",
             options: ["Bàn phím", "Loa", "Màn hình", "Chuột"],
             answer_index: 0,
+            needs_answer_review: true,
             explain: "Bàn phím dùng để nhập chữ và số.",
             tts_text: null,
             image_url: null,
             needs_image: false,
-            needs_answer_review: true,
             confidence: "low",
           },
         ],
@@ -477,6 +477,12 @@ describe("PIPO KidTV Parent Web PWA", () => {
     expect(await screen.findByText("Duyệt câu hỏi trước khi lưu")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Thiết bị nào dùng để gõ văn bản?")).toBeInTheDocument();
 
+    // An answer nobody confirmed must not reach the bank.
+    await user.click(screen.getByRole("button", { name: /Lưu 1 câu vào kho/ }));
+    expect(await screen.findByText(/Còn 1 câu chưa xác nhận đáp án đúng \(câu 1\)/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/smart-import/commit"))).toBe(false);
+
+    await user.click(screen.getByTitle("Đặt A là đáp án đúng"));
     await user.click(screen.getByRole("button", { name: /Lưu 1 câu vào kho/ }));
 
     await waitFor(() => {
