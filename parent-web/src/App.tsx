@@ -4,6 +4,9 @@ import { AlertProvider, useAlert } from "./contexts/AlertContext";
 import { api } from "./lib/api";
 import { connectParentWs } from "./lib/ws";
 import type {
+  AiConnection,
+  AiProvider,
+  AiProviderCatalogItem,
   AnalyticsSummary,
   ChildProfile,
   ExamPackSummary,
@@ -53,10 +56,14 @@ function AppContent() {
   const [examPacks, setExamPacks] = useState<ExamPackSummary[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [settings, setSettings] = useState<SystemSettings | null>(null);
+  const [aiConnections, setAiConnections] = useState<AiConnection[]>([]);
+  const [aiCatalog, setAiCatalog] = useState<Record<AiProvider, AiProviderCatalogItem>>(
+    {} as Record<AiProvider, AiProviderCatalogItem>,
+  );
 
   const loadAll = useCallback(async () => {
     try {
-      const [lv, pr, ot, ms, tp, sb, qs, ep, an, st] = await Promise.all([
+      const [lv, pr, ot, ms, tp, sb, qs, ep, an, st, aiRes] = await Promise.all([
         api.getLive(),
         api.listProfiles(),
         api.listOvertime("pending"),
@@ -67,6 +74,7 @@ function AppContent() {
         api.listExamPacks(),
         api.getAnalytics(7),
         api.getSystemSettings(),
+        api.listAiConnections(),
       ]);
       setLive(lv);
       setProfiles(pr.profiles);
@@ -78,6 +86,8 @@ function AppContent() {
       setExamPacks(ep.exam_packs);
       setAnalytics(an);
       setSettings(st);
+      setAiConnections(aiRes.connections);
+      setAiCatalog(aiRes.catalog);
     } catch (err) {
       showAlert(err instanceof Error ? err.message : "Không tải được dữ liệu", { type: "error" });
     }
@@ -207,7 +217,8 @@ function AppContent() {
             questions={questions}
             profiles={profiles}
             examPacks={examPacks}
-            aiConfigured={Boolean(settings?.ai_api_key_set)}
+            aiConnections={aiConnections}
+            aiConfigured={Boolean(settings?.ai_api_key_set) || aiConnections.some((c) => c.enabled)}
             onRefresh={() => void loadAll()}
           />
         ) : null}
@@ -215,6 +226,8 @@ function AppContent() {
           <SystemTab
             analytics={analytics}
             settings={settings}
+            aiConnections={aiConnections}
+            aiCatalog={aiCatalog}
             onRefresh={() => void loadAll()}
             onLoggedOut={() => setAuthenticated(false)}
           />

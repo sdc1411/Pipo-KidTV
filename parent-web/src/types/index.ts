@@ -120,6 +120,46 @@ export interface SmartImportDraftQuestion {
   confidence: "high" | "medium" | "low";
 }
 
+export type AiProvider = "gemini" | "openai" | "claude";
+export type ThinkingLevel = "" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface AiConnection {
+  id: string;
+  name: string;
+  provider: AiProvider;
+  provider_label: string;
+  key_tail: string;
+  key_masked: string;
+  model: string;
+  thinking_level: ThinkingLevel;
+  priority: number;
+  enabled: boolean;
+  last_test_status: string | null;
+  last_tested_at: string | null;
+  created_at: string;
+}
+
+export interface AiProviderCatalogItem {
+  id: AiProvider;
+  label: string;
+  default_model: string;
+  thinking_levels: ThinkingLevel[];
+  suggested_models: string[];
+}
+
+export interface AiUsageSummary {
+  connection_id?: string | null;
+  connection_name?: string;
+  provider?: AiProvider;
+  model?: string;
+  thinking_level?: ThinkingLevel;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number | null;
+  cost_vnd: number | null;
+  fallback_notes?: string[];
+}
+
 export interface SmartImportAnalyzeResponse {
   mode: "tools" | "ai";
   source_type: string;
@@ -134,6 +174,7 @@ export interface SmartImportAnalyzeResponse {
   extracted_images: Record<string, string>;
   warnings: string[];
   questions: SmartImportDraftQuestion[];
+  ai_usage?: AiUsageSummary | null;
 }
 
 export interface OvertimeRequest {
@@ -212,10 +253,11 @@ export interface SystemSettings {
   telegram_chat_ids: string;
   web_push_enabled: boolean;
   web_push_subscribers: number;
-  ai_provider: "gemini" | "openai";
+  ai_provider: AiProvider;
   ai_model: string;
   ai_api_key_set: boolean;
   ai_api_key_masked: string;
+  ai_connections_count?: number;
   tv_apk_version_code: number;
   tv_apk_version_name: string;
   tv_device_ip: string;

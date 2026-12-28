@@ -4,12 +4,11 @@ import json
 import re
 from typing import Any
 
-import httpx
+from app.quiz.ai_providers import AiCallResult, AiProviderError, call_provider_json
 
 
 def _extract_json_array(text: str) -> list[dict[str, Any]]:
     cleaned = text.strip()
-    # Strip markdown code fences if present
     cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\s*```$", "", cleaned)
     try:
@@ -26,18 +25,77 @@ def _extract_json_array(text: str) -> list[dict[str, Any]]:
     return data
 
 
+async def call_with_fallback(
+    *,
+    connections: list[dict[str, Any]],
+    system_prompt: str,
+    user_prompt: str,
+    thinking_level_override: str | None = None,
+    media_bytes: bytes | None = None,
+    media_mime: str | None = None,
+    temperature: float = 0.3,
+    timeout: float = 60.0,
+) -> tuple[AiCallResult, dict[str, Any], list[str]]:
+    if not connections:
+        raise ValueError(
+            "Chưa có kết nối AI nào đang bật. Vui lòng thêm API Key trong mục Hệ thống."
+        )
+
+    skipped: list[str] = []
+    for conn in connections:
+        chosen_level = (
+            thinking_level_override.strip().lower()
+            if thinking_level_override is not None and thinking_level_override.strip() != ""
+            else str(conn.get("thinking_level") or "").strip().lower()
+        )
+        try:
+            res = await call_provider_json(
+                provider=str(conn["provider"]),
+                api_key=str(conn["api_key"]),
+                model=str(conn["model"]),
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                thinking_level=chosen_level,
+                media_bytes=media_bytes,
+                media_mime=media_mime,
+                temperature=temperature,
+                timeout=timeout,
+            )
+            used_conn = {
+                "connection_id": conn.get("id"),
+                "connection_name": conn.get("name") or conn["provider"],
+                "provider": conn["provider"],
+                "model": res.model_used,
+                "thinking_level": chosen_level,
+            }
+            return res, used_conn, skipped
+        except AiProviderError as exc:
+            skipped.append(f"{conn.get('name') or conn['provider']}: {exc}")
+            if not exc.retryable and len(connections) == 1:
+                raise ValueError(str(exc)) from exc
+            continue
+    raise ValueError("Tất cả kết nối AI đều thất bại: " + "; ".join(skipped))
+
+
 async def generate_questions_with_ai(
     *,
-    provider: str,
-    api_key: str,
-    model: str,
     subject_name: str,
     grade_group: str,
     prompt_text: str,
     count: int = 5,
     tts_enabled: bool = False,
-) -> list[dict[str, Any]]:
-    if not api_key:
+    connections: list[dict[str, Any]] | None = None,
+    thinking_level_override: str | None = None,
+    provider: str = "gemini",
+    api_key: str = "",
+    model: str = "gemini-2.5-flash",
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    active_conns = connections if connections is not None else (
+        [{"id": "direct", "name": provider, "provider": provider, "api_key": api_key, "model": model, "thinking_level": ""}]
+        if api_key
+        else []
+    )
+    if not active_conns:
         raise ValueError("Chưa cấu hình AI API Key trong mục Hệ thống.")
 
     system_instruction = (
@@ -52,40 +110,16 @@ async def generate_questions_with_ai(
         f"{'Hãy điền tts_text là từ hoặc câu tiếng Anh ngắn để phát âm.' if tts_enabled else 'Đặt tts_text là null.'}"
     )
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        if provider.lower() == "openai":
-            resp = await client.post(
-                "https://api.openai.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": model or "gpt-4o-mini",
-                    "temperature": 0.6,
-                    "messages": [
-                        {"role": "system", "content": system_instruction},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                },
-            )
-            resp.raise_for_status()
-            content = resp.json()["choices"][0]["message"]["content"]
-        else:
-            gem_model = model or "gemini-2.0-flash"
-            resp = await client.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{gem_model}:generateContent",
-                params={"key": api_key},
-                json={
-                    "systemInstruction": {"parts": [{"text": system_instruction}]},
-                    "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.6,
-                        "responseMimeType": "application/json",
-                    },
-                },
-            )
-            resp.raise_for_status()
-            content = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+    res, used_conn, skipped = await call_with_fallback(
+        connections=active_conns,
+        system_prompt=system_instruction,
+        user_prompt=user_prompt,
+        thinking_level_override=thinking_level_override,
+        temperature=0.6,
+        timeout=45.0,
+    )
 
-    raw_items = _extract_json_array(content)
+    raw_items = _extract_json_array(res.text)
     validated: list[dict[str, Any]] = []
     for item in raw_items:
         opts = item.get("options")
@@ -104,4 +138,12 @@ async def generate_questions_with_ai(
                 "tts_text": str(item["tts_text"]).strip() if item.get("tts_text") else None,
             }
         )
-    return [v for v in validated if v["prompt"]]
+    usage = {
+        **used_conn,
+        "input_tokens": res.input_tokens,
+        "output_tokens": res.output_tokens,
+        "cost_usd": res.cost_usd,
+        "cost_vnd": res.cost_vnd,
+        "fallback_notes": skipped,
+    }
+    return [v for v in validated if v["prompt"]], usage

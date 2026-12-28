@@ -3,17 +3,34 @@ import { AlertTriangle, Check, Image as ImageIcon, Pin, Sparkles, Upload, Zap } 
 import { ALL_GRADES } from "../constants/grades";
 import { useAlert } from "../contexts/AlertContext";
 import { api } from "../lib/api";
-import type { ChildProfile, SmartImportAnalyzeResponse, SmartImportDraftQuestion, Subject } from "../types";
+import type {
+  AiConnection,
+  ChildProfile,
+  SmartImportAnalyzeResponse,
+  SmartImportDraftQuestion,
+  Subject,
+  ThinkingLevel,
+} from "../types";
 import { Modal } from "./Modal";
 
 interface SmartImportModalProps {
   open: boolean;
   subjects: Subject[];
   profiles: ChildProfile[];
+  aiConnections: AiConnection[];
   aiConfigured: boolean;
   onClose: () => void;
   onImported: () => void;
 }
+
+const THINKING_OPTIONS: Array<{ value: "" | ThinkingLevel; label: string }> = [
+  { value: "", label: "Theo cấu hình kết nối" },
+  { value: "low", label: "Thấp (nhanh, rẻ)" },
+  { value: "medium", label: "Trung bình (cân bằng)" },
+  { value: "high", label: "Cao (Toán/tự luận khó)" },
+  { value: "xhigh", label: "Rất cao" },
+  { value: "max", label: "Tối đa (Claude)" },
+];
 
 const NEW_SUBJECT_COLORS = [
   { label: "Xanh dương", color: "#0284C7", bg: "#E0F2FE" },
@@ -31,6 +48,7 @@ export function SmartImportModal({
   open,
   subjects,
   profiles,
+  aiConnections,
   aiConfigured,
   onClose,
   onImported,
@@ -40,6 +58,8 @@ export function SmartImportModal({
   // Step & mode
   const [step, setStep] = useState<1 | 2>(1);
   const [mode, setMode] = useState<"tools" | "ai">("tools");
+  const [selectedConnId, setSelectedConnId] = useState("");
+  const [thinkingOverride, setThinkingOverride] = useState<ThinkingLevel>("");
   const [analyzing, setAnalyzing] = useState(false);
   const [committing, setCommitting] = useState(false);
 
@@ -76,6 +96,8 @@ export function SmartImportModal({
   const resetAll = () => {
     setStep(1);
     setMode("tools");
+    setSelectedConnId("");
+    setThinkingOverride("");
     setAnalyzing(false);
     setCommitting(false);
     setFile(null);
@@ -127,6 +149,10 @@ export function SmartImportModal({
       if (examPack.trim()) fd.append("exam_pack", examPack.trim());
       if (isPdf && pageRange.trim()) fd.append("page_range", pageRange.trim());
       fd.append("max_questions", String(Math.min(60, Math.max(1, maxQuestions || 25))));
+      if (activeMode === "ai") {
+        if (selectedConnId) fd.append("connection_id", selectedConnId);
+        if (thinkingOverride) fd.append("thinking_level", thinkingOverride);
+      }
 
       const res = await api.smartImportAnalyze(fd);
       setAnalysis(res);
@@ -344,10 +370,48 @@ export function SmartImportModal({
                 </div>
               </button>
             </div>
-            {mode === "ai" && !aiConfigured ? (
-              <p className="onboard-hint" style={{ color: "var(--pipo-orange)" }}>
-                Chưa có AI API Key — vui lòng nhập Gemini/OpenAI Key ở tab Hệ thống để dùng chế độ AI.
-              </p>
+            {mode === "ai" ? (
+              <div className="list-item" style={{ marginTop: 8, gap: 8 }}>
+                {!aiConfigured ? (
+                  <p className="onboard-hint" style={{ color: "var(--pipo-orange)", margin: 0 }}>
+                    Chưa có kết nối AI nào đang bật — vui lòng thêm API Key trong tab Hệ thống.
+                  </p>
+                ) : (
+                  <div className="grid-2">
+                    <div className="grid-item">
+                      <label className="field-label">Kết nối AI</label>
+                      <select
+                        className="pipo-select"
+                        value={selectedConnId}
+                        onChange={(e) => setSelectedConnId(e.target.value)}
+                      >
+                        <option value="">Tự động theo thứ tự ưu tiên</option>
+                        {aiConnections
+                          .filter((c) => c.enabled)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.model})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="grid-item">
+                      <label className="field-label">Mức suy nghĩ</label>
+                      <select
+                        className="pipo-select"
+                        value={thinkingOverride}
+                        onChange={(e) => setThinkingOverride(e.target.value as ThinkingLevel)}
+                      >
+                        {THINKING_OPTIONS.map((opt) => (
+                          <option key={opt.value || "default"} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : null}
           </div>
 
@@ -586,6 +650,29 @@ export function SmartImportModal({
               ) : null}
             </div>
           </div>
+
+          {/* AI Usage & Cost summary */}
+          {analysis?.ai_usage ? (
+            <div
+              style={{
+                background: "#F0F9FF",
+                border: "1px solid #BAE6FD",
+                color: "#0369A1",
+                borderRadius: 14,
+                padding: "8px 12px",
+                fontSize: "0.75rem",
+                fontWeight: 700,
+              }}
+            >
+              ✨ {analysis.ai_usage.connection_name ?? analysis.ai_usage.provider} ({analysis.ai_usage.model}
+              {analysis.ai_usage.thinking_level ? ` • suy nghĩ: ${analysis.ai_usage.thinking_level}` : ""}) •{" "}
+              {analysis.ai_usage.input_tokens.toLocaleString("vi-VN")}/
+              {analysis.ai_usage.output_tokens.toLocaleString("vi-VN")} tokens
+              {analysis.ai_usage.cost_usd !== null && analysis.ai_usage.cost_usd !== undefined
+                ? ` • ~$${analysis.ai_usage.cost_usd.toFixed(4)} (~${(analysis.ai_usage.cost_vnd ?? 0).toLocaleString("vi-VN")}đ)`
+                : " • (chưa có giá model)"}
+            </div>
+          ) : null}
 
           {/* Warnings */}
           {analysis && analysis.warnings.length > 0 ? (

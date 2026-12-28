@@ -140,7 +140,45 @@ class Database:
         await self.conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_questions_exam_pack ON questions(exam_pack, enabled)"
         )
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ai_connections_priority ON ai_connections(enabled, priority)"
+        )
         await self.conn.commit()
+
+        # One-time idempotent migration from legacy single AI key in system_settings
+        ai_cnt = await self.fetch_one("SELECT COUNT(*) AS c FROM ai_connections")
+        if ai_cnt and int(ai_cnt["c"]) == 0:
+            legacy_key_row = await self.fetch_one(
+                "SELECT value FROM system_settings WHERE key = 'ai_api_key'"
+            )
+            legacy_key = (legacy_key_row["value"] if legacy_key_row else "").strip()
+            if legacy_key:
+                prov_row = await self.fetch_one(
+                    "SELECT value FROM system_settings WHERE key = 'ai_provider'"
+                )
+                model_row = await self.fetch_one(
+                    "SELECT value FROM system_settings WHERE key = 'ai_model'"
+                )
+                legacy_prov = (prov_row["value"] if prov_row else "gemini").strip().lower()
+                if legacy_prov not in ("gemini", "openai", "claude"):
+                    legacy_prov = "gemini"
+                legacy_model = (model_row["value"] if model_row else "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+                label = {
+                    "gemini": "Google Gemini (mặc định)",
+                    "openai": "OpenAI (mặc định)",
+                    "claude": "Anthropic Claude (mặc định)",
+                }[legacy_prov]
+                ts = now_iso(self.settings.timezone)
+                await self.conn.execute(
+                    """
+                    INSERT INTO ai_connections (
+                        id, name, provider, api_key, key_tail, model,
+                        thinking_level, priority, enabled, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, '', 1, 1, ?)
+                    """,
+                    ("ai_legacy_1", label, legacy_prov, legacy_key, legacy_key[-4:], legacy_model, ts),
+                )
+                await self.conn.commit()
 
         # Normalize existing profiles from legacy ranges (e.g. 'Lớp 3–5') to exact grades 1..9
         profiles = await self.fetch_all("SELECT id, grade, grade_group, quiz_grades_json FROM child_profiles")

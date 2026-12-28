@@ -1,28 +1,97 @@
 import { useEffect, useState } from "react";
-import { Copy, KeyRound, LogOut, Save, Send } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, Edit3, KeyRound, LogOut, Plus, RefreshCw, Save, Send, Trash2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useAlert } from "../contexts/AlertContext";
-import type { AnalyticsSummary, SystemSettings } from "../types";
-import { Modal } from "./Modal";
+import type {
+  AiConnection,
+  AiProvider,
+  AiProviderCatalogItem,
+  AnalyticsSummary,
+  SystemSettings,
+  ThinkingLevel,
+} from "../types";
+import { ConfirmModal, Modal } from "./Modal";
+
+const THINKING_LABEL: Record<string, string> = {
+  "": "Mặc định",
+  low: "Thấp (low)",
+  medium: "Trung bình (medium)",
+  high: "Cao (high)",
+  xhigh: "Rất cao (xhigh)",
+  max: "Tối đa (max)",
+};
+
+const PROVIDER_SHORT: Record<AiProvider, string> = {
+  gemini: "Gemini",
+  openai: "OpenAI",
+  claude: "Claude",
+};
+
+const FALLBACK_CATALOG: Record<AiProvider, AiProviderCatalogItem> = {
+  gemini: {
+    id: "gemini",
+    label: "Google Gemini API",
+    default_model: "gemini-2.5-flash",
+    thinking_levels: ["", "low", "medium", "high", "xhigh"],
+    suggested_models: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+  },
+  openai: {
+    id: "openai",
+    label: "OpenAI API",
+    default_model: "gpt-4o-mini",
+    thinking_levels: ["", "low", "medium", "high", "xhigh"],
+    suggested_models: ["gpt-4o-mini", "gpt-4o", "o4-mini"],
+  },
+  claude: {
+    id: "claude",
+    label: "Anthropic Claude API",
+    default_model: "claude-sonnet-4-6",
+    thinking_levels: ["", "low", "medium", "high", "xhigh", "max"],
+    suggested_models: ["claude-sonnet-4-6", "claude-haiku-4-5", "claude-opus-4-6"],
+  },
+};
 
 interface SystemTabProps {
   analytics: AnalyticsSummary | null;
   settings: SystemSettings | null;
+  aiConnections: AiConnection[];
+  aiCatalog: Record<AiProvider, AiProviderCatalogItem>;
   onRefresh: () => void;
   onLoggedOut: () => void;
 }
 
-export function SystemTab({ analytics, settings, onRefresh, onLoggedOut }: SystemTabProps) {
+export function SystemTab({
+  analytics,
+  settings,
+  aiConnections,
+  aiCatalog,
+  onRefresh,
+  onLoggedOut,
+}: SystemTabProps) {
   const { showAlert } = useAlert();
+  const catalog = Object.keys(aiCatalog).length > 0 ? aiCatalog : FALLBACK_CATALOG;
   const [draft, setDraft] = useState<SystemSettings | null>(settings);
   const [newPin, setNewPin] = useState("");
   const [tgTokenInput, setTgTokenInput] = useState("");
-  const [aiKeyInput, setAiKeyInput] = useState("");
   const [saving, setSaving] = useState(false);
 
   const [pwdOpen, setPwdOpen] = useState(false);
   const [curPwd, setCurPwd] = useState("");
   const [newPwd, setNewPwd] = useState("");
+
+  // AI connection modal state
+  const [connModalOpen, setConnModalOpen] = useState(false);
+  const [editingConn, setEditingConn] = useState<AiConnection | null>(null);
+  const [connName, setConnName] = useState("");
+  const [connProvider, setConnProvider] = useState<AiProvider>("gemini");
+  const [connApiKey, setConnApiKey] = useState("");
+  const [connModel, setConnModel] = useState("gemini-2.5-flash");
+  const [customModelMode, setCustomModelMode] = useState(false);
+  const [connThinking, setConnThinking] = useState<ThinkingLevel>("");
+  const [loadedModels, setLoadedModels] = useState<string[]>([]);
+  const [testingConn, setTestingConn] = useState(false);
+  const [savingConn, setSavingConn] = useState(false);
+  const [deleteConnTarget, setDeleteConnTarget] = useState<AiConnection | null>(null);
 
   useEffect(() => {
     setDraft(settings);
@@ -31,6 +100,15 @@ export function SystemTab({ analytics, settings, onRefresh, onLoggedOut }: Syste
   if (!draft) {
     return <div className="pipo-card">Đang tải cấu hình hệ thống...</div>;
   }
+
+  const activeCatalogItem = catalog[connProvider] ?? FALLBACK_CATALOG[connProvider];
+  const modelChoices = Array.from(
+    new Set([
+      ...(loadedModels.length ? loadedModels : []),
+      ...activeCatalogItem.suggested_models,
+      ...(connModel ? [connModel] : []),
+    ]),
+  );
 
   const maxDailyMin = Math.max(
     60,
@@ -53,24 +131,154 @@ export function SystemTab({ analytics, settings, onRefresh, onLoggedOut }: Syste
         telegram_enabled: draft.telegram_enabled,
         telegram_chat_ids: draft.telegram_chat_ids,
         web_push_enabled: draft.web_push_enabled,
-        ai_provider: draft.ai_provider,
-        ai_model: draft.ai_model,
         tv_device_ip: draft.tv_device_ip,
       };
       if (newPin.trim()) payload.new_parent_pin = newPin.trim();
       if (tgTokenInput.trim()) payload.telegram_token = tgTokenInput.trim();
-      if (aiKeyInput.trim()) payload.ai_api_key = aiKeyInput.trim();
 
       await api.patchSystemSettings(payload);
       setNewPin("");
       setTgTokenInput("");
-      setAiKeyInput("");
       showAlert("Đã lưu cấu hình hệ thống!", { type: "success" });
       onRefresh();
     } catch (err) {
       showAlert(err instanceof Error ? err.message : "Lỗi lưu cài đặt", { type: "error" });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openAddConn = () => {
+    setEditingConn(null);
+    setConnName("");
+    setConnProvider("gemini");
+    setConnApiKey("");
+    setConnModel(catalog.gemini?.default_model ?? "gemini-2.5-flash");
+    setCustomModelMode(false);
+    setConnThinking("medium");
+    setLoadedModels([]);
+    setConnModalOpen(true);
+  };
+
+  const openEditConn = (c: AiConnection) => {
+    setEditingConn(c);
+    setConnName(c.name);
+    setConnProvider(c.provider);
+    setConnApiKey("");
+    setConnModel(c.model);
+    const inSuggested = (catalog[c.provider]?.suggested_models ?? []).includes(c.model);
+    setCustomModelMode(!inSuggested);
+    setConnThinking(c.thinking_level);
+    setLoadedModels([]);
+    setConnModalOpen(true);
+  };
+
+  const handleTestInModal = async () => {
+    if (!connApiKey.trim() && !editingConn) {
+      showAlert("Vui lòng nhập API Key trước khi kiểm tra.", { type: "warning" });
+      return;
+    }
+    setTestingConn(true);
+    try {
+      const res = await api.testAiConnection({
+        connection_id: editingConn?.id,
+        provider: connProvider,
+        api_key: connApiKey.trim() || undefined,
+      });
+      if (res.ok) {
+        setLoadedModels(res.models);
+        if (res.models.length > 0 && !res.models.includes(connModel)) {
+          setConnModel(res.models[0]);
+        }
+        setCustomModelMode(false);
+        showAlert(res.detail, { type: "success" });
+      } else {
+        showAlert(res.detail, { type: "error" });
+      }
+      if (editingConn) onRefresh();
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Kiểm tra kết nối thất bại.", { type: "error" });
+    } finally {
+      setTestingConn(false);
+    }
+  };
+
+  const handleSaveConn = async () => {
+    if (!connName.trim()) {
+      showAlert("Vui lòng đặt tên kết nối AI.", { type: "warning" });
+      return;
+    }
+    if (!editingConn && connApiKey.trim().length < 8) {
+      showAlert("Vui lòng nhập API Key hợp lệ (tối thiểu 8 ký tự).", { type: "warning" });
+      return;
+    }
+    if (!connModel.trim()) {
+      showAlert("Vui lòng chọn hoặc nhập tên AI model.", { type: "warning" });
+      return;
+    }
+    setSavingConn(true);
+    try {
+      if (editingConn) {
+        await api.updateAiConnection(editingConn.id, {
+          name: connName.trim(),
+          provider: connProvider,
+          model: connModel.trim(),
+          thinking_level: connThinking,
+          api_key: connApiKey.trim() || undefined,
+        });
+        showAlert("Đã cập nhật kết nối AI!", { type: "success" });
+      } else {
+        await api.createAiConnection({
+          name: connName.trim(),
+          provider: connProvider,
+          api_key: connApiKey.trim(),
+          model: connModel.trim(),
+          thinking_level: connThinking,
+          enabled: true,
+        });
+        showAlert("Đã thêm kết nối AI mới!", { type: "success" });
+      }
+      setConnModalOpen(false);
+      onRefresh();
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Lưu kết nối AI thất bại.", { type: "error" });
+    } finally {
+      setSavingConn(false);
+    }
+  };
+
+  const handleMoveConn = async (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= aiConnections.length) return;
+    const ids = aiConnections.map((c) => c.id);
+    [ids[idx], ids[target]] = [ids[target], ids[idx]];
+    try {
+      await api.reorderAiConnections(ids);
+      onRefresh();
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Không đổi được thứ tự ưu tiên.", { type: "error" });
+    }
+  };
+
+  const handleQuickTest = async (c: AiConnection) => {
+    try {
+      const res = await api.testAiConnection({ connection_id: c.id });
+      showAlert(`${c.name}: ${res.detail}`, { type: res.ok ? "success" : "error" });
+      onRefresh();
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Lỗi kiểm tra khóa.", { type: "error" });
+    }
+  };
+
+  const handleDeleteConn = async () => {
+    if (!deleteConnTarget) return;
+    try {
+      await api.deleteAiConnection(deleteConnTarget.id);
+      setDeleteConnTarget(null);
+      showAlert("Đã xóa kết nối AI.", { type: "info" });
+      onRefresh();
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Không xóa được kết nối AI.", { type: "error" });
     }
   };
 
@@ -314,34 +522,100 @@ export function SystemTab({ analytics, settings, onRefresh, onLoggedOut }: Syste
           <button type="button" className={`toggle ${draft.web_push_enabled ? "on" : ""}`} onClick={() => setDraft({ ...draft, web_push_enabled: !draft.web_push_enabled })} />
         </div>
 
-        <div className="grid-2" style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-          <div className="grid-item">
-            <label className="field-label">AI Provider</label>
-            <select
-              className="pipo-select"
-              value={draft.ai_provider}
-              onChange={(e) => setDraft({ ...draft, ai_provider: e.target.value as "gemini" | "openai" })}
-            >
-              <option value="gemini">Google Gemini</option>
-              <option value="openai">OpenAI</option>
-            </select>
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div className="row-between">
+            <div>
+              <div style={{ fontSize: "0.86rem", fontWeight: 800 }}>Kết nối AI (API Key)</div>
+              <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: 600 }}>
+                Gemini, OpenAI, Claude • tự dự phòng theo thứ tự ưu tiên
+              </div>
+            </div>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={openAddConn}>
+              <Plus size={14} /> Thêm kết nối
+            </button>
           </div>
-          <div className="grid-item">
-            <label className="field-label">AI Model</label>
-            <input className="pipo-input" value={draft.ai_model} onChange={(e) => setDraft({ ...draft, ai_model: e.target.value })} />
-          </div>
-        </div>
-        <div>
-          <label className="field-label">
-            AI API Key {draft.ai_api_key_set ? `(${draft.ai_api_key_masked})` : "(chưa đặt)"}
-          </label>
-          <input
-            type="password"
-            className="pipo-input"
-            value={aiKeyInput}
-            onChange={(e) => setAiKeyInput(e.target.value)}
-            placeholder="Để trống nếu giữ key cũ"
-          />
+
+          {aiConnections.length === 0 ? (
+            <div className="list-item" style={{ textAlign: "center", fontSize: "0.78rem", color: "var(--text-muted)" }}>
+              Chưa có kết nối AI nào. Bấm <strong>Thêm kết nối</strong> để nhập API Key (Gemini / OpenAI / Claude).
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {aiConnections.map((c, idx) => (
+                <div key={c.id} className="list-item" style={{ opacity: c.enabled ? 1 : 0.6 }}>
+                  <div className="row-between" style={{ flexWrap: "wrap", gap: 6 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
+                      <span className="badge badge-blue">{idx + 1}. {PROVIDER_SHORT[c.provider]}</span>
+                      <span style={{ fontSize: "0.82rem", fontWeight: 800 }}>{c.name}</span>
+                      {c.last_test_status === "ok" ? (
+                        <span className="badge badge-green">✓ Hợp lệ</span>
+                      ) : c.last_test_status ? (
+                        <span className="badge badge-pink">✕ Lỗi khóa</span>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className={`toggle ${c.enabled ? "on" : ""}`}
+                      aria-label={`Bật tắt ${c.name}`}
+                      onClick={() => {
+                        void api.updateAiConnection(c.id, { enabled: !c.enabled }).then(onRefresh);
+                      }}
+                    />
+                  </div>
+                  <div style={{ fontSize: "0.73rem", color: "var(--text-muted)", fontWeight: 600 }}>
+                    {c.model} • Suy nghĩ: <strong>{THINKING_LABEL[c.thinking_level] ?? "Mặc định"}</strong> • {c.key_masked}
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      style={{ padding: "5px 8px" }}
+                      disabled={idx === 0}
+                      aria-label="Ưu tiên cao hơn"
+                      onClick={() => void handleMoveConn(idx, -1)}
+                    >
+                      <ArrowUp size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      style={{ padding: "5px 8px" }}
+                      disabled={idx === aiConnections.length - 1}
+                      aria-label="Ưu tiên thấp hơn"
+                      onClick={() => void handleMoveConn(idx, 1)}
+                    >
+                      <ArrowDown size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      style={{ padding: "5px 10px" }}
+                      onClick={() => void handleQuickTest(c)}
+                    >
+                      <RefreshCw size={12} /> Kiểm tra
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      style={{ padding: "5px 10px" }}
+                      onClick={() => openEditConn(c)}
+                    >
+                      <Edit3 size={12} /> Sửa
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger-soft"
+                      style={{ padding: "5px 8px" }}
+                      aria-label={`Xóa kết nối ${c.name}`}
+                      onClick={() => setDeleteConnTarget(c)}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="list-item">
@@ -363,6 +637,144 @@ export function SystemTab({ analytics, settings, onRefresh, onLoggedOut }: Syste
           {saving ? "Đang lưu..." : "Lưu cấu hình hệ thống"}
         </button>
       </div>
+
+      {/* Add / Edit AI Connection Modal */}
+      <Modal
+        open={connModalOpen}
+        title={editingConn ? "Sửa kết nối AI" : "Thêm kết nối AI (API Key)"}
+        onClose={() => setConnModalOpen(false)}
+        footer={
+          <>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConnModalOpen(false)}>
+              Hủy bỏ
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-pink"
+              disabled={savingConn}
+              onClick={() => void handleSaveConn()}
+            >
+              {savingConn ? "Đang lưu..." : "Lưu kết nối"}
+            </button>
+          </>
+        }
+      >
+        <div>
+          <label className="field-label">Tên kết nối</label>
+          <input
+            className="pipo-input"
+            value={connName}
+            onChange={(e) => setConnName(e.target.value)}
+            placeholder="VD: Gemini nhà (miễn phí), OpenAI dự phòng..."
+          />
+        </div>
+        <div>
+          <label className="field-label">Nhà cung cấp AI</label>
+          <select
+            className="pipo-select"
+            value={connProvider}
+            onChange={(e) => {
+              const p = e.target.value as AiProvider;
+              setConnProvider(p);
+              const cat = catalog[p] ?? FALLBACK_CATALOG[p];
+              setConnModel(cat.default_model);
+              setLoadedModels([]);
+              setCustomModelMode(false);
+              if (!cat.thinking_levels.includes(connThinking)) setConnThinking("");
+            }}
+          >
+            {(["gemini", "openai", "claude"] as AiProvider[]).map((p) => (
+              <option key={p} value={p}>
+                {(catalog[p] ?? FALLBACK_CATALOG[p]).label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="field-label">
+            API Key {editingConn ? `(đang dùng ${editingConn.key_masked})` : ""}
+          </label>
+          <div style={{ display: "flex", gap: 8 }}>
+            <input
+              type="password"
+              className="pipo-input"
+              style={{ flex: 1 }}
+              value={connApiKey}
+              onChange={(e) => setConnApiKey(e.target.value)}
+              placeholder={editingConn ? "Để trống nếu giữ khóa cũ" : "Dán API Key..."}
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={testingConn}
+              onClick={() => void handleTestInModal()}
+            >
+              {testingConn ? "Đang kiểm..." : "Kiểm tra & tải Model"}
+            </button>
+          </div>
+        </div>
+        <div>
+          <div className="row-between" style={{ marginBottom: 4 }}>
+            <label className="field-label" style={{ marginBottom: 0 }}>AI Model</label>
+            <button
+              type="button"
+              style={{ border: "none", background: "transparent", color: "var(--pipo-pink)", fontSize: "0.72rem", fontWeight: 700, cursor: "pointer" }}
+              onClick={() => setCustomModelMode((v) => !v)}
+            >
+              {customModelMode ? "Chọn từ danh sách" : "Nhập tên model thủ công"}
+            </button>
+          </div>
+          {customModelMode ? (
+            <input
+              className="pipo-input"
+              value={connModel}
+              onChange={(e) => setConnModel(e.target.value)}
+              placeholder="VD: gemini-2.5-flash"
+            />
+          ) : (
+            <select
+              className="pipo-select"
+              value={connModel}
+              onChange={(e) => setConnModel(e.target.value)}
+            >
+              {modelChoices.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          )}
+          {loadedModels.length > 0 ? (
+            <p className="onboard-hint">Đã tải {loadedModels.length} model khả dụng trực tiếp từ tài khoản API của bạn.</p>
+          ) : null}
+        </div>
+        <div>
+          <label className="field-label">Mức suy nghĩ (Thinking / Reasoning)</label>
+          <select
+            className="pipo-select"
+            value={connThinking}
+            onChange={(e) => setConnThinking(e.target.value as ThinkingLevel)}
+          >
+            {activeCatalogItem.thinking_levels.map((lvl) => (
+              <option key={lvl || "default"} value={lvl}>
+                {THINKING_LABEL[lvl] ?? lvl}
+              </option>
+            ))}
+          </select>
+          <p className="onboard-hint">
+            Mức suy nghĩ càng cao thì giải Toán/chuyển đề tự luận càng chuẩn, nhưng tiêu thụ nhiều token hơn.
+          </p>
+        </div>
+      </Modal>
+
+      <ConfirmModal
+        open={Boolean(deleteConnTarget)}
+        title="Xóa kết nối AI?"
+        message={`Bạn muốn xóa kết nối "${deleteConnTarget?.name ?? ""}"?`}
+        confirmLabel="Xóa kết nối"
+        onConfirm={() => void handleDeleteConn()}
+        onCancel={() => setDeleteConnTarget(null)}
+      />
 
       {/* Change Password Modal */}
       <Modal

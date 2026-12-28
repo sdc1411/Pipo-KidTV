@@ -193,6 +193,55 @@ function setupFetchMock(authenticated: boolean) {
         weakest_topics: [{ subject_id: "math", topic: "Tìm x", wrong: 2, total: 5 }],
       });
     }
+    if (url.includes("/api/system/ai-connections") && init?.method === "POST" && !url.includes("/test") && !url.includes("/reorder")) {
+      const body = JSON.parse(String(init.body));
+      return json(
+        {
+          id: "ai_test_1",
+          name: body.name,
+          provider: body.provider,
+          provider_label: "Google Gemini API",
+          key_tail: "1234",
+          key_masked: "••••1234",
+          model: body.model,
+          thinking_level: body.thinking_level,
+          priority: 1,
+          enabled: true,
+          last_test_status: null,
+          last_tested_at: null,
+          created_at: "2026-12-28T10:00:00",
+        },
+        201,
+      );
+    }
+    if (url.includes("/api/system/ai-connections")) {
+      return json({
+        connections: [],
+        catalog: {
+          gemini: {
+            id: "gemini",
+            label: "Google Gemini API",
+            default_model: "gemini-2.5-flash",
+            thinking_levels: ["", "low", "medium", "high", "xhigh"],
+            suggested_models: ["gemini-2.5-flash", "gemini-2.5-pro"],
+          },
+          openai: {
+            id: "openai",
+            label: "OpenAI API",
+            default_model: "gpt-4o-mini",
+            thinking_levels: ["", "low", "medium", "high", "xhigh"],
+            suggested_models: ["gpt-4o-mini", "gpt-4o"],
+          },
+          claude: {
+            id: "claude",
+            label: "Anthropic Claude API",
+            default_model: "claude-sonnet-4-6",
+            thinking_levels: ["", "low", "medium", "high", "xhigh", "max"],
+            suggested_models: ["claude-sonnet-4-6", "claude-haiku-4-5"],
+          },
+        },
+      });
+    }
     if (url.includes("/api/system/settings")) {
       return json({
         warn1_min: 5,
@@ -318,6 +367,32 @@ describe("PIPO KidTV Parent Web PWA", () => {
       expect(body.assign_child_ids).toEqual(["na"]);
       expect(body.pin_exam_pack).toBe(true);
       expect(body.new_subject?.name).toBe("Tin học");
+    });
+  });
+
+  it("allows adding an AI connection with model and thinking level in SystemTab", async () => {
+    const fetchMock = setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /Hệ thống/ }));
+    await user.click(await screen.findByRole("button", { name: /Thêm kết nối/ }));
+
+    expect(await screen.findByText("Thêm kết nối AI (API Key)")).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText(/Gemini nhà/), "Gemini Nhà");
+    await user.type(screen.getByPlaceholderText(/Dán API Key/), "AIzaSy-TEST-KEY-1234");
+    await user.click(screen.getByRole("button", { name: /Lưu kết nối/ }));
+
+    await waitFor(() => {
+      const addCall = fetchMock.mock.calls.find(
+        (c) => String(c[0]).includes("/api/system/ai-connections") && c[1]?.method === "POST",
+      );
+      expect(addCall).toBeTruthy();
+      const body = JSON.parse(String(addCall?.[1]?.body));
+      expect(body.name).toBe("Gemini Nhà");
+      expect(body.provider).toBe("gemini");
+      expect(body.model).toBe("gemini-2.5-flash");
+      expect(body.thinking_level).toBe("medium");
     });
   });
 });

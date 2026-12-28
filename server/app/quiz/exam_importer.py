@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import io
 import re
 import uuid
@@ -10,9 +9,7 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
-import httpx
-
-from app.quiz.ai_generator import _extract_json_array
+from app.quiz.ai_generator import _extract_json_array, call_with_fallback
 from app.quiz.grades import normalize_grade
 from app.quiz.importer import parse_questions_payload
 
@@ -905,181 +902,147 @@ def _normalize_ai_items(
     return normalized
 
 
-async def _call_gemini(
-    *,
-    client: httpx.AsyncClient,
-    api_key: str,
-    model: str,
-    system_prompt: str,
-    parts: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    gem_model = model or "gemini-2.0-flash"
-    resp = await client.post(
-        f"https://generativelanguage.googleapis.com/v1beta/models/{gem_model}:generateContent",
-        params={"key": api_key},
-        json={
-            "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": parts}],
-            "generationConfig": {
-                "temperature": 0.3,
-                "responseMimeType": "application/json",
-            },
-        },
-    )
-    resp.raise_for_status()
-    content = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-    return _extract_json_array(content)
-
-
-async def _call_openai(
-    *,
-    client: httpx.AsyncClient,
-    api_key: str,
-    model: str,
-    system_prompt: str,
-    user_content: str | list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    resp = await client.post(
-        "https://api.openai.com/v1/chat/completions",
-        headers={"Authorization": f"Bearer {api_key}"},
-        json={
-            "model": model or "gpt-4o-mini",
-            "temperature": 0.3,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ],
-        },
-    )
-    resp.raise_for_status()
-    content = resp.json()["choices"][0]["message"]["content"]
-    return _extract_json_array(content)
-
-
 async def analyze_with_ai(
     extracted: ExtractedDocument,
     *,
-    provider: str,
-    api_key: str,
-    model: str,
+    connections: list[dict[str, Any]] | None = None,
+    thinking_level_override: str | None = None,
+    provider: str = "gemini",
+    api_key: str = "",
+    model: str = "gemini-2.5-flash",
     subject_id: str,
     subject_name: str,
     grade_group: str,
     tts_enabled: bool = False,
     max_questions: int = 25,
-) -> tuple[list[dict[str, Any]], list[str]]:
-    if not api_key:
+) -> tuple[list[dict[str, Any]], list[str], dict[str, Any]]:
+    active_conns = connections if connections is not None else (
+        [{"id": "direct", "name": provider, "provider": provider, "api_key": api_key, "model": model, "thinking_level": ""}]
+        if api_key
+        else []
+    )
+    if not active_conns:
         raise ValueError(
-            "Chưa cấu hình AI API Key trong mục Hệ thống (bạn có thể chuyển sang chế độ Công cụ Offline)."
+            "Chưa có kết nối AI nào đang bật trong mục Hệ thống (bạn có thể chuyển sang chế độ Công cụ Offline)."
         )
 
     limit = min(max(int(max_questions or 25), 1), 60)
     warnings = list(extracted.warnings)
     sys_prompt = _build_ai_system_prompt(subject_name, grade_group, tts_enabled)
-    prov = (provider or "gemini").lower()
     results: list[dict[str, Any]] = []
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        # Case 1: Image upload (Vision)
-        if extracted.source_type == "image" and extracted.raw_media_bytes:
-            b64 = base64.b64encode(extracted.raw_media_bytes).decode("ascii")
-            mime = extracted.raw_media_mime or "image/jpeg"
-            user_instr = (
-                f"Hãy đọc ảnh đề thi này và tạo tối đa {limit} câu hỏi trắc nghiệm 4 đáp án sát nội dung ảnh. "
-                f"Ảnh gốc được lưu với image_ref='img_1'; chỉ gắn image_ref='img_1' nếu câu hỏi cần nhìn hình ảnh gốc."
-            )
-            if prov == "openai":
-                raw = await _call_openai(
-                    client=client,
-                    api_key=api_key,
-                    model=model,
-                    system_prompt=sys_prompt,
-                    user_content=[
-                        {"type": "text", "text": user_instr},
-                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                    ],
-                )
-            else:
-                raw = await _call_gemini(
-                    client=client,
-                    api_key=api_key,
-                    model=model,
-                    system_prompt=sys_prompt,
-                    parts=[
-                        {"text": user_instr},
-                        {"inline_data": {"mime_type": mime, "data": b64}},
-                    ],
-                )
-            results.extend(
-                _normalize_ai_items(raw, subject_id=subject_id, grade_group=grade_group, images_map=extracted.images)
-            )
-            return results[:limit], warnings
+    total_in = 0
+    total_out = 0
+    total_usd: float | None = 0.0
+    total_vnd: int | None = 0
+    used_meta: dict[str, Any] = {}
+    fallback_notes: list[str] = []
 
-        # Case 2: Gemini Multimodal PDF (for image-heavy/scanned PDFs within reasonable size <= 15 MB)
-        if (
-            prov != "openai"
-            and extracted.source_type == "pdf"
-            and extracted.needs_multimodal
-            and extracted.raw_media_bytes
-            and len(extracted.raw_media_bytes) <= 15 * 1024 * 1024
-        ):
-            b64 = base64.b64encode(extracted.raw_media_bytes).decode("ascii")
-            page_note = (
-                f"Tập trung vào các trang: {', '.join(str(p) for p in extracted.pages_processed)}."
-                if extracted.pages_processed
-                else ""
-            )
-            user_instr = (
-                f"Đọc trực tiếp tài liệu PDF đính kèm (cả chữ và hình minh họa). {page_note}\n"
-                f"Trích xuất/chuyển đổi thành tối đa {limit} câu hỏi trắc nghiệm 4 đáp án sát nội dung nhất. "
-                f"Các ảnh đã trích sẵn có thể tham chiếu bằng image_ref: {list(extracted.images.keys()) or 'không có'}."
-            )
-            raw = await _call_gemini(
-                client=client,
-                api_key=api_key,
-                model=model,
-                system_prompt=sys_prompt,
-                parts=[
-                    {"text": user_instr},
-                    {"inline_data": {"mime_type": "application/pdf", "data": b64}},
-                ],
-            )
-            results.extend(
-                _normalize_ai_items(raw, subject_id=subject_id, grade_group=grade_group, images_map=extracted.images)
-            )
-            return results[:limit], warnings
+    def accumulate(res_obj: Any, used_conn: dict[str, Any], skipped: list[str]) -> None:
+        nonlocal total_in, total_out, total_usd, total_vnd, used_meta
+        total_in += res_obj.input_tokens
+        total_out += res_obj.output_tokens
+        if res_obj.cost_usd is None:
+            total_usd = None
+            total_vnd = None
+        elif total_usd is not None and total_vnd is not None:
+            total_usd = round(total_usd + res_obj.cost_usd, 6)
+            total_vnd += int(res_obj.cost_vnd or 0)
+        used_meta = used_conn
+        fallback_notes.extend(skipped)
 
-        # Case 3: Text chunked processing (DOCX, text-rich PDF, pasted text)
-        chunks = _chunk_text(extracted.text, max_chars=3500)
-        if not chunks:
-            return [], warnings
+    def build_usage() -> dict[str, Any]:
+        return {
+            **used_meta,
+            "input_tokens": total_in,
+            "output_tokens": total_out,
+            "cost_usd": total_usd,
+            "cost_vnd": total_vnd,
+            "fallback_notes": fallback_notes,
+        }
 
-        for idx, chunk in enumerate(chunks):
-            remaining = limit - len(results)
-            if remaining <= 0:
-                break
-            user_msg = (
-                f"Phần {idx + 1}/{len(chunks)} của tài liệu ôn thi. "
-                f"Hãy trích xuất hoặc chuyển đổi thành tối đa {remaining} câu hỏi trắc nghiệm 4 đáp án:\n\n{chunk}"
-            )
-            if prov == "openai":
-                raw = await _call_openai(
-                    client=client,
-                    api_key=api_key,
-                    model=model,
-                    system_prompt=sys_prompt,
-                    user_content=user_msg,
-                )
-            else:
-                raw = await _call_gemini(
-                    client=client,
-                    api_key=api_key,
-                    model=model,
-                    system_prompt=sys_prompt,
-                    parts=[{"text": user_msg}],
-                )
-            results.extend(
-                _normalize_ai_items(raw, subject_id=subject_id, grade_group=grade_group, images_map=extracted.images)
-            )
+    # Case 1: Image upload (Vision — supported by Gemini, OpenAI & Claude)
+    if extracted.source_type == "image" and extracted.raw_media_bytes:
+        user_instr = (
+            f"Hãy đọc ảnh đề thi này và tạo tối đa {limit} câu hỏi trắc nghiệm 4 đáp án sát nội dung ảnh. "
+            f"Ảnh gốc được lưu với image_ref='img_1'; chỉ gắn image_ref='img_1' nếu câu hỏi cần nhìn hình ảnh gốc."
+        )
+        res, used_conn, skipped = await call_with_fallback(
+            connections=active_conns,
+            system_prompt=sys_prompt,
+            user_prompt=user_instr,
+            thinking_level_override=thinking_level_override,
+            media_bytes=extracted.raw_media_bytes,
+            media_mime=extracted.raw_media_mime or "image/jpeg",
+            temperature=0.3,
+            timeout=90.0,
+        )
+        accumulate(res, used_conn, skipped)
+        raw = _extract_json_array(res.text)
+        results.extend(
+            _normalize_ai_items(raw, subject_id=subject_id, grade_group=grade_group, images_map=extracted.images)
+        )
+        return results[:limit], warnings, build_usage()
 
-    return results[:limit], warnings
+    # Case 2: Multimodal PDF (for image-heavy/scanned PDFs within <= 15 MB — Gemini, OpenAI & Claude)
+    if (
+        extracted.source_type == "pdf"
+        and extracted.needs_multimodal
+        and extracted.raw_media_bytes
+        and len(extracted.raw_media_bytes) <= 15 * 1024 * 1024
+    ):
+        page_note = (
+            f"Tập trung vào các trang: {', '.join(str(p) for p in extracted.pages_processed)}."
+            if extracted.pages_processed
+            else ""
+        )
+        user_instr = (
+            f"Đọc trực tiếp tài liệu PDF đính kèm (cả chữ và hình minh họa). {page_note}\n"
+            f"Trích xuất/chuyển đổi thành tối đa {limit} câu hỏi trắc nghiệm 4 đáp án sát nội dung nhất. "
+            f"Các ảnh đã trích sẵn có thể tham chiếu bằng image_ref: {list(extracted.images.keys()) or 'không có'}."
+        )
+        res, used_conn, skipped = await call_with_fallback(
+            connections=active_conns,
+            system_prompt=sys_prompt,
+            user_prompt=user_instr,
+            thinking_level_override=thinking_level_override,
+            media_bytes=extracted.raw_media_bytes,
+            media_mime="application/pdf",
+            temperature=0.3,
+            timeout=120.0,
+        )
+        accumulate(res, used_conn, skipped)
+        raw = _extract_json_array(res.text)
+        results.extend(
+            _normalize_ai_items(raw, subject_id=subject_id, grade_group=grade_group, images_map=extracted.images)
+        )
+        return results[:limit], warnings, build_usage()
+
+    # Case 3: Text chunked processing (DOCX, text-rich PDF, pasted text)
+    chunks = _chunk_text(extracted.text, max_chars=3500)
+    if not chunks:
+        return [], warnings, build_usage()
+
+    for idx, chunk in enumerate(chunks):
+        remaining = limit - len(results)
+        if remaining <= 0:
+            break
+        user_msg = (
+            f"Phần {idx + 1}/{len(chunks)} của tài liệu ôn thi. "
+            f"Hãy trích xuất hoặc chuyển đổi thành tối đa {remaining} câu hỏi trắc nghiệm 4 đáp án:\n\n{chunk}"
+        )
+        res, used_conn, skipped = await call_with_fallback(
+            connections=active_conns,
+            system_prompt=sys_prompt,
+            user_prompt=user_msg,
+            thinking_level_override=thinking_level_override,
+            temperature=0.3,
+            timeout=90.0,
+        )
+        accumulate(res, used_conn, skipped)
+        raw = _extract_json_array(res.text)
+        results.extend(
+            _normalize_ai_items(raw, subject_id=subject_id, grade_group=grade_group, images_map=extracted.images)
+        )
+
+    return results[:limit], warnings, build_usage()

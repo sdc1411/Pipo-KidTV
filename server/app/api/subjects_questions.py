@@ -9,6 +9,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from pydantic import BaseModel, Field
 
 from app.quiz.ai_generator import generate_questions_with_ai
+from app.quiz.ai_providers import resolve_ai_connections
 from app.quiz.exam_importer import (
     analyze_with_ai,
     extract_document,
@@ -102,6 +103,8 @@ class AiGenerateRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=500)
     count: int = Field(default=5, ge=1, le=30)
     save: bool = False
+    connection_id: str | None = None
+    thinking_level: str | None = None
 
 
 def _slugify(name: str) -> str:
@@ -463,14 +466,11 @@ async def ai_generate_questions(body: AiGenerateRequest, request: Request) -> di
     if not sub:
         raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
 
-    provider = await db.get_setting("ai_provider", "gemini")
-    model = await db.get_setting("ai_model", "gemini-2.0-flash")
-    api_key = await db.get_setting("ai_api_key", "")
     try:
-        items = await generate_questions_with_ai(
-            provider=provider,
-            api_key=api_key,
-            model=model,
+        connections = await resolve_ai_connections(db, body.connection_id)
+        items, ai_usage = await generate_questions_with_ai(
+            connections=connections,
+            thinking_level_override=body.thinking_level,
             subject_name=sub["name"],
             grade_group=body.grade_group,
             prompt_text=body.prompt,
@@ -507,7 +507,7 @@ async def ai_generate_questions(body: AiGenerateRequest, request: Request) -> di
             saved_count += 1
         await db.conn.commit()
 
-    return {"generated": items, "saved_count": saved_count}
+    return {"generated": items, "saved_count": saved_count, "ai_usage": ai_usage}
 
 
 @questions_router.post("/smart-import/analyze")
@@ -522,6 +522,8 @@ async def smart_import_analyze(
     exam_pack: str | None = Form(default=None),
     page_range: str | None = Form(default=None),
     max_questions: int = Form(default=25),
+    connection_id: str | None = Form(default=None),
+    thinking_level: str | None = Form(default=None),
 ) -> dict:
     db = request.app.state.db
     media_dir = request.app.state.settings.media_dir
@@ -569,16 +571,14 @@ async def smart_import_analyze(
     if use_mode not in ("tools", "ai"):
         use_mode = "tools"
 
+    ai_usage: dict[str, Any] | None = None
     try:
         if use_mode == "ai":
-            provider = await db.get_setting("ai_provider", "gemini")
-            model = await db.get_setting("ai_model", "gemini-2.0-flash")
-            api_key = await db.get_setting("ai_api_key", "")
-            items, warnings = await analyze_with_ai(
+            connections = await resolve_ai_connections(db, connection_id)
+            items, warnings, ai_usage = await analyze_with_ai(
                 extracted,
-                provider=provider,
-                api_key=api_key,
-                model=model,
+                connections=connections,
+                thinking_level_override=thinking_level,
                 subject_id=resolved_subject_id,
                 subject_name=resolved_subject_name,
                 grade_group=resolved_grade,
@@ -609,6 +609,7 @@ async def smart_import_analyze(
         "extracted_images": extracted.images,
         "warnings": warnings,
         "questions": items,
+        "ai_usage": ai_usage,
     }
 
 

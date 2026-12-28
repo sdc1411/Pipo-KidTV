@@ -3,7 +3,16 @@ import { Pin, Plus, Sparkles, Trash2, Upload } from "lucide-react";
 import { api } from "../lib/api";
 import { useAlert } from "../contexts/AlertContext";
 import { ALL_GRADES } from "../constants/grades";
-import type { AiGeneratedQuestion, ChildProfile, ExamPackSummary, Question, Subject } from "../types";
+import type {
+  AiConnection,
+  AiGeneratedQuestion,
+  AiUsageSummary,
+  ChildProfile,
+  ExamPackSummary,
+  Question,
+  Subject,
+  ThinkingLevel,
+} from "../types";
 import { ConfirmModal, Modal } from "./Modal";
 import { SmartImportModal } from "./SmartImportModal";
 
@@ -12,6 +21,7 @@ interface BankTabProps {
   questions: Question[];
   profiles: ChildProfile[];
   examPacks: ExamPackSummary[];
+  aiConnections: AiConnection[];
   aiConfigured: boolean;
   onRefresh: () => void;
 }
@@ -24,7 +34,15 @@ const COLOR_PRESETS = [
   { label: "Xanh dương", color: "#0284C7", bg: "#E0F2FE" },
 ];
 
-export function BankTab({ subjects, questions, profiles, examPacks, aiConfigured, onRefresh }: BankTabProps) {
+export function BankTab({
+  subjects,
+  questions,
+  profiles,
+  examPacks,
+  aiConnections,
+  aiConfigured,
+  onRefresh,
+}: BankTabProps) {
   const { showAlert } = useAlert();
   const [filterSub, setFilterSub] = useState("all");
   const [filterGrade, setFilterGrade] = useState("all");
@@ -60,6 +78,9 @@ export function BankTab({ subjects, questions, profiles, examPacks, aiConfigured
   const [aiGrade, setAiGrade] = useState("Lớp 8");
   const [aiPrompt, setAiPrompt] = useState("5 câu trắc nghiệm Địa lý vùng biển đảo Việt Nam");
   const [aiCount, setAiCount] = useState(5);
+  const [aiConnId, setAiConnId] = useState("");
+  const [aiThinking, setAiThinking] = useState<ThinkingLevel>("");
+  const [aiUsage, setAiUsage] = useState<AiUsageSummary | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiPreview, setAiPreview] = useState<AiGeneratedQuestion[]>([]);
 
@@ -166,7 +187,10 @@ export function BankTab({ subjects, questions, profiles, examPacks, aiConfigured
         prompt: aiPrompt,
         count: aiCount,
         save,
+        connection_id: aiConnId || undefined,
+        thinking_level: aiThinking || undefined,
       });
+      setAiUsage(res.ai_usage ?? null);
       if (save) {
         showAlert(`Đã lưu ${res.saved_count} câu hỏi AI vào kho offline!`, { type: "success" });
         setAiPreview([]);
@@ -563,6 +587,7 @@ export function BankTab({ subjects, questions, profiles, examPacks, aiConfigured
         open={impOpen}
         subjects={subjects}
         profiles={profiles}
+        aiConnections={aiConnections}
         aiConfigured={aiConfigured}
         onClose={() => setImpOpen(false)}
         onImported={onRefresh}
@@ -617,7 +642,55 @@ export function BankTab({ subjects, questions, profiles, examPacks, aiConfigured
           <label className="field-label">Yêu cầu sinh đề (Prompt)</label>
           <textarea rows={2} className="pipo-textarea" value={aiPrompt} onChange={(e) => setAiPrompt(e.target.value)} />
         </div>
-        <p className="onboard-hint">Cần cấu hình AI API Key (Gemini hoặc OpenAI) ở tab Hệ thống. Đề lưu xong sẽ chạy 100% offline.</p>
+        <div className="grid-2">
+          <div className="grid-item">
+            <label className="field-label">Kết nối AI</label>
+            <select className="pipo-select" value={aiConnId} onChange={(e) => setAiConnId(e.target.value)}>
+              <option value="">Tự động theo ưu tiên</option>
+              {aiConnections
+                .filter((c) => c.enabled)
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.model})
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div className="grid-item">
+            <label className="field-label">Mức suy nghĩ</label>
+            <select
+              className="pipo-select"
+              value={aiThinking}
+              onChange={(e) => setAiThinking(e.target.value as ThinkingLevel)}
+            >
+              <option value="">Theo kết nối</option>
+              <option value="low">Thấp (low)</option>
+              <option value="medium">Trung bình (medium)</option>
+              <option value="high">Cao (high)</option>
+              <option value="xhigh">Rất cao (xhigh)</option>
+              <option value="max">Tối đa (max)</option>
+            </select>
+          </div>
+        </div>
+        <p className="onboard-hint">Quản lý API Key (Gemini / OpenAI / Claude) ở tab Hệ thống. Đề lưu xong sẽ chạy 100% offline.</p>
+        {aiUsage ? (
+          <div
+            style={{
+              background: "#F0F9FF",
+              border: "1px solid #BAE6FD",
+              color: "#0369A1",
+              borderRadius: 12,
+              padding: "7px 10px",
+              fontSize: "0.73rem",
+              fontWeight: 700,
+            }}
+          >
+            {aiUsage.model} • {aiUsage.input_tokens}/{aiUsage.output_tokens} tokens
+            {aiUsage.cost_usd !== null && aiUsage.cost_usd !== undefined
+              ? ` • ~$${aiUsage.cost_usd.toFixed(4)} (~${(aiUsage.cost_vnd ?? 0).toLocaleString("vi-VN")}đ)`
+              : ""}
+          </div>
+        ) : null}
         {aiPreview.map((item, idx) => (
           <div key={idx} className="list-item">
             <div style={{ fontSize: "0.8rem", fontWeight: 800 }}>{item.prompt}</div>

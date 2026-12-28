@@ -8,6 +8,13 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.integrations.web_push import format_push_summary
+from app.quiz.ai_providers import (
+    PROVIDER_CATALOG,
+    VALID_PROVIDERS,
+    is_valid_thinking_level,
+    mask_api_key,
+    test_and_list_models,
+)
 from app.security import ParentDep, hash_secret
 from app.timeutil import now_iso, now_local
 
@@ -30,10 +37,39 @@ class SystemSettingsPatch(BaseModel):
     telegram_token: str | None = None
     telegram_chat_ids: str | None = None
     web_push_enabled: bool | None = None
-    ai_provider: str | None = Field(default=None, pattern="^(gemini|openai)$")
+    ai_provider: str | None = Field(default=None, pattern="^(gemini|openai|claude)$")
     ai_model: str | None = None
     ai_api_key: str | None = None
     tv_device_ip: str | None = None
+
+
+class AiConnectionCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    provider: str = Field(pattern="^(gemini|openai|claude)$")
+    api_key: str = Field(min_length=8, max_length=512)
+    model: str = Field(min_length=1, max_length=100)
+    thinking_level: str = ""
+    enabled: bool = True
+
+
+class AiConnectionPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    provider: str | None = Field(default=None, pattern="^(gemini|openai|claude)$")
+    api_key: str | None = None
+    model: str | None = Field(default=None, min_length=1, max_length=100)
+    thinking_level: str | None = None
+    enabled: bool | None = None
+    priority: int | None = Field(default=None, ge=1, le=999)
+
+
+class AiConnectionReorderBody(BaseModel):
+    ordered_ids: list[str] = Field(min_length=1)
+
+
+class AiConnectionTestBody(BaseModel):
+    connection_id: str | None = None
+    provider: str | None = None
+    api_key: str | None = None
 
 
 class TelegramTestBody(BaseModel):
@@ -139,11 +175,35 @@ def _mask_secret(val: str) -> str:
     return f"{val[:4]}••••{val[-4:]}"
 
 
+def _serialize_ai_connection(r: dict[str, Any]) -> dict[str, Any]:
+    prov = str(r["provider"])
+    return {
+        "id": r["id"],
+        "name": r["name"],
+        "provider": prov,
+        "provider_label": PROVIDER_CATALOG.get(prov, {}).get("label", prov),
+        "key_tail": r.get("key_tail") or "",
+        "key_masked": mask_api_key(r.get("api_key") or ""),
+        "model": r["model"],
+        "thinking_level": r.get("thinking_level") or "",
+        "priority": int(r["priority"]),
+        "enabled": bool(r["enabled"]),
+        "last_test_status": r.get("last_test_status"),
+        "last_tested_at": r.get("last_tested_at"),
+        "created_at": r["created_at"],
+    }
+
+
 @system_router.get("/settings")
 async def get_system_settings(request: Request) -> dict:
     db = request.app.state.db
     s = await db.get_all_settings()
     push_count = await db.fetch_one("SELECT COUNT(*) AS c FROM push_subscriptions")
+    ai_cnt_row = await db.fetch_one("SELECT COUNT(*) AS c FROM ai_connections WHERE enabled = 1")
+    ai_total_row = await db.fetch_one("SELECT COUNT(*) AS c FROM ai_connections")
+    enabled_ai_count = int(ai_cnt_row["c"]) if ai_cnt_row else 0
+    total_ai_count = int(ai_total_row["c"]) if ai_total_row else 0
+    has_legacy_key = bool(s.get("ai_api_key", "").strip())
     return {
         "warn1_min": int(s.get("warn1_min", "5")),
         "warn2_min": int(s.get("warn2_min", "1")),
@@ -161,13 +221,161 @@ async def get_system_settings(request: Request) -> dict:
         "web_push_enabled": s.get("web_push_enabled", "false").lower() == "true",
         "web_push_subscribers": int(push_count["c"]) if push_count else 0,
         "ai_provider": s.get("ai_provider", "gemini"),
-        "ai_model": s.get("ai_model", "gemini-2.0-flash"),
-        "ai_api_key_set": bool(s.get("ai_api_key", "")),
+        "ai_model": s.get("ai_model", "gemini-2.5-flash"),
+        "ai_api_key_set": (enabled_ai_count > 0) or has_legacy_key,
         "ai_api_key_masked": _mask_secret(s.get("ai_api_key", "")),
+        "ai_connections_count": total_ai_count,
         "tv_apk_version_code": int(s.get("tv_apk_version_code", "1")),
         "tv_apk_version_name": s.get("tv_apk_version_name", "1.0.0"),
         "tv_device_ip": s.get("tv_device_ip", "192.168.1.65"),
     }
+
+
+@system_router.get("/ai-connections")
+async def list_ai_connections(request: Request) -> dict:
+    rows = await request.app.state.db.fetch_all(
+        "SELECT * FROM ai_connections ORDER BY priority ASC, created_at ASC"
+    )
+    return {
+        "connections": [_serialize_ai_connection(r) for r in rows],
+        "catalog": PROVIDER_CATALOG,
+    }
+
+
+@system_router.post("/ai-connections", status_code=201)
+async def create_ai_connection(body: AiConnectionCreate, request: Request) -> dict:
+    db = request.app.state.db
+    level = body.thinking_level.strip().lower()
+    if not is_valid_thinking_level(body.provider, level):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Mức suy nghĩ '{level}' không hợp lệ cho {body.provider}.",
+        )
+    key = body.api_key.strip()
+    if len(key) < 8:
+        raise HTTPException(status_code=400, detail="API Key phải có ít nhất 8 ký tự.")
+    max_row = await db.fetch_one("SELECT COALESCE(MAX(priority), 0) AS m FROM ai_connections")
+    priority = int(max_row["m"]) + 1 if max_row else 1
+    cid = f"ai_{uuid.uuid4().hex[:10]}"
+    ts = now_iso(db.settings.timezone)
+    await db.execute(
+        """
+        INSERT INTO ai_connections (
+            id, name, provider, api_key, key_tail, model,
+            thinking_level, priority, enabled, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            cid,
+            body.name.strip(),
+            body.provider,
+            key,
+            key[-4:],
+            body.model.strip(),
+            level,
+            priority,
+            1 if body.enabled else 0,
+            ts,
+        ),
+    )
+    row = await db.fetch_one("SELECT * FROM ai_connections WHERE id = ?", (cid,))
+    assert row is not None
+    return _serialize_ai_connection(row)
+
+
+@system_router.patch("/ai-connections/{conn_id}")
+async def update_ai_connection(conn_id: str, body: AiConnectionPatch, request: Request) -> dict:
+    db = request.app.state.db
+    existing = await db.fetch_one("SELECT * FROM ai_connections WHERE id = ?", (conn_id,))
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy kết nối AI.")
+
+    data = body.model_dump(exclude_unset=True)
+    next_provider = str(data.get("provider") or existing["provider"])
+    if next_provider not in VALID_PROVIDERS:
+        raise HTTPException(status_code=400, detail="Nhà cung cấp AI không hợp lệ.")
+    if "thinking_level" in data and data["thinking_level"] is not None:
+        lvl = str(data["thinking_level"]).strip().lower()
+        if not is_valid_thinking_level(next_provider, lvl):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Mức suy nghĩ '{lvl}' không hợp lệ cho {next_provider}.",
+            )
+        data["thinking_level"] = lvl
+
+    updates: dict[str, Any] = {}
+    if "name" in data and data["name"] is not None:
+        updates["name"] = str(data["name"]).strip()
+    if "provider" in data and data["provider"] is not None:
+        updates["provider"] = next_provider
+    if "model" in data and data["model"] is not None:
+        updates["model"] = str(data["model"]).strip()
+    if "thinking_level" in data and data["thinking_level"] is not None:
+        updates["thinking_level"] = data["thinking_level"]
+    if "priority" in data and data["priority"] is not None:
+        updates["priority"] = int(data["priority"])
+    if "enabled" in data and data["enabled"] is not None:
+        updates["enabled"] = 1 if data["enabled"] else 0
+    if "api_key" in data and data["api_key"] is not None and str(data["api_key"]).strip():
+        new_key = str(data["api_key"]).strip()
+        if len(new_key) < 8:
+            raise HTTPException(status_code=400, detail="API Key phải có ít nhất 8 ký tự.")
+        updates["api_key"] = new_key
+        updates["key_tail"] = new_key[-4:]
+        updates["last_test_status"] = None
+        updates["last_tested_at"] = None
+
+    if updates:
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        await db.execute(f"UPDATE ai_connections SET {set_clause} WHERE id = ?", (*updates.values(), conn_id))
+
+    row = await db.fetch_one("SELECT * FROM ai_connections WHERE id = ?", (conn_id,))
+    assert row is not None
+    return _serialize_ai_connection(row)
+
+
+@system_router.post("/ai-connections/reorder")
+async def reorder_ai_connections(body: AiConnectionReorderBody, request: Request) -> dict:
+    db = request.app.state.db
+    rows = await db.fetch_all("SELECT id FROM ai_connections")
+    existing_ids = {r["id"] for r in rows}
+    if len(set(body.ordered_ids)) != len(body.ordered_ids) or set(body.ordered_ids) != existing_ids:
+        raise HTTPException(status_code=400, detail="Danh sách thứ tự không khớp với các kết nối hiện có.")
+    for idx, cid in enumerate(body.ordered_ids, start=1):
+        await db.conn.execute("UPDATE ai_connections SET priority = ? WHERE id = ?", (idx, cid))
+    await db.conn.commit()
+    updated = await db.fetch_all("SELECT * FROM ai_connections ORDER BY priority ASC, created_at ASC")
+    return {"connections": [_serialize_ai_connection(r) for r in updated]}
+
+
+@system_router.delete("/ai-connections/{conn_id}")
+async def delete_ai_connection(conn_id: str, request: Request) -> dict:
+    await request.app.state.db.execute("DELETE FROM ai_connections WHERE id = ?", (conn_id,))
+    return {"ok": True}
+
+
+@system_router.post("/ai-connections/test")
+async def test_ai_connection(body: AiConnectionTestBody, request: Request) -> dict:
+    db = request.app.state.db
+    key = (body.api_key or "").strip()
+    prov = (body.provider or "").strip().lower()
+    conn_id = (body.connection_id or "").strip()
+
+    if not key and conn_id:
+        row = await db.fetch_one("SELECT * FROM ai_connections WHERE id = ?", (conn_id,))
+        if not row:
+            raise HTTPException(status_code=404, detail="Không tìm thấy kết nối AI.")
+        key = str(row["api_key"])
+        prov = prov or str(row["provider"])
+
+    result = await test_and_list_models(prov, key)
+    if conn_id:
+        ts = now_iso(db.settings.timezone)
+        await db.execute(
+            "UPDATE ai_connections SET last_test_status = ?, last_tested_at = ? WHERE id = ?",
+            (result["status"], ts, conn_id),
+        )
+    return result
 
 
 @system_router.patch("/settings")

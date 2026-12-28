@@ -161,6 +161,21 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ai_connections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    provider TEXT NOT NULL CHECK (provider IN ('gemini', 'openai', 'claude')),
+    api_key TEXT NOT NULL,
+    key_tail TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL,
+    thinking_level TEXT NOT NULL DEFAULT '',
+    priority INTEGER NOT NULL DEFAULT 1,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_test_status TEXT,
+    last_tested_at TEXT,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_questions_subject_grade ON questions(subject_id, grade_group, enabled);
 CREATE INDEX IF NOT EXISTS idx_quiz_attempts_child_created ON quiz_attempts(child_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_overtime_status ON overtime_requests(status, created_at);

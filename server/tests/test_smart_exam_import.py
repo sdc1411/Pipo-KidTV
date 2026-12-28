@@ -159,10 +159,14 @@ def test_smart_import_api_commit_media_and_pinned_quiz(
 
 
 def test_smart_import_ai_mode_mocked(auth_client: TestClient) -> None:
-    # Configure dummy AI key so analyze_with_ai runs
+    import json
+
+    from app.quiz.ai_providers import AiCallResult
+
+    # Configure dummy AI key so analyze_with_ai runs via legacy fallback
     auth_client.patch(
         "/api/system/settings",
-        json={"ai_provider": "gemini", "ai_model": "gemini-2.0-flash", "ai_api_key": "fake-key"},
+        json={"ai_provider": "gemini", "ai_model": "gemini-2.5-flash", "ai_api_key": "fake-key-123456"},
     )
     sample = SAMPLES_DIR / "ĐỀ CƯƠNG MÔN CÔNG NGHỆ 3.docx"
     fake_ai_output = [
@@ -178,13 +182,25 @@ def test_smart_import_ai_mode_mocked(auth_client: TestClient) -> None:
             "needs_answer_review": False,
         }
     ]
-    with patch("app.quiz.exam_importer._call_gemini", new=AsyncMock(return_value=fake_ai_output)):
+    fake_res = AiCallResult(
+        text=json.dumps(fake_ai_output, ensure_ascii=False),
+        model_used="gemini-2.5-flash",
+        input_tokens=1000,
+        output_tokens=500,
+        cost_usd=0.00155,
+        cost_vnd=40,
+    )
+    with patch("app.quiz.ai_generator.call_provider_json", new=AsyncMock(return_value=fake_res)):
         resp = auth_client.post(
             "/api/questions/smart-import/analyze",
             files={"file": (sample.name, sample.read_bytes(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
-            data={"mode": "ai", "subject_name": "Công nghệ", "grade_group": "Lớp 3", "max_questions": "5"},
+            data={"mode": "ai", "subject_name": "Công nghệ", "grade_group": "Lớp 3", "max_questions": "5", "thinking_level": "high"},
         )
     assert resp.status_code == 200, resp.text
-    qs = resp.json()["questions"]
+    body = resp.json()
+    qs = body["questions"]
     assert len(qs) == 1
     assert qs[0]["needs_image"] is True  # "quan sát hình bên" with no image_url
+    assert body["ai_usage"]["thinking_level"] == "high"
+    assert body["ai_usage"]["input_tokens"] == 1000
+    assert body["ai_usage"]["output_tokens"] == 500

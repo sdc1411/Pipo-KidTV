@@ -1,5 +1,9 @@
 import type {
+  AiConnection,
   AiGeneratedQuestion,
+  AiProvider,
+  AiProviderCatalogItem,
+  AiUsageSummary,
   AnalyticsSummary,
   BlockedSchedule,
   ChildProfile,
@@ -11,6 +15,7 @@ import type {
   SmartImportAnalyzeResponse,
   Subject,
   SystemSettings,
+  ThinkingLevel,
   TvMessage,
 } from "../types";
 
@@ -215,9 +220,60 @@ export const api = {
     prompt: string;
     count: number;
     save: boolean;
+    connection_id?: string | null;
+    thinking_level?: ThinkingLevel | null;
   }) =>
-    apiFetch<{ generated: AiGeneratedQuestion[]; saved_count: number }>(
+    apiFetch<{ generated: AiGeneratedQuestion[]; saved_count: number; ai_usage?: AiUsageSummary }>(
       "/api/questions/ai-generate",
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  listAiConnections: () =>
+    apiFetch<{
+      connections: AiConnection[];
+      catalog: Record<AiProvider, AiProviderCatalogItem>;
+    }>("/api/system/ai-connections"),
+  createAiConnection: (payload: {
+    name: string;
+    provider: AiProvider;
+    api_key: string;
+    model: string;
+    thinking_level: ThinkingLevel;
+    enabled: boolean;
+  }) =>
+    apiFetch<AiConnection>("/api/system/ai-connections", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateAiConnection: (
+    id: string,
+    payload: Partial<{
+      name: string;
+      provider: AiProvider;
+      api_key: string;
+      model: string;
+      thinking_level: ThinkingLevel;
+      enabled: boolean;
+      priority: number;
+    }>,
+  ) =>
+    apiFetch<AiConnection>(`/api/system/ai-connections/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  reorderAiConnections: (ordered_ids: string[]) =>
+    apiFetch<{ connections: AiConnection[] }>("/api/system/ai-connections/reorder", {
+      method: "POST",
+      body: JSON.stringify({ ordered_ids }),
+    }),
+  deleteAiConnection: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/system/ai-connections/${id}`, { method: "DELETE" }),
+  testAiConnection: (payload: {
+    connection_id?: string;
+    provider?: AiProvider;
+    api_key?: string;
+  }) =>
+    apiFetch<{ ok: boolean; status: string; models: string[]; detail: string }>(
+      "/api/system/ai-connections/test",
       { method: "POST", body: JSON.stringify(payload) },
     ),
   listExamPacks: () =>
