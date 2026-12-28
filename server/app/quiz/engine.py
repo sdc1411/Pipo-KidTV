@@ -169,7 +169,8 @@ async def generate_quiz_pack(
                 abs((grade_number(r["grade_group"]) or target_num) - target_num),
             )
         )
-        pool = db_exact + db_other
+        # A generator always has a question of the right grade, so never borrow one from another grade.
+        pool = db_exact if subject["has_generator"] else db_exact + db_other
 
         for _ in range(needed):
             chosen_grade = rng.choice(quiz_grades)

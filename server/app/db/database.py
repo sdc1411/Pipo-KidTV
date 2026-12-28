@@ -9,7 +9,7 @@ import aiosqlite
 
 from app.config import Settings
 from app.quiz.grades import normalize_grade
-from app.quiz.seed_bank import SEED_QUESTIONS
+from app.quiz.seed_bank import SEED_PACKS, SEED_QUESTIONS
 from app.security import hash_secret
 from app.timeutil import now_iso
 
@@ -402,27 +402,39 @@ class Database:
         # Seed questions if no seed questions exist
         q_count = await self.fetch_one("SELECT COUNT(*) AS cnt FROM questions WHERE source = 'seed'")
         if q_count and q_count["cnt"] == 0:
-            for idx, q in enumerate(SEED_QUESTIONS):
-                await self.conn.execute(
-                    """
-                    INSERT OR IGNORE INTO questions (
-                        id, subject_id, grade_group, topic, prompt, options_json,
-                        answer_index, explain, tts_text, source, enabled, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-                    """,
-                    (
-                        f"seed_{idx + 1:03d}",
-                        q["subject_id"],
-                        q["grade_group"],
-                        q["topic"],
-                        q["prompt"],
-                        json.dumps(q["options"], ensure_ascii=False),
-                        q["answer_index"],
-                        q["explain"],
-                        q.get("tts_text"),
-                        "seed",
-                        ts,
-                    ),
-                )
+            await self._insert_seed_questions("seed", SEED_QUESTIONS, ts)
+        for pack, questions in SEED_PACKS.items():
+            loaded = await self.conn.execute(
+                "INSERT OR IGNORE INTO system_settings (key, value, updated_at) VALUES (?, 'true', ?)",
+                (f"seed_pack_{pack}", ts),
+            )
+            if loaded.rowcount > 0:
+                await self._insert_seed_questions(f"seed_{pack}", questions, ts)
 
         await self.conn.commit()
+
+    async def _insert_seed_questions(self, id_prefix: str, questions: list[dict[str, Any]], ts: str) -> None:
+        for idx, q in enumerate(questions):
+            # A family may have removed a subject; its questions would have nowhere to show.
+            await self.conn.execute(
+                """
+                INSERT OR IGNORE INTO questions (
+                    id, subject_id, grade_group, topic, prompt, options_json,
+                    answer_index, explain, tts_text, source, enabled, created_at
+                ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 'seed', 1, ?
+                WHERE EXISTS (SELECT 1 FROM subjects WHERE id = ?)
+                """,
+                (
+                    f"{id_prefix}_{idx + 1:03d}",
+                    q["subject_id"],
+                    q["grade_group"],
+                    q["topic"],
+                    q["prompt"],
+                    json.dumps(q["options"], ensure_ascii=False),
+                    q["answer_index"],
+                    q["explain"],
+                    q.get("tts_text"),
+                    ts,
+                    q["subject_id"],
+                ),
+            )

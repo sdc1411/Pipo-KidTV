@@ -77,12 +77,34 @@ class ScheduleAndPinTest {
     @Test
     fun colonIsReadAsDivisionOnlyBetweenOperands() {
         fun spoken(s: String) = TvTtsSpeaker.formatVietnameseForTts(s)
-        assertEquals("Tính: 24 chia 6 bằng", spoken("Tính: 24 : 6 = ?"))
+        assertEquals("Tính, 24 chia 6 bằng", spoken("Tính: 24 : 6 = ?"))
         assertEquals("(8 cộng 4) chia 2 bằng", spoken("(8 + 4) : 2 = ?"))
         assertEquals("x chia 3 bằng 5", spoken("x : 3 = 5"))
         assertEquals("48 chia 6 bằng", spoken("48:6 = ?"))
-        assertEquals("Câu 1: 5 quả táo", spoken("Câu 1: 5 quả táo"))
-        assertEquals("Tìm x: x cộng 3 bằng 5", spoken("Tìm x: x + 3 = 5"))
-        assertEquals("Mẹ nhắn: 7:30 đi ngủ nhé", spoken("Mẹ nhắn: 7:30 đi ngủ nhé"))
+        assertEquals("Câu 1, 5 quả táo", spoken("Câu 1: 5 quả táo"))
+        assertEquals("Tìm x, x cộng 3 bằng 5", spoken("Tìm x: x + 3 = 5"))
+        assertEquals("Mẹ nhắn, 7 giờ 30 đi ngủ nhé", spoken("Mẹ nhắn: 7:30 đi ngủ nhé"))
+    }
+
+    @Test
+    fun symbolsOfExamQuestionsAreReadAsWords() {
+        fun spoken(s: String) = TvTtsSpeaker.formatVietnameseForTts(s)
+        assertEquals(
+            "Số thích hợp điền vào ô trống để hỏi chấm cộng 275 bằng 640 là",
+            spoken("Số thích hợp điền vào ô trống để ? + 275 = 640 là:"),
+        )
+        assertEquals("Số thích hợp là, 42 chia ô trống bằng 7", spoken("Số thích hợp là: 42 : ☐ = 7"))
+        assertEquals("42 chia hỏi chấm bằng 7", spoken("42 : ? = 7"))
+        assertEquals("ô trống nhân 5 bằng 655 trừ 155", spoken("☐ x 5 = 655 - 155"))
+        assertEquals("Giá trị của biểu thức 936 chia 4 trừ 125 là", spoken("Giá trị của biểu thức 936 : 4 – 125 là:"))
+        assertEquals("800 trừ chấm chấm bằng 350", spoken("800 – ..... = 350"))
+        assertEquals("Số nào lớn nhất", spoken("Số nào lớn nhất?"))
+        assertEquals("2 nhân 4 nhân 3 bằng", spoken("2·4·3 = ?"))
+        assertEquals("5 lớn hơn 3", spoken("5 > 3"))
+        assertEquals("Bé 6 - 8 tuổi ngủ lúc 21 giờ", spoken("Bé 6 - 8 tuổi ngủ lúc 21:00"))
+        assertEquals("Từ nào chỉ hoạt động", spoken("Từ nào chỉ hoạt động :"))
+        for (s in listOf("a : b", "Đề 1:5", "Chọn: A: 1", ":", "Lan nói : \"Chào\"")) {
+            assertFalse(s, spoken(s).contains(":"))
+        }
     }
 }
