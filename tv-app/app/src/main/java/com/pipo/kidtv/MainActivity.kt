@@ -7,6 +7,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +68,10 @@ class MainActivity : ComponentActivity() {
                 val ui by GuardStateHolder.state.collectAsState()
                 var setupError by remember { mutableStateOf<String?>(null) }
                 var quizQuestions by remember { mutableStateOf<List<QuizQuestion>>(emptyList()) }
+                var quizSessionKey by remember { mutableIntStateOf(0) }
+
+                fun initialQuizFetchCount(questionsToUnlock: Int): Int =
+                    (questionsToUnlock * 3).coerceIn(15, 30)
 
                 when (ui.mode) {
                     TvMode.SETUP -> SetupScreen(
@@ -100,10 +105,16 @@ class MainActivity : ComponentActivity() {
                                 profile = active,
                                 subjects = ui.subjects,
                                 questions = quizQuestions,
+                                sessionKey = quizSessionKey,
                                 serverBaseUrl = ui.serverUrl,
                                 autoReadQuestions = ui.settings.ttsReadQuestions,
                                 onSpeakEnglish = { text -> KidTvGuardService.instance?.speakEnglish(text) },
                                 onSpeakVietnamese = { text -> KidTvGuardService.instance?.speakVietnamese(text) },
+                                onNeedMoreQuestions = { excludeIds ->
+                                    runCatching {
+                                        api.startQuiz(active.id, 15, excludeIds)
+                                    }.getOrDefault(emptyList())
+                                },
                                 onBack = {
                                     KidTvGuardService.instance?.stopSpeaking()
                                     GuardStateHolder.update { it.copy(mode = TvMode.LOCK) }
@@ -133,8 +144,9 @@ class MainActivity : ComponentActivity() {
                             val active = ui.activeProfile ?: return@TimeoutScreen
                             lifecycleScope.launch {
                                 quizQuestions = runCatching {
-                                    api.startQuiz(active.id, active.questionsToUnlock)
+                                    api.startQuiz(active.id, initialQuizFetchCount(active.questionsToUnlock))
                                 }.getOrDefault(GuardStateHolder.offlineQuestionsMap[active.id].orEmpty())
+                                quizSessionKey += 1
                                 GuardStateHolder.update { it.copy(mode = TvMode.QUIZ) }
                             }
                         },
@@ -234,9 +246,10 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 lifecycleScope.launch {
                                     val loaded = runCatching {
-                                        api.startQuiz(profile.id, profile.questionsToUnlock)
+                                        api.startQuiz(profile.id, initialQuizFetchCount(profile.questionsToUnlock))
                                     }.getOrDefault(GuardStateHolder.offlineQuestionsMap[profile.id].orEmpty())
                                     quizQuestions = loaded
+                                    quizSessionKey += 1
                                     GuardStateHolder.update { it.copy(mode = TvMode.QUIZ) }
                                 }
                             }

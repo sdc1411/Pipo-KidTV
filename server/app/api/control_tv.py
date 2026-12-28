@@ -43,7 +43,8 @@ class VerifyPinBody(BaseModel):
 
 class QuizStartBody(BaseModel):
     child_id: str
-    count: int | None = Field(default=None, ge=1, le=30)
+    count: int | None = Field(default=None, ge=1, le=50)
+    exclude_ids: list[str] = Field(default_factory=list)
 
 
 class UnlockDirectBody(BaseModel):
@@ -174,7 +175,7 @@ async def tv_bootstrap(request: Request) -> dict:
     # Small offline fallback pack per profile so TV keeps working if LAN drops
     offline_questions: dict[str, list[dict[str, Any]]] = {}
     for p in profiles:
-        offline_questions[p["id"]] = await generate_quiz_pack(db, p["id"], count=10)
+        offline_questions[p["id"]] = await generate_quiz_pack(db, p["id"], count=18)
 
     return {
         "server_time": now_iso(db.settings.timezone),
@@ -301,7 +302,9 @@ async def tv_unlock_direct(body: UnlockDirectBody, request: Request) -> dict:
 async def tv_quiz_start(body: QuizStartBody, request: Request) -> dict:
     db = request.app.state.db
     try:
-        questions = await generate_quiz_pack(db, body.child_id, count=body.count)
+        questions = await generate_quiz_pack(
+            db, body.child_id, count=body.count, exclude_ids=body.exclude_ids
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"child_id": body.child_id, "questions": questions}

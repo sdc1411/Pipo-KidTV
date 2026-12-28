@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -29,6 +30,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -63,16 +65,19 @@ import com.pipo.kidtv.ui.theme.PipoTextMain
 import com.pipo.kidtv.ui.theme.PipoTextMuted
 import com.pipo.kidtv.ui.theme.parseColorSafe
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun QuizGateScreen(
     profile: TvProfile,
     subjects: List<TvSubject>,
     questions: List<QuizQuestion>,
+    sessionKey: Int = 0,
     serverBaseUrl: String = "",
     autoReadQuestions: Boolean = true,
     onSpeakEnglish: (String) -> Unit,
     onSpeakVietnamese: (String) -> Unit = {},
+    onNeedMoreQuestions: suspend (excludeIds: List<String>) -> List<QuizQuestion> = { emptyList() },
     onBack: () -> Unit,
     onComplete: (List<QuizResultItem>) -> Unit
 ) {
@@ -83,21 +88,37 @@ fun QuizGateScreen(
                 .background(Brush.linearGradient(listOf(PipoPastelCream, PipoPastelSky, PipoPastelPink))),
             contentAlignment = Alignment.Center
         ) {
-            Text("Đang chuẩn bị bài tập cho ${profile.name}...", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Đang chuẩn bị bài tập cho ${profile.name}...",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = PipoTextMain
+            )
         }
         return
     }
 
-    var currentIndex by remember { mutableIntStateOf(0) }
-    var correctCount by remember { mutableIntStateOf(0) }
-    var goal by remember { mutableIntStateOf(profile.questionsToUnlock.coerceAtLeast(1)) }
-    var selectedOpt by remember { mutableStateOf<Int?>(null) }
-    var lockRemainingSec by remember { mutableIntStateOf(0) }
-    val results = remember { mutableStateListOf<QuizResultItem>() }
+    val scope = rememberCoroutineScope()
+    val questionQueue = remember(profile.id, sessionKey) {
+        mutableStateListOf<QuizQuestion>().apply { addAll(questions) }
+    }
+    var queueIndex by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
+    var currentQuestion by remember(profile.id, sessionKey) { mutableStateOf(questions.first()) }
+    var stepCounter by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
+    var correctCount by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
+    var goal by remember(profile.id, sessionKey) { mutableIntStateOf(profile.questionsToUnlock.coerceAtLeast(1)) }
+    var selectedOpt by remember(profile.id, sessionKey) { mutableStateOf<Int?>(null) }
+    var lockRemainingSec by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
+    var loadingMore by remember(profile.id, sessionKey) { mutableStateOf(false) }
+    val results = remember(profile.id, sessionKey) { mutableStateListOf<QuizResultItem>() }
+    val answeredCorrectIds = remember(profile.id, sessionKey) { mutableSetOf<String>() }
+    val wrongPool = remember(profile.id, sessionKey) { mutableStateListOf<QuizQuestion>() }
+    val seenIds = remember(profile.id, sessionKey) { mutableSetOf<String>().apply { add(questions.first().id) } }
+
     val optionAFocus = remember { FocusRequester() }
     val nextBtnFocus = remember { FocusRequester() }
 
-    val q = questions[currentIndex % questions.size]
+    val q = currentQuestion
     val subject = subjects.firstOrNull { it.id == q.subjectId }
     val subColor = parseColorSafe(subject?.colorHex ?: "#E41E66", PipoPink)
     val subBg = parseColorSafe(subject?.bgHex ?: "#FCE7F3", Color(0xFFFCE7F3))
@@ -109,15 +130,64 @@ fun QuizGateScreen(
         value = QuestionImageLoader.load(serverBaseUrl, q.imageUrl)
     }
 
-    LaunchedEffect(currentIndex, questions.size) {
+    fun fetchMoreIfNeeded() {
+        val remainingUnseen = (queueIndex + 1 until questionQueue.size)
+            .count { questionQueue[it].id !in answeredCorrectIds }
+        if (remainingUnseen <= 2 && !loadingMore) {
+            loadingMore = true
+            val excludeSnapshot = (seenIds + questionQueue.map { it.id }).toList()
+            scope.launch {
+                val extra = runCatching { onNeedMoreQuestions(excludeSnapshot) }.getOrDefault(emptyList())
+                val existingIds = questionQueue.map { it.id }.toSet()
+                val existingPrompts = questionQueue.map { it.prompt }.toSet()
+                extra.forEach { item ->
+                    if (item.id !in existingIds && item.id !in answeredCorrectIds && item.prompt !in existingPrompts) {
+                        questionQueue.add(item)
+                    }
+                }
+                loadingMore = false
+            }
+        }
+    }
+
+    fun advanceToNextQuestion() {
+        // 1. Prefer unseen questions in queue that were not answered correctly yet
+        var foundIdx = -1
+        for (i in (queueIndex + 1) until questionQueue.size) {
+            if (questionQueue[i].id !in answeredCorrectIds) {
+                foundIdx = i
+                break
+            }
+        }
+        if (foundIdx >= 0) {
+            queueIndex = foundIdx
+            currentQuestion = questionQueue[foundIdx]
+        } else if (wrongPool.isNotEmpty()) {
+            // 2. If queue exhausted, review only questions the child got wrong earlier
+            val nextWrong = wrongPool.removeAt(0)
+            currentQuestion = nextWrong
+        } else {
+            // 3. Last-resort fallback when the entire DB bank is smaller than the session goal
+            val nextIdx = (queueIndex + 1) % questionQueue.size
+            queueIndex = nextIdx
+            currentQuestion = questionQueue[nextIdx]
+        }
+        seenIds.add(currentQuestion.id)
+        selectedOpt = null
+        stepCounter += 1
+        fetchMoreIfNeeded()
+    }
+
+    LaunchedEffect(stepCounter) {
         withFrameNanos {}
         delay(80L)
         runCatching { optionAFocus.requestFocus() }
+        fetchMoreIfNeeded()
         if (!q.ttsText.isNullOrBlank()) {
-            delay(220L)
+            delay(200L)
             onSpeakEnglish(q.ttsText)
         } else if (autoReadQuestions) {
-            delay(220L)
+            delay(200L)
             onSpeakVietnamese(q.prompt)
         }
     }
@@ -142,68 +212,95 @@ fun QuizGateScreen(
     val optionBorders = listOf(Color(0xFFFECDD3), Color(0xFFBAE6FD), Color(0xFFBBF7D0), Color(0xFFFED7AA))
     val optionBadges = listOf(PipoPink, PipoBlue, PipoGreen, PipoOrange)
 
+    // Adaptive typography to prevent vertical or horizontal clipping on 960x540dp TV screen
+    val promptLen = q.prompt.length
+    val maxOptLen = q.options.maxOfOrNull { it.length } ?: 0
+    val optFontSize = when {
+        maxOptLen <= 28 -> 18.sp
+        maxOptLen <= 52 -> 15.5.sp
+        else -> 13.5.sp
+    }
+    val optLineHeight = when {
+        maxOptLen <= 28 -> 23.sp
+        maxOptLen <= 52 -> 20.sp
+        else -> 18.sp
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.linearGradient(listOf(PipoPastelCream, PipoPastelSky, PipoPastelPink)))
-            .padding(horizontal = 42.dp, vertical = 26.dp)
+            .padding(horizontal = 36.dp, vertical = 18.dp)
     ) {
-        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-            // Top bar
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // 1. Top bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     DpadFocusableCard(onClick = onBack, cornerRadius = 999.dp) {
                         Text(
                             "← Đổi bé",
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = PipoTextMuted,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                         )
                     }
                     Surface(shape = CircleShape, color = subBg) {
                         Text(
                             "${subject?.icon ?: "📘"} ${subject?.name ?: q.subjectId} • ${q.gradeGroup}",
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = subColor,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                         )
                     }
                     if (q.examPack.isNotBlank()) {
                         Surface(shape = CircleShape, color = Color(0xFFFFEDD5)) {
                             Text(
                                 "📌 ${q.examPack}",
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFFC2410C),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
-                                    .widthIn(max = 260.dp)
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    .widthIn(max = 220.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }
                 }
                 Text(
-                    "Đúng $correctCount/$goal câu  •  ⭐ ${profile.stars}",
-                    fontSize = 18.sp,
+                    "Đúng $correctCount/$goal • ⭐ ${profile.stars}",
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Black,
-                    color = PipoTextMain
+                    color = PipoTextMain,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
-            // Progress bar
+            // 2. Progress bar
             val progress = (correctCount.toFloat() / goal.coerceAtLeast(1)).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(12.dp)
+                    .height(10.dp)
                     .background(Color.White, CircleShape)
             ) {
                 Box(
@@ -214,49 +311,128 @@ fun QuizGateScreen(
                 )
             }
 
-            // Question Card
+            // 3. Question Card (flexes cleanly inside remaining height so answers & bottom bar never clip)
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = true),
+                shape = RoundedCornerShape(24.dp),
                 color = Color.White,
-                shadowElevation = 8.dp
+                shadowElevation = 6.dp
             ) {
                 val bmp = questionBitmap
-                if (bmp != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(22.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Hình minh họa câu hỏi",
-                            contentScale = ContentScale.Fit,
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (bmp != null) {
+                        val imgPromptSize = when {
+                            promptLen <= 75 -> 21.sp
+                            promptLen <= 125 -> 18.sp
+                            else -> 16.sp
+                        }
+                        val imgPromptLine = when {
+                            promptLen <= 75 -> 27.sp
+                            promptLen <= 125 -> 24.sp
+                            else -> 21.sp
+                        }
+                        Row(
                             modifier = Modifier
-                                .widthIn(max = 260.dp)
-                                .heightIn(max = 150.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color(0xFFF8FAFC))
-                        )
+                                .fillMaxWidth()
+                                .padding(horizontal = 22.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Hình minh họa câu hỏi",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .widthIn(max = 230.dp)
+                                    .heightIn(max = 128.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFFF8FAFC))
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                Text(
+                                    q.topic.uppercase(),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PipoTextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    q.prompt,
+                                    fontSize = imgPromptSize,
+                                    fontWeight = FontWeight.Black,
+                                    color = PipoTextMain,
+                                    lineHeight = imgPromptLine,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                DpadFocusableCard(
+                                    onClick = {
+                                        if (!q.ttsText.isNullOrBlank()) {
+                                            onSpeakEnglish(q.ttsText)
+                                        } else {
+                                            onSpeakVietnamese(q.prompt)
+                                        }
+                                    },
+                                    containerColor = Color(0xFFE0F2FE),
+                                    normalBorderColor = Color(0xFF7DD3FC),
+                                    cornerRadius = 999.dp
+                                ) {
+                                    Text(
+                                        if (!q.ttsText.isNullOrBlank()) "🔊 Nghe phát âm (TTS)" else "🔊 Đọc câu hỏi",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF0369A1),
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        val txtPromptSize = when {
+                            promptLen <= 70 -> 24.sp
+                            promptLen <= 120 -> 20.sp
+                            else -> 17.sp
+                        }
+                        val txtPromptLine = when {
+                            promptLen <= 70 -> 31.sp
+                            promptLen <= 120 -> 26.sp
+                            else -> 22.sp
+                        }
                         Column(
-                            modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.Start
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 28.dp, vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
                                 q.topic.uppercase(),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = PipoTextMuted
+                                color = PipoTextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 q.prompt,
-                                fontSize = 22.sp,
+                                fontSize = txtPromptSize,
                                 fontWeight = FontWeight.Black,
                                 color = PipoTextMain,
-                                lineHeight = 29.sp
+                                textAlign = TextAlign.Center,
+                                lineHeight = txtPromptLine,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Spacer(Modifier.height(10.dp))
                             DpadFocusableCard(
@@ -273,65 +449,25 @@ fun QuizGateScreen(
                             ) {
                                 Text(
                                     if (!q.ttsText.isNullOrBlank()) "🔊 Nghe phát âm (TTS)" else "🔊 Đọc câu hỏi",
-                                    fontSize = 14.sp,
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color(0xFF0369A1),
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 7.dp)
                                 )
                             }
-                        }
-                    }
-                } else {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            q.topic.uppercase(),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = PipoTextMuted
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            q.prompt,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Black,
-                            color = PipoTextMain,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 34.sp
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        DpadFocusableCard(
-                            onClick = {
-                                if (!q.ttsText.isNullOrBlank()) {
-                                    onSpeakEnglish(q.ttsText)
-                                } else {
-                                    onSpeakVietnamese(q.prompt)
-                                }
-                            },
-                            containerColor = Color(0xFFE0F2FE),
-                            normalBorderColor = Color(0xFF7DD3FC),
-                            cornerRadius = 999.dp
-                        ) {
-                            Text(
-                                if (!q.ttsText.isNullOrBlank()) "🔊 Nghe phát âm (TTS)" else "🔊 Đọc câu hỏi",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF0369A1),
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp)
-                            )
                         }
                     }
                 }
             }
 
-            // 2x2 Options
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // 4. 2x2 Options (equal height per row, adaptive text size)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (row in 0..1) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         for (col in 0..1) {
                             val idx = row * 2 + col
@@ -349,6 +485,12 @@ fun QuizGateScreen(
                                 else -> optionBorders[idx]
                             }
 
+                            val cardMod = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .heightIn(min = 64.dp)
+                                .let { if (idx == 0) it.focusRequester(optionAFocus) else it }
+
                             DpadFocusableCard(
                                 enabled = selectedOpt == null,
                                 playDefaultClickSound = false,
@@ -358,44 +500,56 @@ fun QuizGateScreen(
                                     results.add(QuizResultItem(q.id, q.subjectId, q.topic, ok))
                                     if (ok) {
                                         KidTvGuardService.playCorrect()
+                                        answeredCorrectIds.add(q.id)
+                                        wrongPool.removeAll { it.id == q.id }
                                         correctCount += 1
                                     } else {
                                         KidTvGuardService.playWrong()
                                         goal += profile.wrongPenaltyExtraQ
+                                        if (wrongPool.none { it.id == q.id }) {
+                                            wrongPool.add(q)
+                                        }
                                         lockRemainingSec = profile.wrongLockSec
                                     }
+                                    fetchMoreIfNeeded()
                                 },
-                                modifier = if (idx == 0) Modifier.weight(1f).focusRequester(optionAFocus) else Modifier.weight(1f),
+                                modifier = cardMod,
                                 containerColor = bg,
                                 normalBorderColor = border,
-                                cornerRadius = 22.dp
+                                cornerRadius = 20.dp
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(42.dp)
+                                            .size(36.dp)
                                             .background(
                                                 if (selectedOpt != null && isRight) PipoGreen else optionBadges[idx],
-                                                RoundedCornerShape(12.dp)
+                                                RoundedCornerShape(10.dp)
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             letters[idx],
                                             color = Color.White,
-                                            fontSize = 18.sp,
+                                            fontSize = 16.sp,
                                             fontWeight = FontWeight.Black
                                         )
                                     }
-                                    Spacer(Modifier.width(14.dp))
+                                    Spacer(Modifier.width(12.dp))
                                     Text(
                                         optText,
-                                        fontSize = 20.sp,
+                                        modifier = Modifier.weight(1f),
+                                        fontSize = optFontSize,
+                                        lineHeight = optLineHeight,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = PipoTextMain
+                                        color = PipoTextMain,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -404,25 +558,40 @@ fun QuizGateScreen(
                 }
             }
 
-            // Feedback / Next Button
+            // 5. Feedback / Next Button bar (Next button always stays visible on the right)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp),
+                    .height(48.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (selectedOpt != null) {
                     val wasCorrect = selectedOpt == q.answerIndex
+                    val rightLetter = letters.getOrElse(q.answerIndex) { "A" }
+                    val wrongMsgBase = if (q.explain.isNotBlank()) {
+                        "💡 ${q.explain}"
+                    } else {
+                        "💡 Chưa đúng rồi! Đáp án đúng là $rightLetter"
+                    }
+                    val penaltySuffix = if (profile.wrongPenaltyExtraQ > 0) {
+                        " (+${profile.wrongPenaltyExtraQ} câu bù)"
+                    } else {
+                        ""
+                    }
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text(
-                            if (wasCorrect) "🎉 Chính xác! +5 ⭐"
-                            else "💡 ${q.explain} (+${profile.wrongPenaltyExtraQ} câu bù)",
-                            fontSize = 15.sp,
+                            if (wasCorrect) "🎉 Chính xác! +5 ⭐" else "$wrongMsgBase$penaltySuffix",
+                            modifier = Modifier.weight(1f),
+                            fontSize = 14.sp,
+                            lineHeight = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (wasCorrect) PipoGreen else Color(0xFFBE123C)
+                            color = if (wasCorrect) PipoGreen else Color(0xFFBE123C),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         DpadFocusableCard(
                             enabled = lockRemainingSec == 0,
@@ -432,8 +601,7 @@ fun QuizGateScreen(
                                     KidTvGuardService.playUnlock()
                                     onComplete(results.toList())
                                 } else {
-                                    selectedOpt = null
-                                    currentIndex += 1
+                                    advanceToNextQuestion()
                                 }
                             },
                             modifier = Modifier.focusRequester(nextBtnFocus),
@@ -448,17 +616,21 @@ fun QuizGateScreen(
                                     else -> "Câu tiếp →"
                                 },
                                 color = Color.White,
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 22.dp, vertical = 9.dp)
                             )
                         }
                     }
                 } else {
                     Text(
                         "Trả lời đúng $goal câu để mở ${profile.sessionDurationMin} phút xem TV cho ${profile.name}",
-                        fontSize = 15.sp,
-                        color = PipoTextMuted
+                        fontSize = 14.sp,
+                        color = PipoTextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

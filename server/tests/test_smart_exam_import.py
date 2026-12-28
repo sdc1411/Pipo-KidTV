@@ -204,3 +204,79 @@ def test_smart_import_ai_mode_mocked(auth_client: TestClient) -> None:
     assert body["ai_usage"]["thinking_level"] == "high"
     assert body["ai_usage"]["input_tokens"] == 1000
     assert body["ai_usage"]["output_tokens"] == 500
+
+
+def test_quiz_start_excludes_recent_correct_and_exclude_ids(
+    auth_client: TestClient, tv_headers: dict[str, str]
+) -> None:
+    pack_name = "Bộ đề chống lặp"
+    questions_payload = [
+        {
+            "topic": "Chủ đề",
+            "prompt": f"Câu hỏi chống lặp số {i}?",
+            "options": ["A", "B", "C", "D"],
+            "answer_index": 0,
+            "explain": "",
+        }
+        for i in range(1, 7)
+    ]
+    c_resp = auth_client.post(
+        "/api/questions/smart-import/commit",
+        json={
+            "subject_id": "geo",
+            "grade_group": "Lớp 4",
+            "exam_pack": pack_name,
+            "source": "import",
+            "assign_child_ids": ["na"],
+            "pin_exam_pack": True,
+            "questions": questions_payload,
+        },
+    )
+    assert c_resp.status_code == 201, c_resp.text
+
+    # First batch of 3 questions
+    r1 = auth_client.post(
+        "/api/tv/quiz/start",
+        json={"child_id": "na", "count": 3},
+        headers=tv_headers,
+    )
+    assert r1.status_code == 200
+    q1 = r1.json()["questions"]
+    assert len(q1) == 3
+    ids_1 = [q["id"] for q in q1]
+    assert len({q["prompt"] for q in q1}) == 3
+
+    # Record first 3 as answered correctly
+    auth_client.post(
+        "/api/tv/quiz/complete",
+        json={
+            "child_id": "na",
+            "grant_session": False,
+            "results": [
+                {"question_id": q["id"], "subject_id": q["subject_id"], "topic": q["topic"], "is_correct": True}
+                for q in q1
+            ],
+        },
+        headers=tv_headers,
+    )
+
+    # Next batch of 3 should return the OTHER 3 unseen questions first
+    r2 = auth_client.post(
+        "/api/tv/quiz/start",
+        json={"child_id": "na", "count": 3},
+        headers=tv_headers,
+    )
+    assert r2.status_code == 200
+    q2 = r2.json()["questions"]
+    ids_2 = [q["id"] for q in q2]
+    assert set(ids_1).isdisjoint(set(ids_2)), f"Expected unseen questions, got overlap: {ids_1} vs {ids_2}"
+
+    # Explicit exclude_ids skips those IDs first too
+    r3 = auth_client.post(
+        "/api/tv/quiz/start",
+        json={"child_id": "na", "count": 3, "exclude_ids": ids_2},
+        headers=tv_headers,
+    )
+    assert r3.status_code == 200
+    ids_3 = [q["id"] for q in r3.json()["questions"]]
+    assert set(ids_2).isdisjoint(set(ids_3))

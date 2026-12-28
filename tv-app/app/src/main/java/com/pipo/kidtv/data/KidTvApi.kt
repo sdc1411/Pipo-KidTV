@@ -64,8 +64,17 @@ class KidTvApi(
         }
     }
 
-    suspend fun startQuiz(childId: String, count: Int): List<QuizQuestion> = withContext(Dispatchers.IO) {
+    suspend fun startQuiz(
+        childId: String,
+        count: Int,
+        excludeIds: List<String> = emptyList()
+    ): List<QuizQuestion> = withContext(Dispatchers.IO) {
         val obj = JSONObject().put("child_id", childId).put("count", count)
+        if (excludeIds.isNotEmpty()) {
+            val exArr = JSONArray()
+            excludeIds.forEach { if (it.isNotBlank()) exArr.put(it) }
+            obj.put("exclude_ids", exArr)
+        }
         val req = reqBuilder("/api/tv/quiz/start")
             .post(obj.toString().toRequestBody(jsonMedia))
             .build()

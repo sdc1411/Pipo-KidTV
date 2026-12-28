@@ -46,6 +46,7 @@ async def generate_quiz_pack(
     db: Database,
     child_id: str,
     count: int | None = None,
+    exclude_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     profile = await db.fetch_one(
         "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (child_id,)
@@ -75,9 +76,40 @@ async def generate_quiz_pack(
     if not valid_weights:
         valid_weights = {sid: 1 for sid in list(subjects_by_id.keys())[:2]}
 
+    # Look up questions this child answered correctly in the last 24h to prefer fresh ones
+    cutoff_iso = (now_local(db.settings.timezone) - timedelta(hours=24)).isoformat(timespec="seconds")
+    recent_rows = await db.fetch_all(
+        """
+        SELECT DISTINCT question_id FROM quiz_attempts
+        WHERE child_id = ? AND is_correct = 1 AND created_at >= ?
+        """,
+        (child_id, cutoff_iso),
+    )
+    recent_correct_ids = {str(r["question_id"]) for r in recent_rows if r.get("question_id")}
+    exclude_set = {str(x).strip() for x in (exclude_ids or []) if str(x).strip()}
+
     rng = random.Random()
+
+    def prioritize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        fresh: list[dict[str, Any]] = []
+        recent_ok: list[dict[str, Any]] = []
+        excluded: list[dict[str, Any]] = []
+        for r in rows:
+            qid = str(r.get("id") or "")
+            if qid in exclude_set:
+                excluded.append(r)
+            elif qid in recent_correct_ids:
+                recent_ok.append(r)
+            else:
+                fresh.append(r)
+        rng.shuffle(fresh)
+        rng.shuffle(recent_ok)
+        rng.shuffle(excluded)
+        return fresh + recent_ok + excluded
+
     picked: list[dict[str, Any]] = []
     used_prompts: set[str] = set()
+    used_ids: set[str] = set()
 
     # Prioritize pinned exam packs ("Ghim bộ đề ôn thi") when configured for this child
     try:
@@ -94,19 +126,18 @@ async def generate_quiz_pack(
             """,
             tuple(pinned_packs),
         )
-        rng.shuffle(pinned_rows)
-        for row in pinned_rows:
+        for row in prioritize_rows(pinned_rows):
             if len(picked) >= total:
                 break
             q = _format_db_question(row)
-            if q["prompt"] in used_prompts:
+            if q["prompt"] in used_prompts or q["id"] in used_ids:
                 continue
             used_prompts.add(q["prompt"])
+            used_ids.add(q["id"])
             picked.append(q)
 
     remaining_needed = total - len(picked)
     if remaining_needed <= 0:
-        rng.shuffle(picked)
         return picked[:total]
 
     alloc = _allocate_counts(valid_weights, remaining_needed)
@@ -120,7 +151,7 @@ async def generate_quiz_pack(
             """,
             (sid, *quiz_grades),
         )
-        rng.shuffle(db_exact)
+        db_exact = prioritize_rows(db_exact)
 
         # Fallback only if exact grades don't have enough questions: sort nearest grades first
         db_other = await db.fetch_all(
@@ -130,31 +161,47 @@ async def generate_quiz_pack(
             """,
             (sid, *quiz_grades),
         )
-        rng.shuffle(db_other)
         db_other.sort(key=lambda r: abs((grade_number(r["grade_group"]) or target_num) - target_num))
+        db_other = prioritize_rows(db_other)
         pool = db_exact + db_other
 
         for _ in range(needed):
             chosen_grade = rng.choice(quiz_grades)
             if subject["has_generator"] and (not db_exact or rng.random() < 0.75):
                 gen_q = generate_math_question(chosen_grade, rng)
-                for _attempt in range(5):
+                for _attempt in range(6):
                     if gen_q["prompt"] not in used_prompts:
                         break
                     gen_q = generate_math_question(chosen_grade, rng)
                 used_prompts.add(gen_q["prompt"])
+                used_ids.add(gen_q["id"])
                 picked.append(gen_q)
-            elif pool:
-                row = pool.pop(0)
-                q = _format_db_question(row)
-                used_prompts.add(q["prompt"])
-                picked.append(q)
             else:
-                gen_q = generate_math_question(chosen_grade, rng)
-                used_prompts.add(gen_q["prompt"])
-                picked.append(gen_q)
+                chosen_db: dict[str, Any] | None = None
+                while pool:
+                    row = pool.pop(0)
+                    cand = _format_db_question(row)
+                    if cand["prompt"] in used_prompts or cand["id"] in used_ids:
+                        continue
+                    chosen_db = cand
+                    break
+                if chosen_db is not None:
+                    used_prompts.add(chosen_db["prompt"])
+                    used_ids.add(chosen_db["id"])
+                    picked.append(chosen_db)
+                else:
+                    gen_q = generate_math_question(chosen_grade, rng)
+                    for _attempt in range(6):
+                        if gen_q["prompt"] not in used_prompts:
+                            break
+                        gen_q = generate_math_question(chosen_grade, rng)
+                    used_prompts.add(gen_q["prompt"])
+                    used_ids.add(gen_q["id"])
+                    picked.append(gen_q)
 
-    while len(picked) < total:
+    guard = 0
+    while len(picked) < total and guard < total * 4:
+        guard += 1
         chosen_grade = rng.choice(quiz_grades)
         gen_q = generate_math_question(chosen_grade, rng)
         if gen_q["prompt"] in used_prompts:
@@ -162,7 +209,6 @@ async def generate_quiz_pack(
         used_prompts.add(gen_q["prompt"])
         picked.append(gen_q)
 
-    rng.shuffle(picked)
     return picked[:total]
 
 

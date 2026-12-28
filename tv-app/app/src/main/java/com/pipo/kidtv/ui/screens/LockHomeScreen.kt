@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -36,6 +39,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -163,7 +167,7 @@ fun LockHomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.linearGradient(listOf(PipoPastelCream, PipoPastelSky, PipoPastelPink)))
-            .padding(horizontal = 42.dp, vertical = 28.dp)
+            .padding(horizontal = 36.dp, vertical = 20.dp)
     ) {
         // Main background content (disabled from receiving focus when PIN modal is open)
         Column(
@@ -232,130 +236,184 @@ fun LockHomeScreen(
             ) {
                 Text(
                     "$greeting Chọn tên của con để mở TV nhé",
-                    fontSize = 32.sp,
+                    fontSize = 28.sp,
                     fontWeight = FontWeight.Black,
-                    color = PipoTextMain
+                    color = PipoTextMain,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     "Dùng phím mũi tên trên remote để chọn hồ sơ và nhấn OK",
-                    fontSize = 17.sp,
+                    fontSize = 15.sp,
                     color = PipoTextMuted
                 )
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(16.dp))
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(32.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    profiles.forEachIndexed { index, profile ->
-                        val accent = parseColorSafe(profile.colorHex, PipoPink)
-                        val soft = parseColorSafe(profile.bgSoftHex, Color(0xFFFCE7F3))
-                        val modeText = when {
-                            !profile.requireQuizToUnlock -> "Mở TV trực tiếp (không cần làm bài)"
-                            profile.unlockMode == "session" -> "Làm ${profile.questionsToUnlock} câu → ${profile.sessionDurationMin} phút"
-                            else -> "Làm ${profile.questionsToUnlock} câu đầu ngày"
-                        }
-                        var isCardFocused by remember { mutableStateOf(false) }
+                val cardWidth = when {
+                    profiles.size <= 2 -> 276.dp
+                    profiles.size == 3 -> 252.dp
+                    else -> 240.dp
+                }
+                val cardGap = when {
+                    profiles.size <= 2 -> 28.dp
+                    profiles.size == 3 -> 20.dp
+                    else -> 16.dp
+                }
 
-                        val cardMod = if (index == 0) {
-                            Modifier
-                                .width(282.dp)
-                                .focusRequester(firstProfileFocus)
-                        } else {
-                            Modifier.width(282.dp)
-                        }
+                @Composable
+                fun ProfileCardItem(index: Int, profile: TvProfile) {
+                    val accent = parseColorSafe(profile.colorHex, PipoPink)
+                    val soft = parseColorSafe(profile.bgSoftHex, Color(0xFFFCE7F3))
+                    val modeText = when {
+                        !profile.requireQuizToUnlock -> "Mở TV trực tiếp (không cần làm bài)"
+                        profile.unlockMode == "session" -> "Làm ${profile.questionsToUnlock} câu → ${profile.sessionDurationMin} phút"
+                        else -> "Làm ${profile.questionsToUnlock} câu đầu ngày"
+                    }
+                    var isCardFocused by remember { mutableStateOf(false) }
 
-                        DpadFocusableCard(
-                            onClick = {
-                                if (profile.childPinEnabled && profile.childPin.isNotEmpty()) {
-                                    showParentPinModal = false
-                                    childPinTarget = profile
-                                    pinBuffer = ""
-                                    pinError = ""
-                                } else {
-                                    onSelectProfile(profile)
-                                }
-                            },
-                            modifier = cardMod,
-                            cornerRadius = 28.dp,
-                            onFocusStateChanged = { isCardFocused = it }
+                    val cardMod = if (index == 0) {
+                        Modifier
+                            .width(cardWidth)
+                            .focusRequester(firstProfileFocus)
+                    } else {
+                        Modifier.width(cardWidth)
+                    }
+
+                    DpadFocusableCard(
+                        onClick = {
+                            if (profile.childPinEnabled && profile.childPin.isNotEmpty()) {
+                                showParentPinModal = false
+                                childPinTarget = profile
+                                pinBuffer = ""
+                                pinError = ""
+                            } else {
+                                onSelectProfile(profile)
+                            }
+                        },
+                        modifier = cardMod,
+                        cornerRadius = 26.dp,
+                        onFocusStateChanged = { isCardFocused = it }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Column(
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 22.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                    .size(72.dp)
+                                    .background(soft, CircleShape),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(86.dp)
-                                        .background(soft, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(profile.avatar, fontSize = 44.sp)
-                                }
-                                Spacer(Modifier.height(12.dp))
-                                Text(profile.name, fontSize = 24.sp, fontWeight = FontWeight.Black, color = PipoTextMain)
-                                val gradeLabel = if (profile.quizGrades.size > 1) {
-                                    val nums = profile.quizGrades.mapNotNull { Regex("\\d+").find(it)?.value }.joinToString(", ")
-                                    "${profile.grade} • Đề lớp $nums"
-                                } else {
-                                    profile.grade
-                                }
-                                Text(gradeLabel, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = accent)
-                                Spacer(Modifier.height(10.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (isCardFocused) Color.White else Color(0xFFF8FAFC)
-                                ) {
-                                    Text(
-                                        "Còn ${profile.todayRemainingMin}/${profile.todayLimitMin} phút",
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = PipoGreen,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                                    )
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("⭐ ${profile.stars}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
-                                    Text("•", color = PipoTextMuted)
-                                    Text("🔥 ${profile.streak} ngày", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = PipoOrange)
-                                }
-                                Spacer(Modifier.height(6.dp))
-                                if (profile.pinnedExamPacks.isNotEmpty()) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color(0xFFFFEDD5)
-                                    ) {
-                                        Text(
-                                            "📌 Ôn: ${profile.pinnedExamPacks.first()}",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = Color(0xFFC2410C),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.height(5.dp))
-                                }
-                                Text(modeText, fontSize = 13.sp, color = PipoTextMuted)
-                                Spacer(Modifier.height(10.dp))
+                                Text(profile.avatar, fontSize = 38.sp)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                profile.name,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Black,
+                                color = PipoTextMain,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val gradeLabel = if (profile.quizGrades.size > 1) {
+                                val nums = profile.quizGrades.mapNotNull { Regex("\\d+").find(it)?.value }.joinToString(", ")
+                                "${profile.grade} • Đề lớp $nums"
+                            } else {
+                                profile.grade
+                            }
+                            Text(
+                                gradeLabel,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isCardFocused) Color.White else Color(0xFFF8FAFC)
+                            ) {
+                                Text(
+                                    "Còn ${profile.todayRemainingMin}/${profile.todayLimitMin} phút",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = PipoGreen,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("⭐ ${profile.stars}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+                                Text("•", color = PipoTextMuted)
+                                Text("🔥 ${profile.streak} ngày", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PipoOrange)
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            if (profile.pinnedExamPacks.isNotEmpty()) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (isCardFocused) PipoPink else Color.Transparent
+                                    color = Color(0xFFFFEDD5)
                                 ) {
                                     Text(
-                                        if (isCardFocused) "▶ Đang chọn • Nhấn OK" else " ",
-                                        fontSize = 12.sp,
+                                        "📌 Ôn: ${profile.pinnedExamPacks.first()}",
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                                        color = Color(0xFFC2410C),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                     )
                                 }
+                                Spacer(Modifier.height(4.dp))
                             }
+                            Text(
+                                modeText,
+                                fontSize = 12.sp,
+                                color = PipoTextMuted,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isCardFocused) PipoPink else Color.Transparent
+                            ) {
+                                Text(
+                                    if (isCardFocused) "▶ Đang chọn • Nhấn OK" else " ",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (profiles.size >= 4) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(cardGap),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        itemsIndexed(profiles, key = { _, p -> p.id }) { index, profile ->
+                            ProfileCardItem(index, profile)
+                        }
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(cardGap),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    ) {
+                        profiles.forEachIndexed { index, profile ->
+                            ProfileCardItem(index, profile)
                         }
                     }
                 }
