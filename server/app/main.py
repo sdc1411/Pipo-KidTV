@@ -18,6 +18,7 @@ from app.api.ws_routes import router as ws_router
 from app.config import Settings
 from app.db.database import Database
 from app.integrations.telegram_bot import TelegramBotWorker
+from app.integrations.zalo_bot import ZaloBotWorker
 from app.security import LoginRateLimiter
 from app.ws.hub import RealtimeHub
 
@@ -52,14 +53,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.login_limiter = LoginRateLimiter()
         app.state.hub = RealtimeHub(timezone=cfg.timezone)
         app.state.telegram = TelegramBotWorker(app.state)
+        app.state.zalo = ZaloBotWorker(app.state)
 
         if cfg.enable_background_workers:
             app.state.telegram.start()
+            app.state.zalo.start()
 
         try:
             yield
         finally:
             await app.state.telegram.stop()
+            await app.state.zalo.stop()
             await db.close()
 
     app = FastAPI(title="Pipo KidTV Companion Server", version=__version__, lifespan=lifespan)

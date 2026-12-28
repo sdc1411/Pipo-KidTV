@@ -337,6 +337,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ token: token || undefined, chat_ids }),
     }),
+  testZalo: (token?: string, chat_ids?: string) =>
+    apiFetch<{ ok: boolean; sent?: number; detail?: string }>("/api/system/zalo/test", {
+      method: "POST",
+      body: JSON.stringify({ token: token || undefined, chat_ids }),
+    }),
+  discoverZaloChats: (token?: string) =>
+    apiFetch<{
+      ok: boolean;
+      chats: Array<{ chat_id: string; display_name: string; chat_type?: string }>;
+      detail: string;
+    }>("/api/system/zalo/discover-chats", {
+      method: "POST",
+      body: JSON.stringify({ token: token || undefined }),
+    }),
   getAppVersion: () =>
     apiFetch<{ version_code: number; version_name: string; apk_available: boolean }>(
       "/api/tv/app-version",

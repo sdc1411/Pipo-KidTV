@@ -53,6 +53,8 @@ const mockProfile = {
 };
 
 function setupFetchMock(authenticated: boolean) {
+  let savedZaloEnabled = false;
+  let savedZaloChatIds = "";
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const json = (data: unknown, status = 200) =>
@@ -242,6 +244,46 @@ function setupFetchMock(authenticated: boolean) {
         },
       });
     }
+    if (url.includes("/api/system/zalo/discover-chats") && init?.method === "POST") {
+      return json({
+        ok: true,
+        chats: [{ chat_id: "zalo_dad_1", display_name: "Bố" }],
+        detail: "Đã tìm thấy 1 Zalo Chat ID!",
+      });
+    }
+    if (url.includes("/api/system/settings") && init?.method === "PATCH") {
+      const body = JSON.parse(String(init.body));
+      if ("zalo_enabled" in body) savedZaloEnabled = Boolean(body.zalo_enabled);
+      if ("zalo_chat_ids" in body) savedZaloChatIds = String(body.zalo_chat_ids ?? "");
+      return json({
+        warn1_min: 5,
+        warn2_min: 1,
+        show_mini_timer: true,
+        tts_warning: true,
+        sfx_enabled: true,
+        tts_read_questions: true,
+        standby_sec: 60,
+        hdmi_cec_enabled: true,
+        adult_auto_lock: "120",
+        telegram_enabled: false,
+        telegram_token_set: false,
+        telegram_token_masked: "",
+        telegram_chat_ids: "",
+        zalo_enabled: savedZaloEnabled,
+        zalo_token_set: Boolean(body.zalo_token),
+        zalo_token_masked: body.zalo_token ? "••••1234" : "",
+        zalo_chat_ids: savedZaloChatIds,
+        web_push_enabled: false,
+        web_push_subscribers: 0,
+        ai_provider: "gemini",
+        ai_model: "gemini-2.0-flash",
+        ai_api_key_set: false,
+        ai_api_key_masked: "",
+        tv_apk_version_code: 1,
+        tv_apk_version_name: "1.0.0",
+        tv_device_ip: "192.168.1.65",
+      });
+    }
     if (url.includes("/api/system/settings")) {
       return json({
         warn1_min: 5,
@@ -257,6 +299,10 @@ function setupFetchMock(authenticated: boolean) {
         telegram_token_set: false,
         telegram_token_masked: "",
         telegram_chat_ids: "",
+        zalo_enabled: savedZaloEnabled,
+        zalo_token_set: false,
+        zalo_token_masked: "",
+        zalo_chat_ids: savedZaloChatIds,
         web_push_enabled: false,
         web_push_subscribers: 0,
         ai_provider: "gemini",
@@ -393,6 +439,26 @@ describe("PIPO KidTV Parent Web PWA", () => {
       expect(body.provider).toBe("gemini");
       expect(body.model).toBe("gemini-2.5-flash");
       expect(body.thinking_level).toBe("medium");
+    });
+  });
+
+  it("auto-saves discovered Zalo Chat ID and enables Zalo toggle", async () => {
+    const fetchMock = setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /Hệ thống/ }));
+    await user.click(await screen.findByRole("button", { name: "Lấy ID" }));
+
+    await waitFor(() => {
+      const patchCall = fetchMock.mock.calls.find(
+        (c) => String(c[0]).includes("/api/system/settings") && c[1]?.method === "PATCH",
+      );
+      expect(patchCall).toBeTruthy();
+      const body = JSON.parse(String(patchCall?.[1]?.body));
+      expect(body.zalo_chat_ids).toBe("zalo_dad_1");
+      expect(body.zalo_enabled).toBe(true);
+      expect(screen.getByRole("button", { name: "Bật tắt Zalo Bot" })).toHaveClass("on");
     });
   });
 });

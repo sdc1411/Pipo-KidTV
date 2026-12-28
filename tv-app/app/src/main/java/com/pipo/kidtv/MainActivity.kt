@@ -1,10 +1,13 @@
 package com.pipo.kidtv
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,6 +72,12 @@ class MainActivity : ComponentActivity() {
                 var setupError by remember { mutableStateOf<String?>(null) }
                 var quizQuestions by remember { mutableStateOf<List<QuizQuestion>>(emptyList()) }
                 var quizSessionKey by remember { mutableIntStateOf(0) }
+
+                LaunchedEffect(ui.mode) {
+                    if (ui.mode != TvMode.SETUP) {
+                        hideSoftKeyboard()
+                    }
+                }
 
                 fun initialQuizFetchCount(questionsToUnlock: Int): Int =
                     (questionsToUnlock * 3).coerceIn(15, 30)
@@ -269,6 +278,20 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (GuardStateHolder.current.mode != TvMode.SETUP) {
+            hideSoftKeyboard()
+        }
+    }
+
+    private fun hideSoftKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        window.decorView.post {
+            imm.hideSoftInputFromWindow(window.decorView.windowToken, 0)
         }
     }
 

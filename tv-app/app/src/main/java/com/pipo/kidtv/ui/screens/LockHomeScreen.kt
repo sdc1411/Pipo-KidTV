@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -262,7 +264,7 @@ fun LockHomeScreen(
                 }
 
                 @Composable
-                fun ProfileCardItem(index: Int, profile: TvProfile) {
+                fun ProfileCardItem(index: Int, profile: TvProfile, fillHeight: Boolean) {
                     val accent = parseColorSafe(profile.colorHex, PipoPink)
                     val soft = parseColorSafe(profile.bgSoftHex, Color(0xFFFCE7F3))
                     val modeText = when {
@@ -272,13 +274,10 @@ fun LockHomeScreen(
                     }
                     var isCardFocused by remember { mutableStateOf(false) }
 
-                    val cardMod = if (index == 0) {
-                        Modifier
-                            .width(cardWidth)
-                            .focusRequester(firstProfileFocus)
-                    } else {
-                        Modifier.width(cardWidth)
-                    }
+                    val cardMod = Modifier
+                        .width(cardWidth)
+                        .let { if (fillHeight) it.fillMaxHeight() else it }
+                        .let { if (index == 0) it.focusRequester(firstProfileFocus) else it }
 
                     DpadFocusableCard(
                         onClick = {
@@ -298,6 +297,7 @@ fun LockHomeScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .let { if (fillHeight) it.fillMaxHeight() else it }
                                 .padding(horizontal = 18.dp, vertical = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -353,12 +353,17 @@ fun LockHomeScreen(
                             }
                             Spacer(Modifier.height(5.dp))
                             if (profile.pinnedExamPacks.isNotEmpty()) {
+                                val pinLabel = if (profile.pinnedExamPacks.size > 1) {
+                                    "📌 Ôn: ${profile.pinnedExamPacks.first()} (+${profile.pinnedExamPacks.size - 1})"
+                                } else {
+                                    "📌 Ôn: ${profile.pinnedExamPacks.first()}"
+                                }
                                 Surface(
                                     shape = CircleShape,
                                     color = Color(0xFFFFEDD5)
                                 ) {
                                     Text(
-                                        "📌 Ôn: ${profile.pinnedExamPacks.first()}",
+                                        pinLabel,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFFC2410C),
@@ -377,7 +382,12 @@ fun LockHomeScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(Modifier.height(8.dp))
+                            if (fillHeight) {
+                                Spacer(Modifier.weight(1f))
+                                Spacer(Modifier.height(8.dp))
+                            } else {
+                                Spacer(Modifier.height(8.dp))
+                            }
                             Surface(
                                 shape = CircleShape,
                                 color = if (isCardFocused) PipoPink else Color.Transparent
@@ -403,17 +413,19 @@ fun LockHomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         itemsIndexed(profiles, key = { _, p -> p.id }) { index, profile ->
-                            ProfileCardItem(index, profile)
+                            ProfileCardItem(index, profile, fillHeight = false)
                         }
                     }
                 } else {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(cardGap),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(vertical = 8.dp)
+                        modifier = Modifier
+                            .height(IntrinsicSize.Max)
+                            .padding(vertical = 8.dp)
                     ) {
                         profiles.forEachIndexed { index, profile ->
-                            ProfileCardItem(index, profile)
+                            ProfileCardItem(index, profile, fillHeight = true)
                         }
                     }
                 }

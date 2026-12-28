@@ -287,9 +287,9 @@ async def tv_unlock_direct(body: UnlockDirectBody, request: Request) -> dict:
     await hub.broadcast_to_parents("tv_unlocked", result)
     await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
     if profile["notify_on_unlock"]:
-        await request.app.state.telegram.send_message(
-            f"📺 {profile['name']} vừa mở TV trực tiếp (không cần làm bài, mở {result['granted_minutes']} phút)."
-        )
+        unlock_msg = f"📺 {profile['name']} vừa mở TV trực tiếp (không cần làm bài, mở {result['granted_minutes']} phút)."
+        await request.app.state.telegram.send_message(unlock_msg)
+        await request.app.state.zalo.send_message(unlock_msg)
         await notify_web_push(
             db,
             "Pipo KidTV",
@@ -334,9 +334,9 @@ async def tv_quiz_complete(body: QuizCompleteBody, request: Request) -> dict:
     await hub.broadcast_to_parents("tv_unlocked", result)
     await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
     if profile and profile["notify_on_unlock"]:
-        await request.app.state.telegram.send_message(
-            f"📺 {result['child_name']} vừa mở khóa TV ({result['correct_count']}/{result['total_count']} câu đúng, +{result['stars_earned']} ⭐, mở {result['granted_minutes']} phút)."
-        )
+        quiz_msg = f"📺 {result['child_name']} vừa mở khóa TV ({result['correct_count']}/{result['total_count']} câu đúng, +{result['stars_earned']} ⭐, mở {result['granted_minutes']} phút)."
+        await request.app.state.telegram.send_message(quiz_msg)
+        await request.app.state.zalo.send_message(quiz_msg)
         await notify_web_push(
             db,
             "Pipo KidTV",
@@ -395,6 +395,7 @@ async def tv_overtime_request(body: OvertimeCreateBody, request: Request) -> dic
     }
     await request.app.state.hub.broadcast_to_parents("overtime_created", payload)
     await request.app.state.telegram.notify_overtime_request(payload)
+    await request.app.state.zalo.notify_overtime_request(payload)
     await notify_web_push(
         db,
         "🙏 Yêu cầu xin thêm giờ",
@@ -417,7 +418,9 @@ async def tv_ack_message(message_id: str, request: Request) -> dict:
     )
     payload = {"id": message_id, "status": "acked", "acked_by": acked_by, "acked_at": ts}
     await request.app.state.hub.broadcast_to_parents("message_acked", payload)
-    await request.app.state.telegram.send_message(f"✅ {acked_by} đã bấm OK xác nhận đọc tin nhắn: \"{existing['text']}\"")
+    ack_msg = f"✅ {acked_by} đã bấm OK xác nhận đọc tin nhắn: \"{existing['text']}\""
+    await request.app.state.telegram.send_message(ack_msg)
+    await request.app.state.zalo.send_message(ack_msg)
     return payload
 
 

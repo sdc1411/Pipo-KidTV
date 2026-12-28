@@ -251,6 +251,10 @@ export interface SystemSettings {
   telegram_token_set: boolean;
   telegram_token_masked: string;
   telegram_chat_ids: string;
+  zalo_enabled: boolean;
+  zalo_token_set: boolean;
+  zalo_token_masked: string;
+  zalo_chat_ids: string;
   web_push_enabled: boolean;
   web_push_subscribers: number;
   ai_provider: AiProvider;

@@ -36,6 +36,9 @@ class SystemSettingsPatch(BaseModel):
     telegram_enabled: bool | None = None
     telegram_token: str | None = None
     telegram_chat_ids: str | None = None
+    zalo_enabled: bool | None = None
+    zalo_token: str | None = None
+    zalo_chat_ids: str | None = None
     web_push_enabled: bool | None = None
     ai_provider: str | None = Field(default=None, pattern="^(gemini|openai|claude)$")
     ai_model: str | None = None
@@ -75,6 +78,15 @@ class AiConnectionTestBody(BaseModel):
 class TelegramTestBody(BaseModel):
     token: str | None = None
     chat_ids: str | None = None
+
+
+class ZaloTestBody(BaseModel):
+    token: str | None = None
+    chat_ids: str | None = None
+
+
+class ZaloDiscoverBody(BaseModel):
+    token: str | None = None
 
 
 class PushSubscribeBody(BaseModel):
@@ -218,6 +230,10 @@ async def get_system_settings(request: Request) -> dict:
         "telegram_token_set": bool(s.get("telegram_token", "")),
         "telegram_token_masked": _mask_secret(s.get("telegram_token", "")),
         "telegram_chat_ids": s.get("telegram_chat_ids", ""),
+        "zalo_enabled": s.get("zalo_enabled", "false").lower() == "true",
+        "zalo_token_set": bool(s.get("zalo_token", "")),
+        "zalo_token_masked": _mask_secret(s.get("zalo_token", "")),
+        "zalo_chat_ids": s.get("zalo_chat_ids", ""),
         "web_push_enabled": s.get("web_push_enabled", "false").lower() == "true",
         "web_push_subscribers": int(push_count["c"]) if push_count else 0,
         "ai_provider": s.get("ai_provider", "gemini"),
@@ -396,6 +412,7 @@ async def patch_system_settings(body: SystemSettingsPatch, request: Request) -> 
         "tts_read_questions",
         "hdmi_cec_enabled",
         "telegram_enabled",
+        "zalo_enabled",
         "web_push_enabled",
     }
     for key, val in data.items():
@@ -424,6 +441,24 @@ async def test_telegram(body: TelegramTestBody, request: Request) -> dict:
         return await request.app.state.telegram.send_test(token, chats)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Gửi tin test thất bại: {exc}") from exc
+
+
+@system_router.post("/zalo/test")
+async def test_zalo(body: ZaloTestBody, request: Request) -> dict:
+    db = request.app.state.db
+    token = (body.token or "").strip() or await db.get_setting("zalo_token", "")
+    chats = body.chat_ids if body.chat_ids is not None else await db.get_setting("zalo_chat_ids", "")
+    try:
+        return await request.app.state.zalo.send_test(token, chats)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Gửi tin test Zalo thất bại: {exc}") from exc
+
+
+@system_router.post("/zalo/discover-chats")
+async def discover_zalo_chats(body: ZaloDiscoverBody, request: Request) -> dict:
+    db = request.app.state.db
+    token = (body.token or "").strip() or await db.get_setting("zalo_token", "")
+    return await request.app.state.zalo.discover_chat_ids(token)
 
 
 @system_router.get("/push/subscriptions")

@@ -27,6 +27,6 @@ class Settings(BaseSettings):
     timezone: str = "Asia/Ho_Chi_Minh"
     enable_background_workers: bool = True
     session_max_age_sec: int = 30 * 24 * 3600
-    tv_apk_version_code: int = 7
-    tv_apk_version_name: str = "1.0.6"
+    tv_apk_version_code: int = 8
+    tv_apk_version_name: str = "1.0.7"
     tv_device_ip: str = "192.168.1.65"

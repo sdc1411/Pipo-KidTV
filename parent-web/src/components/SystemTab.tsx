@@ -71,8 +71,11 @@ export function SystemTab({
   const { showAlert } = useAlert();
   const catalog = Object.keys(aiCatalog).length > 0 ? aiCatalog : FALLBACK_CATALOG;
   const [draft, setDraft] = useState<SystemSettings | null>(settings);
+  const [isDirty, setIsDirty] = useState(false);
   const [newPin, setNewPin] = useState("");
   const [tgTokenInput, setTgTokenInput] = useState("");
+  const [zaloTokenInput, setZaloTokenInput] = useState("");
+  const [zaloDiscovering, setZaloDiscovering] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [pwdOpen, setPwdOpen] = useState(false);
@@ -94,8 +97,16 @@ export function SystemTab({
   const [deleteConnTarget, setDeleteConnTarget] = useState<AiConnection | null>(null);
 
   useEffect(() => {
-    setDraft(settings);
+    if (!isDirty || draft === null) {
+      setDraft(settings);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
+
+  const patchDraft = (partial: Partial<SystemSettings>) => {
+    setIsDirty(true);
+    setDraft((prev) => (prev ? { ...prev, ...partial } : prev));
+  };
 
   if (!draft) {
     return <div className="pipo-card">Đang tải cấu hình hệ thống...</div>;
@@ -130,15 +141,21 @@ export function SystemTab({
         adult_auto_lock: draft.adult_auto_lock,
         telegram_enabled: draft.telegram_enabled,
         telegram_chat_ids: draft.telegram_chat_ids,
+        zalo_enabled: draft.zalo_enabled,
+        zalo_chat_ids: draft.zalo_chat_ids,
         web_push_enabled: draft.web_push_enabled,
         tv_device_ip: draft.tv_device_ip,
       };
       if (newPin.trim()) payload.new_parent_pin = newPin.trim();
       if (tgTokenInput.trim()) payload.telegram_token = tgTokenInput.trim();
+      if (zaloTokenInput.trim()) payload.zalo_token = zaloTokenInput.trim();
 
-      await api.patchSystemSettings(payload);
+      const saved = await api.patchSystemSettings(payload);
+      setDraft(saved);
+      setIsDirty(false);
       setNewPin("");
       setTgTokenInput("");
+      setZaloTokenInput("");
       showAlert("Đã lưu cấu hình hệ thống!", { type: "success" });
       onRefresh();
     } catch (err) {
@@ -303,6 +320,62 @@ export function SystemTab({
     }
   };
 
+  const handleDiscoverZalo = async () => {
+    setZaloDiscovering(true);
+    showAlert(
+      "Đang chờ 25 giây... Nhắn 'hi' vào Bot (chat riêng) hoặc '@tên_bot hi' trong Nhóm chung ngay nhé!",
+      {
+        type: "info",
+        durationMs: 6000,
+      },
+    );
+    try {
+      const res = await api.discoverZaloChats(zaloTokenInput || undefined);
+      if (res.ok && res.chats.length > 0) {
+        const existingRaw = draft?.zalo_chat_ids ?? settings?.zalo_chat_ids ?? "";
+        const existing = existingRaw
+          .split(/[,;]+/)
+          .map((x) => x.trim())
+          .filter(Boolean);
+        const merged = Array.from(new Set([...existing, ...res.chats.map((c) => c.chat_id)]));
+        const savePayload: Record<string, unknown> = {
+          zalo_chat_ids: merged.join(", "),
+          zalo_enabled: true,
+        };
+        if (zaloTokenInput.trim()) {
+          savePayload.zalo_token = zaloTokenInput.trim();
+        }
+        const saved = await api.patchSystemSettings(savePayload);
+        setDraft(saved);
+        setZaloTokenInput("");
+        setIsDirty(false);
+        onRefresh();
+        const names = res.chats.map((c) => `${c.display_name} (${c.chat_id})`).join(", ");
+        showAlert(`Đã lấy & tự lưu Zalo Chat ID (${names}) và bật Zalo Bot! Bạn có thể bấm Test ngay.`, {
+          type: "success",
+          durationMs: 6000,
+        });
+      } else {
+        showAlert(res.detail, { type: "warning", durationMs: 5000 });
+      }
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Lỗi lấy Zalo Chat ID", { type: "error" });
+    } finally {
+      setZaloDiscovering(false);
+    }
+  };
+
+  const handleTestZalo = async () => {
+    try {
+      const res = await api.testZalo(zaloTokenInput || undefined, draft.zalo_chat_ids);
+      showAlert(res.detail ?? (res.ok ? "Gửi thử Zalo thành công!" : "Gửi thất bại"), {
+        type: res.ok ? "success" : "warning",
+      });
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Lỗi gửi test Zalo", { type: "error" });
+    }
+  };
+
   const handleChangePwd = async () => {
     try {
       await api.changePassword(curPwd, newPwd);
@@ -398,7 +471,7 @@ export function SystemTab({
               type="number"
               className="pipo-input"
               value={draft.warn1_min}
-              onChange={(e) => setDraft({ ...draft, warn1_min: Number(e.target.value) || 5 })}
+              onChange={(e) => patchDraft({ warn1_min: Number(e.target.value) || 5 })}
             />
           </div>
           <div className="grid-item">
@@ -407,7 +480,7 @@ export function SystemTab({
               type="number"
               className="pipo-input"
               value={draft.warn2_min}
-              onChange={(e) => setDraft({ ...draft, warn2_min: Number(e.target.value) || 1 })}
+              onChange={(e) => patchDraft({ warn2_min: Number(e.target.value) || 1 })}
             />
           </div>
           <div className="grid-item">
@@ -416,29 +489,29 @@ export function SystemTab({
               type="number"
               className="pipo-input"
               value={draft.standby_sec}
-              onChange={(e) => setDraft({ ...draft, standby_sec: Number(e.target.value) || 60 })}
+              onChange={(e) => patchDraft({ standby_sec: Number(e.target.value) || 60 })}
             />
           </div>
         </div>
         <div className="row-between">
           <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Hiện Mini-timer góc màn hình TV</span>
-          <button type="button" className={`toggle ${draft.show_mini_timer ? "on" : ""}`} onClick={() => setDraft({ ...draft, show_mini_timer: !draft.show_mini_timer })} />
+          <button type="button" className={`toggle ${draft.show_mini_timer ? "on" : ""}`} onClick={() => patchDraft({ show_mini_timer: !draft.show_mini_timer })} />
         </div>
         <div className="row-between">
           <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Hiệu ứng âm thanh vui nhộn trên TV (SFX)</span>
-          <button type="button" className={`toggle ${draft.sfx_enabled ? "on" : ""}`} onClick={() => setDraft({ ...draft, sfx_enabled: !draft.sfx_enabled })} />
+          <button type="button" className={`toggle ${draft.sfx_enabled ? "on" : ""}`} onClick={() => patchDraft({ sfx_enabled: !draft.sfx_enabled })} />
         </div>
         <div className="row-between">
           <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Tự động đọc câu hỏi bài tập (TTS)</span>
-          <button type="button" className={`toggle ${draft.tts_read_questions ? "on" : ""}`} onClick={() => setDraft({ ...draft, tts_read_questions: !draft.tts_read_questions })} />
+          <button type="button" className={`toggle ${draft.tts_read_questions ? "on" : ""}`} onClick={() => patchDraft({ tts_read_questions: !draft.tts_read_questions })} />
         </div>
         <div className="row-between">
           <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Đọc cảnh báo bằng giọng nói (TTS)</span>
-          <button type="button" className={`toggle ${draft.tts_warning ? "on" : ""}`} onClick={() => setDraft({ ...draft, tts_warning: !draft.tts_warning })} />
+          <button type="button" className={`toggle ${draft.tts_warning ? "on" : ""}`} onClick={() => patchDraft({ tts_warning: !draft.tts_warning })} />
         </div>
         <div className="row-between">
           <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Tự tắt TV qua HDMI-CEC</span>
-          <button type="button" className={`toggle ${draft.hdmi_cec_enabled ? "on" : ""}`} onClick={() => setDraft({ ...draft, hdmi_cec_enabled: !draft.hdmi_cec_enabled })} />
+          <button type="button" className={`toggle ${draft.hdmi_cec_enabled ? "on" : ""}`} onClick={() => patchDraft({ hdmi_cec_enabled: !draft.hdmi_cec_enabled })} />
         </div>
       </div>
 
@@ -464,7 +537,7 @@ export function SystemTab({
             className="pipo-select"
             style={{ width: 150 }}
             value={draft.adult_auto_lock}
-            onChange={(e) => setDraft({ ...draft, adult_auto_lock: e.target.value })}
+            onChange={(e) => patchDraft({ adult_auto_lock: e.target.value })}
           >
             <option value="standby">Khi tắt TV</option>
             <option value="60">Sau 60 phút</option>
@@ -489,7 +562,7 @@ export function SystemTab({
         </h2>
         <div className="row-between">
           <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>✈️ Bật Telegram Bot duyệt từ xa</span>
-          <button type="button" className={`toggle ${draft.telegram_enabled ? "on" : ""}`} onClick={() => setDraft({ ...draft, telegram_enabled: !draft.telegram_enabled })} />
+          <button type="button" className={`toggle ${draft.telegram_enabled ? "on" : ""}`} onClick={() => patchDraft({ telegram_enabled: !draft.telegram_enabled })} />
         </div>
         <div>
           <label className="field-label">
@@ -507,7 +580,7 @@ export function SystemTab({
             className="pipo-input"
             style={{ flex: 1 }}
             value={draft.telegram_chat_ids}
-            onChange={(e) => setDraft({ ...draft, telegram_chat_ids: e.target.value })}
+            onChange={(e) => patchDraft({ telegram_chat_ids: e.target.value })}
             placeholder="Chat ID (cách nhau dấu phẩy)"
           />
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => void handleTestTelegram()}>
@@ -515,11 +588,59 @@ export function SystemTab({
           </button>
         </div>
 
+        {/* Zalo Bot Manager */}
+        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div className="row-between">
+            <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>💬 Bật Zalo Bot duyệt từ xa</span>
+            <button
+              type="button"
+              className={`toggle ${draft.zalo_enabled ? "on" : ""}`}
+              aria-label="Bật tắt Zalo Bot"
+              onClick={() => patchDraft({ zalo_enabled: !draft.zalo_enabled })}
+            />
+          </div>
+          <div>
+            <label className="field-label">
+              Zalo Bot Token {draft.zalo_token_set ? `(${draft.zalo_token_masked})` : ""}
+            </label>
+            <input
+              type="password"
+              className="pipo-input"
+              value={zaloTokenInput}
+              onChange={(e) => setZaloTokenInput(e.target.value)}
+              placeholder="Để trống nếu giữ token cũ"
+            />
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              className="pipo-input"
+              style={{ flex: 1, minWidth: 160 }}
+              value={draft.zalo_chat_ids}
+              onChange={(e) => patchDraft({ zalo_chat_ids: e.target.value })}
+              placeholder="Zalo Chat ID (cách nhau dấu phẩy)"
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={zaloDiscovering}
+              onClick={() => void handleDiscoverZalo()}
+            >
+              {zaloDiscovering ? "Đang dò..." : "Lấy ID"}
+            </button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void handleTestZalo()}>
+              <Send size={13} /> Test
+            </button>
+          </div>
+          <p className="onboard-hint" style={{ marginTop: -2 }}>
+            Chat riêng: bấm <strong>Lấy ID</strong> → nhắn <em>hi</em> cho Bot. Dùng <strong>Nhóm chung (Bố + Mẹ + Bot)</strong>: mời Bot vào nhóm → bấm <strong>Lấy ID</strong> → gõ <em>@tên_bot hi</em> trong nhóm lúc nút hiện <em>Đang dò...</em> (Nếu chỉ muốn dùng nhóm, xóa Chat ID cũ chỉ giữ lại Group ID rồi bấm Lưu).
+          </p>
+        </div>
+
         <div className="row-between">
           <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>
             🔔 Web Push ({draft.web_push_subscribers} thiết bị)
           </span>
-          <button type="button" className={`toggle ${draft.web_push_enabled ? "on" : ""}`} onClick={() => setDraft({ ...draft, web_push_enabled: !draft.web_push_enabled })} />
+          <button type="button" className={`toggle ${draft.web_push_enabled ? "on" : ""}`} onClick={() => patchDraft({ web_push_enabled: !draft.web_push_enabled })} />
         </div>
 
         <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 10 }}>
