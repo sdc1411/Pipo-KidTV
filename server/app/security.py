@@ -157,7 +157,7 @@ async def require_parent(request: Request) -> dict:
 
 def require_tv(request: Request) -> str:
     expected_token: str = request.app.state.tv_token
-    provided = request.headers.get("x-tv-token", "") or request.query_params.get("token", "")
+    provided = request.headers.get("x-tv-token", "")
     if not provided or not hmac.compare_digest(provided, expected_token):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

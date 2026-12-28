@@ -12,7 +12,7 @@ router = APIRouter(tags=["websocket"])
 
 @router.websocket("/ws/tv")
 async def ws_tv_endpoint(ws: WebSocket) -> None:
-    token = ws.query_params.get("token", "") or ws.headers.get("x-tv-token", "")
+    token = ws.headers.get("x-tv-token", "")  # not from the URL, which ends up in access logs
     expected = ws.app.state.tv_token
     if not token or not hmac.compare_digest(token, expected):
         await ws.close(code=4401)

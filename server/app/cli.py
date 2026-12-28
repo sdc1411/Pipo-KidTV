@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import secrets
 import sys
 
 from app.config import Settings
@@ -15,6 +16,13 @@ async def _run(args: argparse.Namespace) -> int:
     try:
         if args.command == "show-tv-token":
             print(await db.get_setting("tv_token"))
+            return 0
+        if args.command == "rotate-tv-token":
+            if db.settings.tv_token:
+                print("ERROR: PIPO_KIDTV_TV_TOKEN is set in server.env; change it there.", file=sys.stderr)
+                return 2
+            await db.set_setting("tv_token", secrets.token_hex(24))
+            print("TV token changed. Restart pipo-kidtv.service, then pair the TV again.")
             return 0
         if args.command == "reset-password":
             await db.set_setting("admin_password_hash", hash_secret(args.password))
@@ -38,6 +46,8 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("show-tv-token", help="Print the TV device token")
+
+    sub.add_parser("rotate-tv-token", help="Replace the TV device token (the TV must be paired again)")
 
     p_pwd = sub.add_parser("reset-password", help="Reset Parent Web PWA password")
     p_pwd.add_argument("password", help="New admin password")

@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 
 def test_overtime_custom_minutes_and_ws_realtime(auth_client: TestClient, tv_headers: dict[str, str]) -> None:
-    with auth_client.websocket_connect(f"/ws/tv?token={tv_headers['X-TV-Token']}") as tv_ws:
+    with auth_client.websocket_connect("/ws/tv", headers=tv_headers) as tv_ws:
         # 1. Child requests custom 17 minutes (not just 10/15/30)
         req_resp = auth_client.post(
             "/api/tv/overtime-request",

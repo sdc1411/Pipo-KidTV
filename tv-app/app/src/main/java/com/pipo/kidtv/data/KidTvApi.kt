@@ -213,8 +213,11 @@ class KidTvApi(
             base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
             else -> "ws://$base"
         }
-        val url = "$wsBase/ws/tv?token=${tokenProvider()}"
-        val request = Request.Builder().url(url).build()
+        // Never put the token in the URL: web servers write URLs to their logs.
+        val request = Request.Builder()
+            .url("$wsBase/ws/tv")
+            .header("X-TV-Token", tokenProvider())
+            .build()
         return client.newWebSocket(
             request,
             object : WebSocketListener() {
