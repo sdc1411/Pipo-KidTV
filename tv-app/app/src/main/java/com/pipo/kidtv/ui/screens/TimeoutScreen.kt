@@ -142,6 +142,8 @@ fun TimeoutScreen(
                             color = PipoTextMuted,
                             textAlign = TextAlign.Center
                         )
+                        Spacer(Modifier.height(18.dp))
+                        BackToHomeButton(onBackToLock, Modifier.focusRequester(primaryFocus))
                     }
 
                     choosing -> {
@@ -268,7 +270,7 @@ fun TimeoutScreen(
                             fontSize = 16.sp,
                             color = PipoTextMuted
                         )
-                        if (overtimeStatus.state == "error" && overtimeStatus.detail.isNotBlank()) {
+                        if (overtimeStatus.state in listOf("error", "notice") && overtimeStatus.detail.isNotBlank()) {
                             Spacer(Modifier.height(8.dp))
                             Text(overtimeStatus.detail, color = PipoPink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
@@ -307,7 +309,12 @@ fun TimeoutScreen(
                                     )
                                 }
                             }
+                            Spacer(Modifier.height(14.dp))
                         }
+                        BackToHomeButton(
+                            onBackToLock,
+                            if (isBedtime) Modifier.focusRequester(primaryFocus) else Modifier
+                        )
                         Spacer(Modifier.height(18.dp))
                         if (hdmiCecEnabled) {
                             Surface(shape = RoundedCornerShape(999.dp), color = Color(0xFFFFF7ED)) {
@@ -324,5 +331,25 @@ fun TimeoutScreen(
                 }
             }
         }
+    }
+}
+
+/** Way out of a blocked screen: another child's profile or the parent PIN are on the lock screen. */
+@Composable
+private fun BackToHomeButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    DpadFocusableCard(
+        onClick = onClick,
+        modifier = modifier,
+        containerColor = Color(0xFFF1F5F9),
+        normalBorderColor = PipoBorder,
+        cornerRadius = 16.dp
+    ) {
+        Text(
+            "🏠 Đổi bé / Bố Mẹ",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            color = PipoTextMain,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 11.dp)
+        )
     }
 }

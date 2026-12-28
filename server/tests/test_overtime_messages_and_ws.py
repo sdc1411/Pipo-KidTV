@@ -24,14 +24,13 @@ def test_overtime_custom_minutes_and_ws_realtime(auth_client: TestClient, tv_hea
         assert decide.json()["status"] == "approved"
         assert decide.json()["approved_minutes"] == 5
 
-        # TV WebSocket receives add_minutes control command + overtime_decided event
-        ev1 = tv_ws.receive_json()
-        ev2 = tv_ws.receive_json()
-        events = {ev1["event"]: ev1["payload"], ev2["event"]: ev2["payload"]}
-        assert events["control_command"]["command"] == "add_minutes"
-        assert events["control_command"]["minutes"] == 5
-        assert events["overtime_decided"]["approved_minutes"] == 5
-        assert events["overtime_decided"]["requested_minutes"] == 17
+        # The TV adds the minutes on overtime_decided, so exactly one event may carry them
+        # (the next event received below must be the popup, not an extra add_minutes).
+        ev = tv_ws.receive_json()
+        assert ev["event"] == "overtime_decided"
+        assert ev["payload"]["child_id"] == "na"
+        assert ev["payload"]["approved_minutes"] == 5
+        assert ev["payload"]["requested_minutes"] == 17
 
         # 3. Parent sends a popup message -> TV receives it -> TV ACKs
         msg_resp = auth_client.post(

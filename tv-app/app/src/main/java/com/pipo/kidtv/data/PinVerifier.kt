@@ -34,3 +34,15 @@ object PinVerifier {
         }
     }
 }
+
+object PinEntryRules {
+    const val MAX_LENGTH = 6
+
+    /** Digits after which the keypad submits by itself, or null when an OK key is needed. */
+    fun autoSubmitLength(childPin: String?, parentPinLength: Int, parentAttemptFailed: Boolean): Int? = when {
+        childPin != null -> childPin.length.coerceIn(1, MAX_LENGTH)
+        // After a wrong attempt stop trusting the cached length: the PIN may have been changed
+        parentAttemptFailed || parentPinLength !in 4..MAX_LENGTH -> null
+        else -> parentPinLength
+    }
+}

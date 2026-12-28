@@ -15,20 +15,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import com.pipo.kidtv.data.ApiHttpException
 import com.pipo.kidtv.data.KidTvApi
 import com.pipo.kidtv.data.LocalStore
 import com.pipo.kidtv.data.OvertimeStatus
 import com.pipo.kidtv.data.PinVerifier
 import com.pipo.kidtv.data.QuizQuestion
 import com.pipo.kidtv.data.TvMode
+import com.pipo.kidtv.data.TvProfile
 import com.pipo.kidtv.guard.GuardStateHolder
 import com.pipo.kidtv.guard.KidTvGuardService
 import com.pipo.kidtv.guard.ScheduleEvaluator
+import com.pipo.kidtv.guard.SessionRules
 import com.pipo.kidtv.ui.screens.LockHomeScreen
 import java.util.Calendar
 import com.pipo.kidtv.ui.screens.QuizGateScreen
 import com.pipo.kidtv.ui.screens.SetupScreen
 import com.pipo.kidtv.ui.screens.TimeoutScreen
+import com.pipo.kidtv.ui.screens.WatchingScreen
 import com.pipo.kidtv.ui.theme.PipoKidTvTheme
 import kotlinx.coroutines.launch
 
@@ -58,6 +62,7 @@ class MainActivity : ComponentActivity() {
                     if (m == TvMode.QUIZ) {
                         GuardStateHolder.update { it.copy(mode = TvMode.LOCK) }
                     }
+                    if (m == TvMode.WATCH) KidTvGuardService.instance?.continueWatching()
                     // LOCK, TIMEOUT, BEDTIME deliberately ignore Back
                 }
             }
@@ -81,6 +86,27 @@ class MainActivity : ComponentActivity() {
 
                 fun initialQuizFetchCount(questionsToUnlock: Int): Int =
                     (questionsToUnlock * 3).coerceIn(15, 30)
+
+                suspend fun openQuiz(profile: TvProfile) {
+                    quizQuestions = runCatching {
+                        api.startQuiz(profile.id, initialQuizFetchCount(profile.questionsToUnlock))
+                    }.getOrDefault(GuardStateHolder.offlineQuestionsMap[profile.id].orEmpty())
+                    quizSessionKey += 1
+                    GuardStateHolder.update { it.copy(mode = TvMode.QUIZ) }
+                }
+
+                fun watchOrTimeout(profile: TvProfile, grantedSec: Int, timeoutNotice: String = "") {
+                    if (grantedSec > 0) {
+                        KidTvGuardService.instance?.speakVietnamese("Chúc ${profile.name} xem tivi vui vẻ nhé!")
+                        KidTvGuardService.instance?.startWatching(profile.id, grantedSec)
+                    } else {
+                        KidTvGuardService.playTimeout()
+                        GuardStateHolder.update { SessionRules.toTimeout(it, timeoutNotice) }
+                    }
+                }
+
+                fun offlineGrantSec(profile: TvProfile): Int =
+                    KidTvGuardService.instance?.offlineGrantSec(profile) ?: 0
 
                 when (ui.mode) {
                     TvMode.SETUP -> SetupScreen(
@@ -129,13 +155,15 @@ class MainActivity : ComponentActivity() {
                                     GuardStateHolder.update { it.copy(mode = TvMode.LOCK) }
                                 },
                                 onComplete = { results ->
-                                    KidTvGuardService.instance?.speakVietnamese("Xuất sắc! Chúc ${active.name} xem tivi vui vẻ nhé!")
                                     lifecycleScope.launch {
-                                        val grantedSec = runCatching {
-                                            val resp = api.completeQuiz(active.id, results)
-                                            resp.optInt("granted_seconds", active.sessionDurationMin * 60)
-                                        }.getOrDefault(active.sessionDurationMin * 60)
-                                        KidTvGuardService.instance?.startWatching(active.id, grantedSec)
+                                        val resp = runCatching { api.completeQuiz(active.id, results) }.getOrNull()
+                                        val stars = resp?.optInt("stars_earned", 0) ?: 0
+                                        val done = if (stars > 0) "Giỏi lắm, con được +$stars ⭐! " else "Giỏi lắm! "
+                                        watchOrTimeout(
+                                            active,
+                                            resp?.optInt("granted_seconds", 0) ?: offlineGrantSec(active),
+                                            timeoutNotice = done + "Nhưng hôm nay con đã xem hết giờ rồi."
+                                        )
                                     }
                                 }
                             )
@@ -151,13 +179,7 @@ class MainActivity : ComponentActivity() {
                         overtimeStatus = ui.overtime,
                         onEarnMoreByQuiz = {
                             val active = ui.activeProfile ?: return@TimeoutScreen
-                            lifecycleScope.launch {
-                                quizQuestions = runCatching {
-                                    api.startQuiz(active.id, initialQuizFetchCount(active.questionsToUnlock))
-                                }.getOrDefault(GuardStateHolder.offlineQuestionsMap[active.id].orEmpty())
-                                quizSessionKey += 1
-                                GuardStateHolder.update { it.copy(mode = TvMode.QUIZ) }
-                            }
+                            lifecycleScope.launch { openQuiz(active) }
                         },
                         onSendOvertimeRequest = { mins, reason ->
                             val active = ui.activeProfile ?: return@TimeoutScreen
@@ -171,10 +193,19 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             lifecycleScope.launch {
+                                // Only touch the screen that is still waiting: the child may have left it,
+                                // or the decision may already be in.
                                 runCatching { api.requestOvertime(active.id, mins, reason) }
+                                    .onSuccess { resp ->
+                                        GuardStateHolder.update {
+                                            if (it.overtime.state != "waiting") it
+                                            else it.copy(overtime = it.overtime.copy(requestId = resp.optString("id")))
+                                        }
+                                    }
                                     .onFailure { err ->
                                         GuardStateHolder.update {
-                                            it.copy(
+                                            if (it.overtime.state != "waiting") it
+                                            else it.copy(
                                                 overtime = OvertimeStatus(
                                                     state = "error",
                                                     detail = err.message ?: "Không gửi được yêu cầu."
@@ -189,15 +220,24 @@ class MainActivity : ComponentActivity() {
                             KidTvGuardService.instance?.startWatching(active.id, ui.sessionRemainingSec)
                         },
                         onBackToLock = {
-                            GuardStateHolder.update {
-                                it.copy(mode = TvMode.LOCK, overtime = OvertimeStatus())
-                            }
+                            GuardStateHolder.update { SessionRules.toLock(it) }
                         }
+                    )
+
+                    TvMode.WATCH -> WatchingScreen(
+                        childName = ui.activeProfile?.name ?: "Con",
+                        sessionRemainingSec = ui.sessionRemainingSec,
+                        needsQuizNextTime = ui.activeProfile?.let {
+                            it.requireQuizToUnlock && it.unlockMode != "daily"
+                        } ?: true,
+                        onContinue = { KidTvGuardService.instance?.continueWatching() },
+                        onStop = { KidTvGuardService.instance?.stopWatching() }
                     )
 
                     else -> LockHomeScreen(
                         profiles = ui.profiles,
                         online = ui.online,
+                        parentPinLength = ui.settings.parentPinLength,
                         onSelectProfile = { profile ->
                             GuardStateHolder.update { it.copy(activeChildId = profile.id) }
                             val cal = Calendar.getInstance()
@@ -210,57 +250,26 @@ class MainActivity : ComponentActivity() {
                             )
                             if (bedtime != null) {
                                 KidTvGuardService.playTimeout()
-                                GuardStateHolder.update {
-                                    it.copy(
-                                        mode = TvMode.BEDTIME,
-                                        bedtimeLabel = bedtime.label,
-                                        standbyCountdownSec = it.settings.standbySec
-                                    )
-                                }
+                                GuardStateHolder.update { SessionRules.toBedtime(it, bedtime.label) }
                                 return@LockHomeScreen
                             }
-                            if (!profile.requireQuizToUnlock) {
-                                if (profile.todayRemainingMin <= 0) {
-                                    KidTvGuardService.playTimeout()
-                                    GuardStateHolder.update {
-                                        it.copy(
-                                            mode = TvMode.TIMEOUT,
-                                            standbyCountdownSec = it.settings.standbySec,
-                                            overtime = OvertimeStatus(state = "idle")
-                                        )
-                                    }
-                                    return@LockHomeScreen
-                                }
-                                lifecycleScope.launch {
-                                    val fallbackSec = minOf(profile.sessionDurationMin, profile.todayRemainingMin) * 60
-                                    val grantedSec = runCatching {
-                                        val resp = api.unlockDirect(profile.id)
-                                        resp.optInt("granted_seconds", fallbackSec)
-                                    }.getOrDefault(fallbackSec)
-                                    if (grantedSec <= 0) {
-                                        KidTvGuardService.playTimeout()
-                                        GuardStateHolder.update {
-                                            it.copy(
-                                                mode = TvMode.TIMEOUT,
-                                                standbyCountdownSec = it.settings.standbySec,
-                                                overtime = OvertimeStatus(state = "idle")
-                                            )
-                                        }
-                                    } else {
-                                        KidTvGuardService.playUnlock()
-                                        KidTvGuardService.instance?.speakVietnamese("Chúc ${profile.name} xem tivi vui vẻ nhé!")
-                                        KidTvGuardService.instance?.startWatching(profile.id, grantedSec)
+                            lifecycleScope.launch {
+                                // The server decides whether a quiz is due: in "daily" mode only the first
+                                // unlock of the day needs one. HTTP 400 means "quiz first".
+                                if (!profile.requireQuizToUnlock || profile.unlockMode == "daily") {
+                                    val direct = runCatching { api.unlockDirect(profile.id) }
+                                    val err = direct.exceptionOrNull()
+                                    val quizDue = err != null &&
+                                        (profile.requireQuizToUnlock || (err as? ApiHttpException)?.code == 400)
+                                    if (!quizDue) {
+                                        val grantedSec = direct.getOrNull()?.optInt("granted_seconds", 0)
+                                            ?: offlineGrantSec(profile)
+                                        if (grantedSec > 0) KidTvGuardService.playUnlock()
+                                        watchOrTimeout(profile, grantedSec)
+                                        return@launch
                                     }
                                 }
-                            } else {
-                                lifecycleScope.launch {
-                                    val loaded = runCatching {
-                                        api.startQuiz(profile.id, initialQuizFetchCount(profile.questionsToUnlock))
-                                    }.getOrDefault(GuardStateHolder.offlineQuestionsMap[profile.id].orEmpty())
-                                    quizQuestions = loaded
-                                    quizSessionKey += 1
-                                    GuardStateHolder.update { it.copy(mode = TvMode.QUIZ) }
-                                }
+                                openQuiz(profile)
                             }
                         },
                         onVerifyParentPin = { pin, onResult ->

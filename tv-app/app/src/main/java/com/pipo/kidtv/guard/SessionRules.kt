@@ -1,0 +1,59 @@
+package com.pipo.kidtv.guard
+
+import com.pipo.kidtv.data.OvertimeStatus
+import com.pipo.kidtv.data.TvMode
+
+/** Pure state transitions, kept out of the service so they can be unit tested. */
+object SessionRules {
+    /**
+     * Extra minutes only change the running session of the child they were given to. For anyone
+     * else (or on the lock screen) the server quota already holds them for the next unlock.
+     */
+    fun addMinutes(st: GuardUiState, childId: String, minutes: Int): GuardUiState {
+        if (minutes <= 0 || childId != st.activeChildId) return st
+        return when (st.mode) {
+            TvMode.WATCH -> st.copy(sessionRemainingSec = st.sessionRemainingSec + minutes * 60)
+            TvMode.TIMEOUT -> {
+                // The clock waits until the child presses "Tiếp tục xem TV"
+                val stacked = st.overtime.state == "approved"
+                st.copy(
+                    sessionRemainingSec = (if (stacked) st.sessionRemainingSec else 0) + minutes * 60,
+                    overtime = OvertimeStatus(
+                        state = "approved",
+                        requestedMinutes = st.overtime.requestedMinutes,
+                        approvedMinutes = (if (stacked) st.overtime.approvedMinutes ?: 0 else 0) + minutes
+                    )
+                )
+            }
+            else -> st
+        }
+    }
+
+    fun denyOvertime(st: GuardUiState, childId: String): GuardUiState =
+        if (childId == st.activeChildId && st.mode == TvMode.TIMEOUT && st.overtime.state == "waiting") {
+            st.copy(overtime = OvertimeStatus(state = "denied"))
+        } else {
+            st
+        }
+
+    fun toTimeout(st: GuardUiState, notice: String = ""): GuardUiState = st.copy(
+        mode = TvMode.TIMEOUT,
+        sessionRemainingSec = 0,
+        standbyCountdownSec = st.settings.standbySec,
+        overtime = OvertimeStatus(state = if (notice.isBlank()) "idle" else "notice", detail = notice)
+    )
+
+    fun toBedtime(st: GuardUiState, label: String): GuardUiState = st.copy(
+        mode = TvMode.BEDTIME,
+        bedtimeLabel = label,
+        standbyCountdownSec = st.settings.standbySec,
+        overtime = OvertimeStatus()
+    )
+
+    fun toLock(st: GuardUiState): GuardUiState =
+        st.copy(mode = TvMode.LOCK, sessionRemainingSec = 0, overtime = OvertimeStatus())
+
+    /** Session length when the server cannot be reached; never more than today's remaining quota. */
+    fun offlineGrantSec(unlockMode: String, sessionDurationMin: Int, remainingTodaySec: Int): Int =
+        if (unlockMode == "daily") remainingTodaySec else minOf(sessionDurationMin * 60, remainingTodaySec)
+}

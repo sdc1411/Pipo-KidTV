@@ -1,12 +1,42 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 import uuid
+from collections.abc import Coroutine
 from datetime import timedelta
 from typing import Any
 
 from app.integrations.web_push import notify_web_push
 from app.quiz.engine import get_or_create_daily_usage
 from app.timeutil import now_iso, now_local, today_str
+
+logger = logging.getLogger(__name__)
+
+
+def run_in_background(app_state: Any, *jobs: Coroutine[Any, Any, Any]) -> None:
+    """Run slow outbound notifications after the response, so the TV never waits for them."""
+
+    async def _run() -> None:
+        for res in await asyncio.gather(*jobs, return_exceptions=True):
+            if isinstance(res, Exception):
+                logger.warning("Background notification failed: %s", res)
+
+    task = asyncio.create_task(_run())
+    # Keep a strong reference: the event loop itself only holds weak ones.
+    app_state.background_tasks.add(task)
+    task.add_done_callback(app_state.background_tasks.discard)
+
+
+def notify_parents(app_state: Any, text: str, push_title: str = "", push_body: str = "") -> None:
+    """Send a text to Telegram/Zalo (and optionally Web Push) without blocking the caller."""
+    jobs: list[Coroutine[Any, Any, Any]] = [
+        app_state.telegram.send_message(text),
+        app_state.zalo.send_message(text),
+    ]
+    if push_title:
+        jobs.append(notify_web_push(app_state.db, push_title, push_body))
+    run_in_background(app_state, *jobs)
 
 
 async def send_tv_message(
@@ -50,14 +80,16 @@ async def send_tv_message(
     return payload
 
 
-async def grant_bonus_minutes(app_state: Any, child_id: str, minutes: int) -> dict[str, Any]:
+async def grant_bonus_minutes(
+    app_state: Any, child_id: str, minutes: int, *, notify_tv: bool = True
+) -> dict[str, Any]:
+    """Raise today's quota. Pass notify_tv=False when another TV event already carries the minutes."""
     db = app_state.db
     tz_name = db.settings.timezone
     today = today_str(tz_name)
     now_dt = now_local(tz_name)
     usage = await get_or_create_daily_usage(db, child_id, today)
 
-    new_bonus = int(usage["bonus_minutes_granted"]) + int(minutes)
     # Extend session_expires_at if active or in the past
     current_exp_str = usage.get("session_expires_at")
     base_dt = now_dt
@@ -73,20 +105,23 @@ async def grant_bonus_minutes(app_state: Any, child_id: str, minutes: int) -> di
     await db.conn.execute(
         """
         UPDATE daily_usage
-        SET bonus_minutes_granted = ?, session_expires_at = ?
+        SET bonus_minutes_granted = bonus_minutes_granted + ?, session_expires_at = ?
         WHERE date_str = ? AND child_id = ?
         """,
-        (new_bonus, new_exp, today, child_id),
+        (int(minutes), new_exp, today, child_id),
     )
     await db.conn.commit()
+    updated = await get_or_create_daily_usage(db, child_id, today)
+    new_bonus = int(updated["bonus_minutes_granted"])
 
-    cmd = {
-        "command": "add_minutes",
-        "child_id": child_id,
-        "minutes": int(minutes),
-        "session_expires_at": new_exp,
-    }
-    await app_state.hub.broadcast_to_tv("control_command", cmd)
+    if notify_tv:
+        cmd = {
+            "command": "add_minutes",
+            "child_id": child_id,
+            "minutes": int(minutes),
+            "session_expires_at": new_exp,
+        }
+        await app_state.hub.broadcast_to_tv("control_command", cmd)
     return {"child_id": child_id, "minutes": int(minutes), "bonus_minutes_granted": new_bonus, "session_expires_at": new_exp}
 
 
@@ -118,22 +153,30 @@ async def decide_overtime_request(
         if not (1 <= mins <= 180):
             raise ValueError("Số phút duyệt phải nằm trong khoảng 1 đến 180.")
         status = "approved"
-        await grant_bonus_minutes(app_state, row["child_id"], mins)
     elif decision == "deny":
         mins = 0
         status = "denied"
     else:
         raise ValueError("Quyết định phải là 'approve' hoặc 'deny'.")
 
-    await db.conn.execute(
+    # Claim the request atomically: two parents tapping "approve" at once must only grant once.
+    cur = await db.conn.execute(
         """
         UPDATE overtime_requests
         SET status = ?, approved_minutes = ?, decided_by = ?, decided_at = ?
-        WHERE id = ?
+        WHERE id = ? AND status = 'pending'
         """,
         (status, mins, decided_by, ts, request_id),
     )
+    claimed = cur.rowcount == 1
+    await cur.close()
     await db.conn.commit()
+    if not claimed:
+        raise ValueError("Yêu cầu này đã được xử lý trước đó.")
+    if status == "approved":
+        # The overtime_decided event below carries the minutes; sending add_minutes too
+        # would make the TV add them twice.
+        await grant_bonus_minutes(app_state, row["child_id"], mins, notify_tv=False)
 
     payload = {
         "id": request_id,

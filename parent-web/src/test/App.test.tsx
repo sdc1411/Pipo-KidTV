@@ -1,8 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../App";
 import { Modal } from "../components/Modal";
+import { NumberInput } from "../components/NumberInput";
 
 const mockProfile = {
   id: "na",
@@ -109,7 +110,9 @@ function setupFetchMock(authenticated: boolean) {
         created_at: "2026-12-28T16:28:00",
       });
     }
-    if (url.includes("/api/messages/templates")) return json({ templates: [] });
+    if (url.includes("/api/messages/templates")) {
+      return json({ templates: [{ id: "t1", emoji: "🍽️", text: "Xuống ăn cơm con ơi!" }] });
+    }
     if (url.includes("/api/messages")) return json({ messages: [] });
     if (url.includes("/api/subjects")) {
       return json({
@@ -174,7 +177,7 @@ function setupFetchMock(authenticated: boolean) {
         201,
       );
     }
-    if (url.includes("/api/questions")) return json({ questions: [] });
+    if (url.includes("/api/questions")) return json({ questions: [], total: 0 });
     if (url.includes("/api/analytics/summary")) {
       return json({
         days: 7,
@@ -357,16 +360,84 @@ describe("PIPO KidTV Parent Web PWA", () => {
 
     // Navigate across tabs
     await user.click(screen.getByRole("button", { name: /Nhắn TV/ }));
-    expect(await screen.findByText("Gửi thông báo lên màn hình TV")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Gửi thông báo lên TV" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Hồ sơ/ }));
-    expect(await screen.findByText("1. Thông tin & Bảo mật hồ sơ")).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "Quy tắc" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Bài tập/ }));
-    expect(await screen.findByText("Thêm môn mới")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Môn mới/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Hệ thống/ }));
-    expect(await screen.findByText("Báo cáo 7 ngày qua")).toBeInTheDocument();
+    expect(await screen.findByText("Báo cáo 7 ngày")).toBeInTheDocument();
+  });
+
+  it("returns to the login screen when the session is no longer valid", async () => {
+    const base = setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Nhắn TV/ }));
+    expect(await screen.findByText(/Xuống ăn cơm con ơi!/)).toBeInTheDocument();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ detail: "Phiên hết hạn" }), { status: 401 })),
+    );
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(await screen.findByLabelText("Mật khẩu quản trị")).toBeInTheDocument();
+    expect(screen.getAllByText(/Phiên đăng nhập đã hết hạn/)).toHaveLength(1);
+    vi.stubGlobal("fetch", base);
+  });
+
+  it("searches and pages the question bank on the server", async () => {
+    const base = setupFetchMock(true);
+    const bank = Array.from({ length: 120 }, (_, i) => ({
+      id: `q${i}`,
+      subject_id: "math",
+      grade_group: "Lớp 4",
+      topic: "T",
+      prompt: `Câu hỏi số ${i}`,
+      options: ["1", "2", "3", "4"],
+      answer_index: 0,
+      explain: "",
+      tts_text: null,
+      image_url: null,
+      exam_pack: "",
+      source: "manual",
+      enabled: true,
+      created_at: "2026-12-28T10:00:00",
+    }));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname !== "/api/questions") return base(input, init);
+        const p = url.searchParams;
+        const hits = bank.filter((q) => q.prompt.includes(p.get("search") ?? ""));
+        const from = Number(p.get("offset") ?? 0);
+        return new Response(
+          JSON.stringify({ questions: hits.slice(from, from + Number(p.get("limit"))), total: hits.length }),
+          { status: 200 },
+        );
+      }),
+    );
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Bài tập/ }));
+
+    expect(await screen.findByText("120 câu hỏi")).toBeInTheDocument();
+    expect(screen.queryByText("Câu hỏi số 50")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Xem thêm (còn 70 câu)" }));
+    expect(await screen.findByText("Câu hỏi số 50")).toBeInTheDocument();
+    expect(screen.getByText("Câu hỏi số 0")).toBeInTheDocument();
+
+    await user.type(screen.getByPlaceholderText(/Tìm câu hỏi/), "số 119");
+    // Typing is debounced, and a busy machine can need more than the default second.
+    expect(await screen.findByText("1 câu hỏi", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText("Câu hỏi số 119")).toBeInTheDocument();
   });
 
   it("keeps Modal open when clicking overlay backdrop (Modal Safety)", async () => {
@@ -392,7 +463,12 @@ describe("PIPO KidTV Parent Web PWA", () => {
     await user.click(await screen.findByRole("button", { name: /Bài tập/ }));
     await user.click(await screen.findByRole("button", { name: /Import đề thi/ }));
 
-    expect(await screen.findByText("Import đề thi thông minh (Tools + AI)")).toBeInTheDocument();
+    expect(await screen.findByText("Import đề thi", { selector: "h3" })).toBeInTheDocument();
+    // Toggle (i) info tip
+    await user.click(screen.getByRole("button", { name: "Giải thích chế độ phân tích" }));
+    expect(await screen.findByText(/Offline:/)).toBeInTheDocument();
+    // Switch to paste tab
+    await user.click(screen.getByRole("button", { name: /Dán nội dung/ }));
     const textarea = screen.getByPlaceholderText(/Câu 1: 1 \+ 1/);
     await user.type(textarea, "Câu 1: Thiết bị nào dùng để gõ? A. Bàn phím B. Loa C. Màn hình D. Chuột");
     await user.click(screen.getByRole("button", { name: /Bé Na/ }));
@@ -460,5 +536,58 @@ describe("PIPO KidTV Parent Web PWA", () => {
       expect(body.zalo_enabled).toBe(true);
       expect(screen.getByRole("button", { name: "Bật tắt Zalo Bot" })).toHaveClass("on");
     });
+  });
+
+  it("allows clearing all digits in NumberInput and restores/clamps on blur", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <NumberInput
+        aria-label="Số phút"
+        value={60}
+        min={10}
+        max={180}
+        fallback={30}
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByLabelText("Số phút") as HTMLInputElement;
+    expect(input.value).toBe("60");
+    await user.clear(input);
+    expect(input.value).toBe("");
+    await user.tab();
+    expect(input.value).toBe("30");
+    expect(onChange).toHaveBeenLastCalledWith(30);
+
+    await user.click(input);
+    await user.clear(input);
+    await user.type(input, "250");
+    expect(input.value).toBe("250");
+    await user.tab();
+    expect(input.value).toBe("180");
+    expect(onChange).toHaveBeenLastCalledWith(180);
+  });
+
+  it("switches ProfilesTab sub-tabs and hides template delete until Quản lý is clicked", async () => {
+    setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // MessagesTab safe delete
+    await user.click(await screen.findByRole("button", { name: /Nhắn TV/ }));
+    expect(await screen.findByText(/Xuống ăn cơm con ơi!/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Xóa mẫu/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Quản lý" }));
+    expect(screen.getByLabelText(/Xóa mẫu/)).toBeInTheDocument();
+
+    // ProfilesTab 4 sub-tabs
+    await user.click(screen.getByRole("button", { name: /Hồ sơ/ }));
+    expect(await screen.findByText("Làm bài tập để mở TV")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Giờ giấc" }));
+    expect(await screen.findByText("Hạn mức trong ngày")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Bài tập" }));
+    expect(await screen.findByText("Ghim bộ đề ôn thi")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Ứng dụng" }));
+    expect(await screen.findByText("Cài đặt hệ thống")).toBeInTheDocument();
   });
 });

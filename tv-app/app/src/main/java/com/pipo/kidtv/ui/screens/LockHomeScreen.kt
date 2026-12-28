@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pipo.kidtv.data.PinEntryRules
 import com.pipo.kidtv.data.TvProfile
 import com.pipo.kidtv.ui.components.DpadFocusableCard
 import com.pipo.kidtv.ui.theme.PipoBorder
@@ -80,6 +81,7 @@ private fun keyToDigit(key: Key): String? = when (key) {
 fun LockHomeScreen(
     profiles: List<TvProfile>,
     online: Boolean,
+    parentPinLength: Int,
     onSelectProfile: (TvProfile) -> Unit,
     onVerifyParentPin: (pin: String, onResult: (Boolean) -> Unit) -> Unit
 ) {
@@ -87,6 +89,7 @@ fun LockHomeScreen(
     var childPinTarget by remember { mutableStateOf<TvProfile?>(null) }
     var pinBuffer by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf("") }
+    var parentAttemptFailed by remember { mutableStateOf(false) }
     val anyPinModal = showParentPinModal || childPinTarget != null
 
     val firstProfileFocus = remember { FocusRequester() }
@@ -146,20 +149,25 @@ fun LockHomeScreen(
                     showParentPinModal = false
                     pinBuffer = ""
                     pinError = ""
+                    parentAttemptFailed = false
                 } else {
                     pinError = "Mã PIN không đúng!"
+                    parentAttemptFailed = true
                     pinBuffer = ""
                 }
             }
         }
     }
 
-    val targetPinLen = childPinTarget?.childPin?.length?.coerceIn(4, 6) ?: 4
+    val autoSubmitLen = PinEntryRules.autoSubmitLength(
+        childPinTarget?.childPin, parentPinLength, parentAttemptFailed
+    )
+    val pinSlots = autoSubmitLen ?: PinEntryRules.MAX_LENGTH
 
     fun appendPinDigit(digit: String) {
-        if (pinBuffer.length < targetPinLen) {
+        if (pinBuffer.length < pinSlots) {
             pinBuffer += digit
-            if (pinBuffer.length == targetPinLen) {
+            if (pinBuffer.length == pinSlots) {
                 submitPinCandidate(pinBuffer)
             }
         }
@@ -487,9 +495,9 @@ fun LockHomeScreen(
                         Text(modalTitle, fontSize = 22.sp, fontWeight = FontWeight.Black, color = PipoTextMain)
                         Spacer(Modifier.height(14.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            repeat(targetPinLen) { idx ->
+                            repeat(pinSlots) { idx ->
                                 Surface(
-                                    modifier = Modifier.size(50.dp),
+                                    modifier = Modifier.size(if (pinSlots > 4) 44.dp else 50.dp),
                                     shape = RoundedCornerShape(14.dp),
                                     color = if (idx < pinBuffer.length) Color(0xFFFCE7F3) else Color(0xFFF8FAFC)
                                 ) {
@@ -508,6 +516,20 @@ fun LockHomeScreen(
                             Text(pinError, color = PipoPink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.height(18.dp))
+                        if (autoSubmitLen == null) {
+                            DpadFocusableCard(
+                                onClick = { if (pinBuffer.length >= 4) submitPinCandidate(pinBuffer) },
+                                modifier = Modifier.size(width = 296.dp, height = 44.dp),
+                                containerColor = if (pinBuffer.length >= 4) PipoGreen else Color(0xFFCBD5E1),
+                                normalBorderColor = PipoBorder,
+                                cornerRadius = 14.dp
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("✓ OK (PIN 4–6 số)", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
                         val keys = listOf(
                             listOf("1", "2", "3"),
                             listOf("4", "5", "6"),

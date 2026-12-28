@@ -5,9 +5,14 @@ from typing import Any
 
 from fastapi import WebSocket
 
+from app.security import SESSION_COOKIE_NAME
 from app.timeutil import now_iso
 
 logger = logging.getLogger(__name__)
+
+
+def parent_socket_token(ws: WebSocket) -> str:
+    return ws.cookies.get(SESSION_COOKIE_NAME) or ws.query_params.get("token", "")
 
 
 class RealtimeHub:
@@ -53,6 +58,17 @@ class RealtimeHub:
 
     def disconnect_parent(self, ws: WebSocket) -> None:
         self.parent_sockets.discard(ws)
+
+    async def close_parents(self, except_token: str | None = None) -> None:
+        """Drop the parent sockets opened with another session than `except_token`."""
+        for ws in list(self.parent_sockets):
+            if except_token and parent_socket_token(ws) == except_token:
+                continue
+            self.parent_sockets.discard(ws)
+            try:
+                await ws.close(code=4401)
+            except Exception:
+                logger.debug("Parent socket was already closed", exc_info=True)
 
     def _envelope(self, event: str, payload: dict[str, Any]) -> dict[str, Any]:
         return {"event": event, "payload": payload, "ts": now_iso(self.timezone)}

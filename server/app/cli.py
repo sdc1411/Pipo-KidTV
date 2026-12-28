@@ -18,13 +18,14 @@ async def _run(args: argparse.Namespace) -> int:
             return 0
         if args.command == "reset-password":
             await db.set_setting("admin_password_hash", hash_secret(args.password))
-            print("Admin password updated.")
+            print("Admin password updated. All devices must log in again.")
             return 0
         if args.command == "reset-pin":
             if not args.pin.isdigit() or not (4 <= len(args.pin) <= 6):
                 print("ERROR: PIN must be 4-6 digits.", file=sys.stderr)
                 return 2
             await db.set_setting("parent_pin_hash", hash_secret(args.pin))
+            await db.set_setting("parent_pin_length", str(len(args.pin)))
             print("Parent PIN updated.")
             return 0
     finally:

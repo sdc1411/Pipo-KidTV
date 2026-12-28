@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -51,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.secret_key = await db.get_setting("secret_key")
         app.state.tv_token = await db.get_setting("tv_token")
         app.state.login_limiter = LoginRateLimiter()
+        app.state.background_tasks = set()
         app.state.hub = RealtimeHub(timezone=cfg.timezone)
         app.state.telegram = TelegramBotWorker(app.state)
         app.state.zalo = ZaloBotWorker(app.state)
@@ -64,6 +66,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             await app.state.telegram.stop()
             await app.state.zalo.stop()
+            pending = set(app.state.background_tasks)
+            if pending:
+                _done, unfinished = await asyncio.wait(pending, timeout=3)
+                for task in unfinished:
+                    task.cancel()
+                await asyncio.gather(*unfinished, return_exceptions=True)
             await db.close()
 
     app = FastAPI(title="Pipo KidTV Companion Server", version=__version__, lifespan=lifespan)

@@ -280,3 +280,71 @@ def test_quiz_start_excludes_recent_correct_and_exclude_ids(
     assert r3.status_code == 200
     ids_3 = [q["id"] for q in r3.json()["questions"]]
     assert set(ids_2).isdisjoint(set(ids_3))
+
+
+def test_save_pdf_image_filters_and_normalizes(tmp_path: Path) -> None:
+    import io
+    from types import SimpleNamespace
+
+    from PIL import Image, ImageDraw
+
+    from app.quiz.exam_importer import _save_pdf_image
+
+    media_dir = tmp_path / "media"
+    seen: set[str] = set()
+
+    def make_fake(img: Image.Image, fmt: str = "PNG"):
+        buf = io.BytesIO()
+        img.save(buf, format=fmt)
+        return SimpleNamespace(name=f"test.{fmt.lower()}", data=buf.getvalue(), image=img)
+
+    # 1. Tiny icon (< 40x40) rejected
+    tiny = Image.new("RGB", (24, 24), (20, 120, 220))
+    ImageDraw.Draw(tiny).rectangle((4, 4, 18, 18), fill=(250, 50, 50))
+    assert _save_pdf_image(media_dir, make_fake(tiny), seen) is None
+
+    # 2. Solid-color blank rectangle rejected
+    solid = Image.new("RGB", (200, 120), (255, 255, 255))
+    assert _save_pdf_image(media_dir, make_fake(solid), seen) is None
+
+    # 3. Valid CMYK image normalized to PNG/JPG
+    cmyk = Image.new("CMYK", (180, 140), (0, 200, 200, 0))
+    ImageDraw.Draw(cmyk).ellipse((20, 20, 160, 120), fill=(220, 40, 20, 0))
+    res_cmyk = _save_pdf_image(media_dir, make_fake(cmyk, fmt="TIFF"), seen)
+    assert res_cmyk is not None
+    fname_cmyk, url_cmyk = res_cmyk
+    assert fname_cmyk.endswith(".png")
+    assert url_cmyk.startswith("/api/media/imp_")
+
+    # 4. Duplicate of same image skipped
+    assert _save_pdf_image(media_dir, make_fake(cmyk, fmt="TIFF"), seen) is None
+
+    # 5. Valid large RGBA image downscaled & kept PNG
+    big_rgba = Image.new("RGBA", (1600, 1200), (255, 255, 255, 0))
+    ImageDraw.Draw(big_rgba).rectangle((100, 100, 1500, 1100), fill=(20, 140, 220, 255))
+    res_big = _save_pdf_image(media_dir, make_fake(big_rgba), seen)
+    assert res_big is not None
+    fname_big, _ = res_big
+    with Image.open(media_dir / fname_big) as saved_img:
+        assert max(saved_img.size) <= 1280
+        assert saved_img.mode == "RGBA"
+
+
+def test_real_pdf_samples_extract_images(tmp_path: Path) -> None:
+    import pytest
+
+    if not SAMPLES_DIR.is_dir():
+        pytest.skip("Sample exam directory not present")
+
+    cn_pdf = SAMPLES_DIR / "NGÂN HÀNG CÔNG NGHỆ.pdf"
+    if cn_pdf.is_file():
+        extracted_cn = extract_pdf_content(cn_pdf.read_bytes(), tmp_path / "cn_media", page_range="1-10")
+        assert len(extracted_cn.images) >= 1, f"Expected images from Công nghệ PDF, warnings={extracted_cn.warnings}"
+        assert all("[IMAGE:img_" in extracted_cn.text for _ in [1])
+
+    eng_pdf = SAMPLES_DIR / "READING AND WRITING REVIEW HK1 NH 26-27.pdf"
+    if eng_pdf.is_file():
+        extracted_eng = extract_pdf_content(eng_pdf.read_bytes(), tmp_path / "eng_media", page_range="1-10")
+        assert len(extracted_eng.images) >= 1, f"Expected images from Tiếng Anh PDF, warnings={extracted_eng.warnings}"
+        for url in extracted_eng.images.values():
+            assert url.startswith("/api/media/imp_")

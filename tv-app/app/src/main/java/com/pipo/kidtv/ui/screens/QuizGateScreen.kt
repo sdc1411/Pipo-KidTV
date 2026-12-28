@@ -108,6 +108,8 @@ fun QuizGateScreen(
     var correctCount by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
     var goal by remember(profile.id, sessionKey) { mutableIntStateOf(profile.questionsToUnlock.coerceAtLeast(1)) }
     var selectedOpt by remember(profile.id, sessionKey) { mutableStateOf<Int?>(null) }
+    // Pressing OK twice on "Mở khóa TV!" must not submit the quiz (and earn its stars) twice.
+    var submitted by remember(profile.id, sessionKey) { mutableStateOf(false) }
     var lockRemainingSec by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
     var loadingMore by remember(profile.id, sessionKey) { mutableStateOf(false) }
     val results = remember(profile.id, sessionKey) { mutableStateListOf<QuizResultItem>() }
@@ -598,8 +600,11 @@ fun QuizGateScreen(
                             playDefaultClickSound = correctCount < goal,
                             onClick = {
                                 if (correctCount >= goal) {
-                                    KidTvGuardService.playUnlock()
-                                    onComplete(results.toList())
+                                    if (!submitted) {
+                                        submitted = true
+                                        KidTvGuardService.playUnlock()
+                                        onComplete(results.toList())
+                                    }
                                 } else {
                                     advanceToNextQuestion()
                                 }

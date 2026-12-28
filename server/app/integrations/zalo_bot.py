@@ -296,7 +296,8 @@ class ZaloBotWorker:
         chat_id = str(chat.get("id") or "").strip()
         if not chat_id:
             return
-        if allowed_chats and chat_id not in allowed_chats:
+        # An empty allow-list means nobody is allowed, not everybody.
+        if chat_id not in allowed_chats:
             return
 
         msg_id = str(msg.get("message_id") or upd.get("update_id") or "").strip()

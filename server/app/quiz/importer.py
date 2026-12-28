@@ -40,19 +40,34 @@ def _get_field(row: dict[str, Any], name: str, default: Any = "") -> Any:
     return default
 
 
-def _parse_answer_index(raw: Any) -> int:
+def _numeric_answer_base(rows: list[dict[str, Any]]) -> int | None:
+    """Do the numeric answers of this file count from 0 or from 1? None when it cannot be told."""
+    numbers = {str(_get_field(row, "answer")).strip() for row in rows}
+    if "0" in numbers:
+        return 0
+    if "4" in numbers:
+        return 1
+    # `answer_index` is the name of our own 0-based field.
+    if any(_norm_key(str(k)) == "answer_index" for row in rows for k in row):
+        return 0
+    return None
+
+
+def _parse_answer_index(raw: Any, base: int | None) -> int:
     s = str(raw).strip().upper()
     if s in _ANSWER_LETTERS:
         return _ANSWER_LETTERS[s]
-    try:
-        idx = int(s)
+    if not s:
+        raise ValueError("Câu hỏi chưa có đáp án đúng (dùng A/B/C/D).")
+    if s in {"0", "1", "2", "3", "4"}:
+        if base is None:
+            raise ValueError(
+                f"Đáp án đúng ghi bằng số ({s}) nhưng không rõ đếm từ 0 hay từ 1. Hãy đổi cột đáp án sang A/B/C/D."
+            )
+        idx = int(s) - base
         if 0 <= idx <= 3:
             return idx
-        if 1 <= idx <= 4:
-            return idx - 1
-    except ValueError:
-        pass
-    raise ValueError(f"Đáp án đúng không hợp lệ: {raw!r} (dùng A/B/C/D hoặc 0..3)")
+    raise ValueError(f"Đáp án đúng không hợp lệ: {raw!r} (dùng A/B/C/D)")
 
 
 def parse_questions_payload(content: str, fmt: str = "auto") -> list[dict[str, Any]]:
@@ -79,6 +94,7 @@ def parse_questions_payload(content: str, fmt: str = "auto") -> list[dict[str, A
     else:
         raise ValueError(f"Định dạng import không hỗ trợ: {fmt}")
 
+    answer_base = _numeric_answer_base(raw_rows)
     normalized: list[dict[str, Any]] = []
     for row in raw_rows:
         prompt = str(_get_field(row, "prompt")).strip()
@@ -97,7 +113,10 @@ def parse_questions_payload(content: str, fmt: str = "auto") -> list[dict[str, A
         if any(not o for o in options):
             raise ValueError(f"Câu hỏi thiếu đủ 4 đáp án A/B/C/D: {prompt[:40]}")
 
-        ans_idx = _parse_answer_index(_get_field(row, "answer", "0"))
+        try:
+            ans_idx = _parse_answer_index(_get_field(row, "answer"), answer_base)
+        except ValueError as exc:
+            raise ValueError(f"{exc} Câu: {prompt[:40]}") from exc
         normalized.append(
             {
                 "subject_id": str(_get_field(row, "subject_id", "math")).strip(),

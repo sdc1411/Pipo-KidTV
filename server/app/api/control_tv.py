@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import deque
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -11,15 +12,18 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.api.profiles import serialize_profile
+from app.db.database import LOCKED_PACKAGES, is_allowed_by_default
 from app.integrations.web_push import notify_web_push
 from app.quiz.engine import (
+    add_used_seconds,
     compute_daily_limit_min,
     generate_quiz_pack,
     get_or_create_daily_usage,
+    has_completed_quiz_today,
     record_quiz_completion,
 )
 from app.security import ParentDep, TvDep, verify_secret
-from app.services import grant_bonus_minutes
+from app.services import grant_bonus_minutes, notify_parents, run_in_background
 from app.timeutil import now_iso, now_local, today_str
 
 control_router = APIRouter(prefix="/api/control", tags=["control"], dependencies=[ParentDep])
@@ -81,6 +85,13 @@ class HeartbeatBody(BaseModel):
     apk_version: str | None = None
 
 
+class UsageReportBody(BaseModel):
+    report_id: str = Field(min_length=8, max_length=64)
+    child_id: str
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    seconds: int = Field(ge=1, le=86400)
+
+
 class AppSyncItem(BaseModel):
     package_name: str = Field(min_length=1, max_length=200)
     label: str = Field(min_length=1, max_length=100)
@@ -112,6 +123,11 @@ async def lock_tv(request: Request) -> dict:
 
 @control_router.post("/add-minutes")
 async def add_minutes(body: AddMinutesBody, request: Request) -> dict:
+    child = await request.app.state.db.fetch_one(
+        "SELECT id FROM child_profiles WHERE id = ? AND archived = 0", (body.child_id,)
+    )
+    if not child:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
     res = await grant_bonus_minutes(request.app.state, body.child_id, body.minutes)
     await request.app.state.hub.broadcast_to_parents("config_updated", {"scope": "usage"})
     return {"ok": True, **res}
@@ -192,6 +208,7 @@ async def tv_bootstrap(request: Request) -> dict:
             "hdmi_cec_enabled": settings.get("hdmi_cec_enabled", "true").lower() == "true",
             "adult_auto_lock": settings.get("adult_auto_lock", "120"),
             "parent_pin_hash": settings.get("parent_pin_hash", ""),
+            "parent_pin_length": int(settings.get("parent_pin_length", "0") or 0),
         },
         "offline_questions": offline_questions,
     }
@@ -214,6 +231,8 @@ async def tv_verify_pin(body: VerifyPinBody, request: Request) -> dict:
     stored_hash = await db.get_setting("parent_pin_hash", "")
     ok = verify_secret(body.pin, stored_hash)
     if ok:
+        if await db.get_setting("parent_pin_length", "0") != str(len(body.pin)):
+            await db.set_setting("parent_pin_length", str(len(body.pin)))
         request.app.state.hub.update_live(mode="adult", adult_mode=True)
         await request.app.state.hub.broadcast_to_parents("live_update", dict(request.app.state.hub.tv_live_state))
     return {"ok": ok, "scope": "parent"}
@@ -227,7 +246,11 @@ async def tv_unlock_direct(body: UnlockDirectBody, request: Request) -> dict:
     )
     if not profile:
         raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
-    if bool(profile.get("require_quiz_to_unlock", 1)):
+    needs_quiz = bool(profile.get("require_quiz_to_unlock", 1))
+    if needs_quiz and profile["unlock_mode"] == "daily":
+        # "1 lần đầu ngày": one finished quiz opens the TV for the rest of the day
+        needs_quiz = not await has_completed_quiz_today(db, body.child_id)
+    if needs_quiz:
         raise HTTPException(
             status_code=400,
             detail="Hồ sơ này đang bật yêu cầu làm bài tập.",
@@ -287,11 +310,10 @@ async def tv_unlock_direct(body: UnlockDirectBody, request: Request) -> dict:
     await hub.broadcast_to_parents("tv_unlocked", result)
     await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
     if profile["notify_on_unlock"]:
-        unlock_msg = f"📺 {profile['name']} vừa mở TV trực tiếp (không cần làm bài, mở {result['granted_minutes']} phút)."
-        await request.app.state.telegram.send_message(unlock_msg)
-        await request.app.state.zalo.send_message(unlock_msg)
-        await notify_web_push(
-            db,
+        why = "đã làm bài hôm nay" if profile.get("require_quiz_to_unlock", 1) else "không cần làm bài"
+        notify_parents(
+            request.app.state,
+            f"📺 {profile['name']} vừa mở TV trực tiếp ({why}, mở {result['granted_minutes']} phút).",
             "Pipo KidTV",
             f"{profile['name']} vừa mở TV trực tiếp ({result['granted_minutes']} phút)",
         )
@@ -325,6 +347,18 @@ async def tv_quiz_complete(body: QuizCompleteBody, request: Request) -> dict:
 
     profile = await db.fetch_one("SELECT notify_on_unlock FROM child_profiles WHERE id = ?", (body.child_id,))
     hub = request.app.state.hub
+    if result["granted_seconds"] <= 0:
+        # Quota is used up: stars are still earned, but the TV was not unlocked.
+        hub.update_live(
+            mode="timeout",
+            active_child_id=body.child_id,
+            active_child_name=result["child_name"],
+            session_remaining_sec=0,
+        )
+        await hub.broadcast_to_parents("config_updated", {"scope": "usage"})
+        await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
+        return result
+
     hub.update_live(
         mode="watch",
         active_child_id=body.child_id,
@@ -335,10 +369,9 @@ async def tv_quiz_complete(body: QuizCompleteBody, request: Request) -> dict:
     await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
     if profile and profile["notify_on_unlock"]:
         quiz_msg = f"📺 {result['child_name']} vừa mở khóa TV ({result['correct_count']}/{result['total_count']} câu đúng, +{result['stars_earned']} ⭐, mở {result['granted_minutes']} phút)."
-        await request.app.state.telegram.send_message(quiz_msg)
-        await request.app.state.zalo.send_message(quiz_msg)
-        await notify_web_push(
-            db,
+        notify_parents(
+            request.app.state,
+            quiz_msg,
             "Pipo KidTV",
             f"{result['child_name']} vừa mở khóa TV ({result['granted_minutes']} phút)",
         )
@@ -394,14 +427,32 @@ async def tv_overtime_request(body: OvertimeCreateBody, request: Request) -> dic
         "created_at": ts,
     }
     await request.app.state.hub.broadcast_to_parents("overtime_created", payload)
-    await request.app.state.telegram.notify_overtime_request(payload)
-    await request.app.state.zalo.notify_overtime_request(payload)
-    await notify_web_push(
-        db,
-        "🙏 Yêu cầu xin thêm giờ",
-        f"{profile['name']} xin +{body.requested_minutes} phút: {body.reason.strip()}",
+    run_in_background(
+        request.app.state,
+        request.app.state.telegram.notify_overtime_request(payload),
+        request.app.state.zalo.notify_overtime_request(payload),
+        notify_web_push(
+            db,
+            "🙏 Yêu cầu xin thêm giờ",
+            f"{profile['name']} xin +{body.requested_minutes} phút: {body.reason.strip()}",
+        ),
     )
     return payload
+
+
+@tv_router.get("/overtime-request/{request_id}", dependencies=[TvDep])
+async def tv_overtime_status(request_id: str, request: Request) -> dict:
+    """Lets a waiting TV recover a decision it missed while its WebSocket was down."""
+    row = await request.app.state.db.fetch_one(
+        """
+        SELECT id, child_id, requested_minutes, approved_minutes, status
+        FROM overtime_requests WHERE id = ?
+        """,
+        (request_id,),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy yêu cầu xin thêm giờ.")
+    return row
 
 
 @tv_router.post("/messages/{message_id}/ack", dependencies=[TvDep])
@@ -419,8 +470,7 @@ async def tv_ack_message(message_id: str, request: Request) -> dict:
     payload = {"id": message_id, "status": "acked", "acked_by": acked_by, "acked_at": ts}
     await request.app.state.hub.broadcast_to_parents("message_acked", payload)
     ack_msg = f"✅ {acked_by} đã bấm OK xác nhận đọc tin nhắn: \"{existing['text']}\""
-    await request.app.state.telegram.send_message(ack_msg)
-    await request.app.state.zalo.send_message(ack_msg)
+    notify_parents(request.app.state, ack_msg)
     return payload
 
 
@@ -436,12 +486,7 @@ async def tv_heartbeat(body: HeartbeatBody, request: Request) -> dict:
             today = today_str(db.settings.timezone)
             usage = await get_or_create_daily_usage(db, body.active_child_id, today)
             if body.used_delta_sec > 0 and not body.adult_mode and body.mode == "watch":
-                new_used = int(usage["used_seconds"]) + body.used_delta_sec
-                await db.execute(
-                    "UPDATE daily_usage SET used_seconds = ? WHERE date_str = ? AND child_id = ?",
-                    (new_used, today, body.active_child_id),
-                )
-                usage["used_seconds"] = new_used
+                usage = await add_used_seconds(db, body.active_child_id, today, body.used_delta_sec)
             daily_limit = compute_daily_limit_min(p, usage, db.settings.timezone)
             remaining_daily_sec = max(0, daily_limit * 60 - int(usage["used_seconds"]))
 
@@ -461,15 +506,44 @@ async def tv_heartbeat(body: HeartbeatBody, request: Request) -> dict:
     return {"ok": True, "server_time": now_iso(db.settings.timezone), "remaining_daily_sec": remaining_daily_sec}
 
 
+# Recently accepted report ids, so a TV retrying after a lost response is not billed twice
+_seen_usage_reports: deque[str] = deque(maxlen=500)
+
+
+@tv_router.post("/usage", dependencies=[TvDep])
+async def tv_report_usage(body: UsageReportBody, request: Request) -> dict:
+    """Watched time, retried by the TV until acknowledged (heartbeats may be lost)."""
+    db = request.app.state.db
+    tz_name = db.settings.timezone
+    today = today_str(tz_name)
+    profile = await db.fetch_one("SELECT * FROM child_profiles WHERE id = ?", (body.child_id,))
+    if not profile:
+        return {"ok": True, "date": today, "remaining_daily_sec": None}
+
+    if body.report_id not in _seen_usage_reports:
+        # A TV with a wrong clock must not be able to bill time to some other era
+        oldest = (now_local(tz_name) - timedelta(days=7)).strftime("%Y-%m-%d")
+        day = body.date if oldest <= body.date <= today else today
+        await add_used_seconds(db, body.child_id, day, body.seconds)
+        _seen_usage_reports.append(body.report_id)
+
+    usage = await get_or_create_daily_usage(db, body.child_id, today)
+    limit_sec = compute_daily_limit_min(profile, usage, tz_name) * 60
+    return {
+        "ok": True,
+        "date": today,
+        "remaining_daily_sec": max(0, limit_sec - int(usage["used_seconds"])),
+    }
+
+
 @tv_router.post("/apps/sync", dependencies=[TvDep])
 async def tv_sync_apps(body: AppSyncBody, request: Request) -> dict:
     db = request.app.state.db
     ts = now_iso(db.settings.timezone)
-    locked_packages = {"com.android.settings", "com.google.android.packageinstaller"}
     profiles = await db.fetch_all("SELECT id FROM child_profiles")
 
     for app in body.apps:
-        is_locked = 1 if app.package_name in locked_packages else 0
+        is_locked = 1 if app.package_name in LOCKED_PACKAGES else 0
         await db.conn.execute(
             """
             INSERT INTO tv_apps (package_name, label, is_system_locked, last_seen_at)
@@ -481,7 +555,7 @@ async def tv_sync_apps(body: AppSyncBody, request: Request) -> dict:
             """,
             (app.package_name, app.label, is_locked, ts),
         )
-        default_allow = 0 if (is_locked or app.package_name == "com.android.vending") else 1
+        default_allow = 1 if is_allowed_by_default(app.package_name, bool(is_locked)) else 0
         for p in profiles:
             await db.conn.execute(
                 "INSERT OR IGNORE INTO child_app_rules (child_id, package_name, allowed) VALUES (?, ?, ?)",

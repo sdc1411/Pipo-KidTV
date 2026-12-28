@@ -404,6 +404,7 @@ async def patch_system_settings(body: SystemSettingsPatch, request: Request) -> 
         if not pin.isdigit():
             raise HTTPException(status_code=400, detail="Mã PIN chỉ được gồm chữ số.")
         await db.set_setting("parent_pin_hash", hash_secret(pin))
+        await db.set_setting("parent_pin_length", str(len(pin)))
 
     bool_keys = {
         "show_mini_timer",

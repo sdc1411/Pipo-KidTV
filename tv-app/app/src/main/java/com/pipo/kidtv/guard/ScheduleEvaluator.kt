@@ -6,6 +6,8 @@ import com.pipo.kidtv.data.TvProfile
 object ScheduleEvaluator {
     val ALWAYS_LOCKED_PACKAGES = setOf(
         "com.android.settings",
+        // Android TV boxes ship their settings screen under its own package name.
+        "com.android.tv.settings",
         "com.google.android.packageinstaller",
         "com.android.packageinstaller"
     )

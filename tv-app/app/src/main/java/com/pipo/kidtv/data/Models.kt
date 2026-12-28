@@ -65,6 +65,7 @@ data class TvProfile(
     val todayUsedMin: Int,
     val todayLimitMin: Int,
     val todayRemainingMin: Int,
+    val todayUsedSec: Int = todayUsedMin * 60,
     val blockedSchedules: List<BlockedSchedule>,
     val apps: List<TvAppRule>
 )
@@ -100,14 +101,16 @@ data class TvSettings(
     val standbySec: Int = 60,
     val hdmiCecEnabled: Boolean = true,
     val adultAutoLock: String = "120",
-    val parentPinHash: String = ""
+    val parentPinHash: String = "",
+    val parentPinLength: Int = 0 // 0 = unknown
 )
 
 data class BootstrapData(
     val profiles: List<TvProfile>,
     val subjects: List<TvSubject>,
     val settings: TvSettings,
-    val offlineQuestions: Map<String, List<QuizQuestion>>
+    val offlineQuestions: Map<String, List<QuizQuestion>>,
+    val serverDate: String = ""
 )
 
 data class IncomingTvMessage(
@@ -120,7 +123,7 @@ data class IncomingTvMessage(
 )
 
 data class OvertimeStatus(
-    val state: String = "idle", // idle | waiting | approved | denied | error
+    val state: String = "idle", // idle | waiting | approved | denied | error | notice
     val requestId: String? = null,
     val requestedMinutes: Int = 10,
     val approvedMinutes: Int? = null,
@@ -164,7 +167,8 @@ object JsonParsers {
             standbySec = sObj.optInt("standby_sec", 60),
             hdmiCecEnabled = sObj.optBoolean("hdmi_cec_enabled", true),
             adultAutoLock = sObj.optString("adult_auto_lock", "120"),
-            parentPinHash = sObj.optString("parent_pin_hash", "")
+            parentPinHash = sObj.optString("parent_pin_hash", ""),
+            parentPinLength = sObj.optInt("parent_pin_length", 0)
         )
         val offObj = root.optJSONObject("offline_questions") ?: JSONObject()
         val offMap = mutableMapOf<String, List<QuizQuestion>>()
@@ -173,7 +177,7 @@ object JsonParsers {
             val k = keys.next()
             offMap[k] = parseQuestionList(offObj.optJSONArray(k) ?: JSONArray())
         }
-        return BootstrapData(profiles, subjects, settings, offMap)
+        return BootstrapData(profiles, subjects, settings, offMap, root.optString("server_time").take(10))
     }
 
     private fun parseProfile(o: JSONObject): TvProfile {
@@ -248,6 +252,7 @@ object JsonParsers {
             todayUsedMin = o.optInt("today_used_min", 0),
             todayLimitMin = o.optInt("today_limit_min", 60),
             todayRemainingMin = o.optInt("today_remaining_min", 60),
+            todayUsedSec = o.optInt("today_used_seconds", o.optInt("today_used_min", 0) * 60),
             blockedSchedules = schedules,
             apps = apps
         )

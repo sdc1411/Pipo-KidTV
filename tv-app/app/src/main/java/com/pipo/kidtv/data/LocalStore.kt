@@ -16,6 +16,7 @@ class LocalStore(private val context: Context) {
         private val KEY_TV_TOKEN = stringPreferencesKey("tv_token")
         private val KEY_BOOTSTRAP_JSON = stringPreferencesKey("bootstrap_json")
         private val KEY_ACTIVE_CHILD = stringPreferencesKey("active_child_id")
+        private val KEY_USAGE_LEDGER = stringPreferencesKey("usage_ledger")
         private val KEY_SESSION_REM_SEC = intPreferencesKey("session_remaining_sec")
     }
 
@@ -39,6 +40,13 @@ class LocalStore(private val context: Context) {
 
     suspend fun getBootstrapJson(): String? =
         context.kidTvDataStore.data.first()[KEY_BOOTSTRAP_JSON]
+
+    suspend fun saveUsageLedger(encoded: String) {
+        context.kidTvDataStore.edit { it[KEY_USAGE_LEDGER] = encoded }
+    }
+
+    suspend fun getUsageLedger(): String =
+        context.kidTvDataStore.data.first()[KEY_USAGE_LEDGER] ?: ""
 
     suspend fun saveSessionState(childId: String?, remainingSec: Int) {
         context.kidTvDataStore.edit {

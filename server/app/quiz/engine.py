@@ -161,8 +161,14 @@ async def generate_quiz_pack(
             """,
             (sid, *quiz_grades),
         )
-        db_other.sort(key=lambda r: abs((grade_number(r["grade_group"]) or target_num) - target_num))
         db_other = prioritize_rows(db_other)
+        # Stable sort after the shuffle: nearest grade first, questions the TV asked to skip last.
+        db_other.sort(
+            key=lambda r: (
+                str(r["id"]) in exclude_set,
+                abs((grade_number(r["grade_group"]) or target_num) - target_num),
+            )
+        )
         pool = db_exact + db_other
 
         for _ in range(needed):
@@ -224,6 +230,24 @@ async def get_or_create_daily_usage(db: Database, child_id: str, date_s: str | N
     )
     assert row is not None
     return row
+
+
+async def add_used_seconds(db: Database, child_id: str, date_s: str, seconds: int) -> dict[str, Any]:
+    await get_or_create_daily_usage(db, child_id, date_s)
+    await db.execute(
+        "UPDATE daily_usage SET used_seconds = used_seconds + ? WHERE date_str = ? AND child_id = ?",
+        (int(seconds), date_s, child_id),
+    )
+    return await get_or_create_daily_usage(db, child_id, date_s)
+
+
+async def has_completed_quiz_today(db: Database, child_id: str) -> bool:
+    """Attempts are only stored when a whole quiz is finished, so one row today is enough."""
+    row = await db.fetch_one(
+        "SELECT 1 AS ok FROM quiz_attempts WHERE child_id = ? AND created_at >= ? LIMIT 1",
+        (child_id, today_str(db.settings.timezone)),
+    )
+    return row is not None
 
 
 def compute_daily_limit_min(profile: dict[str, Any], usage: dict[str, Any], tz_name: str) -> int:
@@ -322,6 +346,7 @@ async def record_quiz_completion(
         "granted_minutes": granted_sec // 60,
         "granted_seconds": granted_sec,
         "remaining_daily_minutes": remaining_daily_sec // 60,
+        "out_of_quota": remaining_daily_sec <= 0,
         "session_expires_at": session_expires_at,
         "completed_at": ts,
     }

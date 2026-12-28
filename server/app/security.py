@@ -7,6 +7,7 @@ import json
 import secrets
 import time
 from collections import defaultdict, deque
+from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
 
@@ -41,9 +42,16 @@ def _b64u_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode((data + padding).encode("ascii"))
 
 
-def create_session_token(secret_key: str, max_age_sec: int, subject: str = "parent") -> str:
+def password_fingerprint(password_hash: str, secret_key: str) -> str:
+    """Ties a session to the password it was opened with: a new password ends every old session."""
+    return hmac.new(secret_key.encode("utf-8"), password_hash.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+
+
+def create_session_token(
+    secret_key: str, max_age_sec: int, subject: str = "parent", fingerprint: str = ""
+) -> str:
     now = int(time.time())
-    payload = {"sub": subject, "iat": now, "exp": now + max_age_sec}
+    payload = {"sub": subject, "iat": now, "exp": now + max_age_sec, "pwd": fingerprint}
     body = _b64u_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     sig = hmac.new(secret_key.encode("utf-8"), body.encode("ascii"), hashlib.sha256).digest()
     return f"{body}.{_b64u_encode(sig)}"
@@ -68,6 +76,19 @@ def verify_session_token(token: str, secret_key: str) -> dict | None:
         return None
 
 
+async def verify_parent_token(token: str | None, app_state: Any) -> dict | None:
+    """Payload of a valid parent session, or None when it is forged, expired or revoked."""
+    payload = verify_session_token(token, app_state.secret_key) if token else None
+    if not payload or payload.get("sub") != "parent":
+        return None
+    # Read the hash from the database each time: the admin CLI changes it from another process.
+    password_hash = await app_state.db.get_setting("admin_password_hash", "")
+    expected = password_fingerprint(password_hash, app_state.secret_key)
+    if not hmac.compare_digest(str(payload.get("pwd", "")).encode(), expected.encode()):
+        return None
+    return payload
+
+
 def is_secure_request(request: Request) -> bool:
     proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
     return proto == "https" or request.url.scheme == "https"
@@ -84,9 +105,9 @@ def extract_session_token(request: Request) -> str | None:
 
 
 def get_client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if fwd:
-        return fwd
+    # Never read X-Forwarded-For here: clients can put anything in it. uvicorn runs with
+    # --proxy-headers --forwarded-allow-ips 127.0.0.1, so request.client already holds the
+    # address reported by our own proxy (nginx / cloudflared).
     return request.client.host if request.client else "unknown"
 
 
@@ -118,16 +139,15 @@ class LoginRateLimiter:
         self._failures.pop(ip, None)
 
 
-def require_parent(request: Request) -> dict:
-    secret_key: str = request.app.state.secret_key
+async def require_parent(request: Request) -> dict:
     token = extract_session_token(request)
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Vui lòng đăng nhập để tiếp tục.",
         )
-    payload = verify_session_token(token, secret_key)
-    if not payload or payload.get("sub") != "parent":
+    payload = await verify_parent_token(token, request.app.state)
+    if not payload:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Phiên đăng nhập hết hạn hoặc không hợp lệ.",

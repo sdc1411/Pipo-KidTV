@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import uuid
@@ -14,6 +15,7 @@ from app.quiz.exam_importer import (
     analyze_with_ai,
     extract_document,
     parse_tools_questions,
+    remove_orphan_media,
     suggest_metadata_from_filename,
 )
 from app.quiz.grades import normalize_grade, sanitize_quiz_grades
@@ -208,7 +210,7 @@ async def update_subject(subject_id: str, body: SubjectPatch, request: Request) 
     existing = await db.fetch_one("SELECT * FROM subjects WHERE id = ?", (subject_id,))
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy môn học.")
-    data = body.model_dump(exclude_unset=True)
+    data = body.model_dump(exclude_unset=True, exclude_none=True)
     if "tts_enabled" in data:
         data["tts_enabled"] = 1 if data["tts_enabled"] else 0
     if data:
@@ -267,6 +269,7 @@ async def list_questions(
     enabled: bool | None = Query(default=None),
     search: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
 ) -> dict:
     clauses: list[str] = []
     params: list[Any] = []
@@ -282,18 +285,24 @@ async def list_questions(
     if enabled is not None:
         clauses.append("enabled = ?")
         params.append(1 if enabled else 0)
-    if search:
-        clauses.append("(prompt LIKE ? OR topic LIKE ? OR exam_pack LIKE ?)")
-        like = f"%{search.strip()}%"
-        params.extend([like, like, like])
+    if search and search.strip():
+        clauses.append(
+            "(instr(py_lower(prompt), ?) OR instr(py_lower(topic), ?) OR instr(py_lower(exam_pack), ?))"
+        )
+        params.extend([search.strip().lower()] * 3)
 
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    params.append(limit)
-    rows = await request.app.state.db.fetch_all(
-        f"SELECT * FROM questions {where} ORDER BY created_at DESC LIMIT ?",
-        tuple(params),
+    db = request.app.state.db
+    count_row = await db.fetch_one(f"SELECT COUNT(*) AS c FROM questions {where}", tuple(params))
+    # Questions of one import share created_at: rowid keeps them in exam order and paging stable.
+    rows = await db.fetch_all(
+        f"SELECT * FROM questions {where} ORDER BY created_at DESC, rowid LIMIT ? OFFSET ?",
+        (*params, limit, offset),
     )
-    return {"questions": [_serialize_question(r) for r in rows]}
+    return {
+        "questions": [_serialize_question(r) for r in rows],
+        "total": int(count_row["c"]) if count_row else 0,
+    }
 
 
 @questions_router.get("/exam-packs")
@@ -330,7 +339,8 @@ async def list_exam_packs(request: Request) -> dict:
     }
 
 
-@questions_router.delete("/exam-packs/{exam_pack}")
+# ":path" because a pack name may contain "/", e.g. "Đề 1/2".
+@questions_router.delete("/exam-packs/{exam_pack:path}")
 async def delete_exam_pack(exam_pack: str, request: Request) -> dict:
     db = request.app.state.db
     pack = exam_pack.strip()
@@ -401,8 +411,17 @@ async def update_question(question_id: str, body: QuestionPatch, request: Reques
     existing = await db.fetch_one("SELECT * FROM questions WHERE id = ?", (question_id,))
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy câu hỏi.")
-    data = body.model_dump(exclude_unset=True)
-    if "options" in data and data["options"] is not None:
+    nullable = {"tts_text", "image_url"}
+    data = {
+        k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k in nullable
+    }
+    if "subject_id" in data and not await db.fetch_one(
+        "SELECT id FROM subjects WHERE id = ?", (data["subject_id"],)
+    ):
+        raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
+    if "grade_group" in data:
+        data["grade_group"] = normalize_grade(data["grade_group"])
+    if "options" in data:
         data["options_json"] = json.dumps([o.strip() for o in data.pop("options")], ensure_ascii=False)
     if "enabled" in data:
         data["enabled"] = 1 if data["enabled"] else 0
@@ -556,8 +575,13 @@ async def smart_import_analyze(
     resolved_pack = (exam_pack or "").strip() or (meta.get("suggested_exam_pack") or "Đề ôn thi")
     tts_enabled = bool(matched_subject["tts_enabled"]) if matched_subject else (resolved_subject_name.lower() == "tiếng anh")
 
+    used = await db.fetch_all("SELECT DISTINCT image_url FROM questions WHERE image_url IS NOT NULL")
+    await asyncio.to_thread(remove_orphan_media, media_dir, {str(r["image_url"]) for r in used})
+
     try:
-        extracted = extract_document(
+        # Reading a PDF or DOCX takes seconds: in a thread, so the TV and other phones keep being served.
+        extracted = await asyncio.to_thread(
+            extract_document,
             filename=filename,
             raw_bytes=raw_bytes,
             pasted_text=pasted_text,
@@ -586,7 +610,8 @@ async def smart_import_analyze(
                 max_questions=max_questions,
             )
         else:
-            items, warnings = parse_tools_questions(
+            items, warnings = await asyncio.to_thread(
+                parse_tools_questions,
                 extracted,
                 subject_id=resolved_subject_id,
                 grade_group=resolved_grade,

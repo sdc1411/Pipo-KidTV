@@ -27,6 +27,13 @@ export class ApiError extends Error {
   }
 }
 
+let onUnauthorized: (() => void) | null = null;
+
+/** Called whenever the server says the login session is over (expired, or the password was changed). */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const isFormData = options.body instanceof FormData;
   const headers: Record<string, string> = isFormData
@@ -50,6 +57,8 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
     } catch {
       // ignore non-json error body
     }
+    // A 401 from the login form only means a wrong password.
+    if (resp.status === 401 && url !== "/api/auth/login") onUnauthorized?.();
     throw new ApiError(resp.status, message);
   }
   return (await resp.json()) as T;
@@ -165,13 +174,25 @@ export const api = {
   deleteSubject: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/subjects/${id}`, { method: "DELETE" }),
 
-  listQuestions: (params: { subject_id?: string; grade_group?: string; search?: string } = {}) => {
+  listQuestions: (
+    params: {
+      subject_id?: string;
+      grade_group?: string;
+      exam_pack?: string;
+      search?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) => {
     const q = new URLSearchParams();
     if (params.subject_id) q.set("subject_id", params.subject_id);
     if (params.grade_group) q.set("grade_group", params.grade_group);
+    if (params.exam_pack) q.set("exam_pack", params.exam_pack);
     if (params.search) q.set("search", params.search);
+    if (params.limit) q.set("limit", String(params.limit));
+    if (params.offset) q.set("offset", String(params.offset));
     const qs = q.toString();
-    return apiFetch<{ questions: Question[] }>(`/api/questions${qs ? `?${qs}` : ""}`);
+    return apiFetch<{ questions: Question[]; total: number }>(`/api/questions${qs ? `?${qs}` : ""}`);
   },
   createQuestion: (payload: {
     subject_id: string;

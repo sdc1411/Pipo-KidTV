@@ -362,9 +362,10 @@ async def _call_gemini(
             gen_cfg["temperature"] = temperature
         else:
             if model.lower().startswith("gemini-2.5"):
-                gen_cfg["thinkingConfig"] = {
-                    "thinkingBudget": _GEMINI_25_BUDGETS.get(thinking_level, 4096)
-                }
+                budget = _GEMINI_25_BUDGETS.get(thinking_level, 4096)
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": budget}
+                # Thinking tokens count towards maxOutputTokens: leave the full 8192 for the answer.
+                gen_cfg["maxOutputTokens"] = 8192 + budget
             else:
                 gen_cfg["thinkingConfig"] = {"thinkingLevel": thinking_level.upper()}
         return {

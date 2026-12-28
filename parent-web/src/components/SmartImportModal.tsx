@@ -1,5 +1,14 @@
-import { useState } from "react";
-import { AlertTriangle, Check, Image as ImageIcon, Pin, Sparkles, Upload, Zap } from "lucide-react";
+import { useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Check,
+  FileText,
+  Image as ImageIcon,
+  Pin,
+  Sparkles,
+  Upload,
+  Zap,
+} from "lucide-react";
 import { ALL_GRADES } from "../constants/grades";
 import { useAlert } from "../contexts/AlertContext";
 import { api } from "../lib/api";
@@ -11,7 +20,9 @@ import type {
   Subject,
   ThinkingLevel,
 } from "../types";
+import { InfoTipButton } from "./InfoTip";
 import { Modal } from "./Modal";
+import { NumberInput } from "./NumberInput";
 
 interface SmartImportModalProps {
   open: boolean;
@@ -24,10 +35,10 @@ interface SmartImportModalProps {
 }
 
 const THINKING_OPTIONS: Array<{ value: "" | ThinkingLevel; label: string }> = [
-  { value: "", label: "Theo cấu hình kết nối" },
+  { value: "", label: "Theo kết nối" },
   { value: "low", label: "Thấp (nhanh, rẻ)" },
-  { value: "medium", label: "Trung bình (cân bằng)" },
-  { value: "high", label: "Cao (Toán/tự luận khó)" },
+  { value: "medium", label: "Trung bình" },
+  { value: "high", label: "Cao (Toán khó)" },
   { value: "xhigh", label: "Rất cao" },
   { value: "max", label: "Tối đa (Claude)" },
 ];
@@ -54,14 +65,21 @@ export function SmartImportModal({
   onImported,
 }: SmartImportModalProps) {
   const { showAlert } = useAlert();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Step & mode
   const [step, setStep] = useState<1 | 2>(1);
   const [mode, setMode] = useState<"tools" | "ai">("tools");
+  const [sourceTab, setSourceTab] = useState<"file" | "paste">("file");
   const [selectedConnId, setSelectedConnId] = useState("");
   const [thinkingOverride, setThinkingOverride] = useState<ThinkingLevel>("");
   const [analyzing, setAnalyzing] = useState(false);
   const [committing, setCommitting] = useState(false);
+
+  // On-demand (i) info popovers (replaces verbose permanent notes)
+  const [infoMode, setInfoMode] = useState(false);
+  const [infoSource, setInfoSource] = useState(false);
+  const [infoPin, setInfoPin] = useState(false);
 
   // Input source
   const [file, setFile] = useState<File | null>(null);
@@ -96,10 +114,14 @@ export function SmartImportModal({
   const resetAll = () => {
     setStep(1);
     setMode("tools");
+    setSourceTab("file");
     setSelectedConnId("");
     setThinkingOverride("");
     setAnalyzing(false);
     setCommitting(false);
+    setInfoMode(false);
+    setInfoSource(false);
+    setInfoPin(false);
     setFile(null);
     setPastedText("");
     setPageRange("");
@@ -131,7 +153,7 @@ export function SmartImportModal({
       return;
     }
     if (activeMode === "ai" && !aiConfigured) {
-      showAlert("Chưa cấu hình AI API Key trong mục Hệ thống (hoặc chọn Công cụ Offline).", {
+      showAlert("Chưa cấu hình AI API Key trong mục Hệ thống (hoặc chọn Offline).", {
         type: "warning",
       });
       return;
@@ -164,7 +186,11 @@ export function SmartImportModal({
         })),
       );
 
-      if (!gradeTouched && res.detected_grade && ALL_GRADES.includes(res.detected_grade as (typeof ALL_GRADES)[number])) {
+      if (
+        !gradeTouched &&
+        res.detected_grade &&
+        ALL_GRADES.includes(res.detected_grade as (typeof ALL_GRADES)[number])
+      ) {
         setGrade(res.detected_grade);
       } else if (!gradeTouched && res.resolved_grade) {
         setGrade(res.resolved_grade);
@@ -191,7 +217,7 @@ export function SmartImportModal({
       if (res.questions.length === 0) {
         showAlert(
           activeMode === "tools"
-            ? "Công cụ offline chưa tách được câu trắc nghiệm 4 đáp án — thử chuyển sang AI nhé!"
+            ? "Chế độ Offline chưa tách được câu trắc nghiệm 4 đáp án — thử chuyển sang AI nhé!"
             : "AI không tạo được câu hỏi nào từ đoạn nội dung này.",
           { type: "warning" },
         );
@@ -208,7 +234,9 @@ export function SmartImportModal({
   };
 
   const handleCommit = async () => {
-    const approved = items.filter((it) => it.selected && it.prompt.trim() && it.options.every((o) => o.trim()));
+    const approved = items.filter(
+      (it) => it.selected && it.prompt.trim() && it.options.every((o) => o.trim()),
+    );
     if (approved.length === 0) {
       showAlert("Vui lòng chọn ít nhất 1 câu hỏi hợp lệ (đủ nội dung và 4 đáp án).", {
         type: "warning",
@@ -295,8 +323,8 @@ export function SmartImportModal({
   return (
     <Modal
       open={open}
-      wide
-      title={step === 1 ? "Import đề thi thông minh (Tools + AI)" : "Duyệt câu hỏi trước khi lưu"}
+      wide={step === 2}
+      title={step === 1 ? "Import đề thi" : "Duyệt câu hỏi trước khi lưu"}
       onClose={handleClose}
       footer={
         step === 1 ? (
@@ -323,7 +351,12 @@ export function SmartImportModal({
             >
               ← Sửa thiết lập
             </button>
-            <button type="button" className="btn btn-sm btn-ghost" disabled={committing} onClick={handleClose}>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={committing}
+              onClick={handleClose}
+            >
               Hủy bỏ
             </button>
             <button
@@ -341,51 +374,57 @@ export function SmartImportModal({
     >
       {step === 1 ? (
         <>
-          {/* Mode selector */}
+          {/* Analysis mode — compact segmented control + (i) */}
           <div>
-            <label className="field-label">Chế độ đọc & tạo câu hỏi</label>
-            <div className="import-mode-grid">
+            <div className="label-row">
+              <label className="field-label">Chế độ phân tích</label>
+              <InfoTipButton
+                open={infoMode}
+                label="Giải thích chế độ phân tích"
+                onToggle={() => setInfoMode((v) => !v)}
+              />
+            </div>
+            <div className="segmented segmented-2">
               <button
                 type="button"
-                className={`import-mode-card ${mode === "tools" ? "active" : ""}`}
+                className={`seg-btn ${mode === "tools" ? "active-pink" : ""}`}
                 onClick={() => setMode("tools")}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 800, fontSize: "0.82rem", color: "var(--pipo-pink)" }}>
-                  <Zap size={14} /> Công cụ Offline
-                </div>
-                <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 4, fontWeight: 600 }}>
-                  Miễn phí, nhanh, trích trắc nghiệm A/B/C/D & ảnh từ .docx/.pdf/.csv/.json
-                </div>
+                <Zap size={13} /> Offline
               </button>
               <button
                 type="button"
-                className={`import-mode-card ${mode === "ai" ? "active" : ""}`}
+                className={`seg-btn ${mode === "ai" ? "active-pink" : ""}`}
                 onClick={() => setMode("ai")}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 800, fontSize: "0.82rem", color: "var(--pipo-blue)" }}>
-                  <Sparkles size={14} /> AI Multimodal
-                </div>
-                <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginTop: 4, fontWeight: 600 }}>
-                  Đọc đề tự luận, Đúng/Sai, điền khuyết, ảnh chụp, PDF minh họa
-                </div>
+                <Sparkles size={13} /> AI Multimodal
               </button>
             </div>
+            {infoMode ? (
+              <div className="tip-box">
+                <strong>Offline:</strong> Miễn phí, nhanh, trích trắc nghiệm A/B/C/D &amp; ảnh từ
+                file .docx/.pdf/.csv/.json.
+                <br />
+                <strong>AI Multimodal:</strong> Đọc tự luận, Đúng/Sai, điền khuyết, ảnh chụp đề và
+                PDF minh họa.
+              </div>
+            ) : null}
             {mode === "ai" ? (
               <div className="list-item" style={{ marginTop: 8, gap: 8 }}>
                 {!aiConfigured ? (
-                  <p className="onboard-hint" style={{ color: "var(--pipo-orange)", margin: 0 }}>
-                    Chưa có kết nối AI nào đang bật — vui lòng thêm API Key trong tab Hệ thống.
-                  </p>
+                  <div style={{ fontSize: "0.73rem", fontWeight: 700, color: "var(--pipo-orange)" }}>
+                    Chưa có kết nối AI đang bật — thêm API Key ở tab Hệ thống.
+                  </div>
                 ) : (
                   <div className="grid-2">
                     <div className="grid-item">
                       <label className="field-label">Kết nối AI</label>
                       <select
-                        className="pipo-select"
+                        className="pipo-select pipo-input-sm"
                         value={selectedConnId}
                         onChange={(e) => setSelectedConnId(e.target.value)}
                       >
-                        <option value="">Tự động theo thứ tự ưu tiên</option>
+                        <option value="">Tự động theo ưu tiên</option>
                         {aiConnections
                           .filter((c) => c.enabled)
                           .map((c) => (
@@ -398,7 +437,7 @@ export function SmartImportModal({
                     <div className="grid-item">
                       <label className="field-label">Mức suy nghĩ</label>
                       <select
-                        className="pipo-select"
+                        className="pipo-select pipo-input-sm"
                         value={thinkingOverride}
                         onChange={(e) => setThinkingOverride(e.target.value as ThinkingLevel)}
                       >
@@ -415,14 +454,45 @@ export function SmartImportModal({
             ) : null}
           </div>
 
-          {/* File & text input */}
+          {/* Source — File dropzone OR Paste textarea + (i) */}
           <div>
-            <label className="field-label">Chọn file đề cương (.docx, .pdf, .jpg, .png, .webp, .csv, .json)</label>
+            <div className="label-row">
+              <label className="field-label">Nguồn đề thi</label>
+              <InfoTipButton
+                open={infoSource}
+                label="Định dạng tệp hỗ trợ"
+                onToggle={() => setInfoSource((v) => !v)}
+              />
+            </div>
+            <div className="segmented segmented-2" style={{ marginBottom: 8 }}>
+              <button
+                type="button"
+                className={`seg-btn ${sourceTab === "file" ? "active" : ""}`}
+                onClick={() => setSourceTab("file")}
+              >
+                <Upload size={13} /> Tải tệp lên
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${sourceTab === "paste" ? "active" : ""}`}
+                onClick={() => setSourceTab("paste")}
+              >
+                <FileText size={13} /> Dán nội dung
+              </button>
+            </div>
+            {infoSource ? (
+              <div className="tip-box" style={{ marginTop: 0, marginBottom: 8 }}>
+                Hỗ trợ tệp: <code>.docx</code>, <code>.pdf</code>, <code>.jpg</code>,{" "}
+                <code>.png</code>, <code>.webp</code>, <code>.csv</code>, <code>.json</code>.
+              </div>
+            ) : null}
+
             <input
+              ref={fileInputRef}
               type="file"
               aria-label="Chọn file đề cương"
               accept=".docx,.pdf,.jpg,.jpeg,.png,.webp,.csv,.json"
-              className="pipo-input"
+              className="sr-only"
               onChange={(e) => {
                 const picked = e.target.files?.[0] ?? null;
                 setFile(picked);
@@ -432,42 +502,50 @@ export function SmartImportModal({
                 }
               }}
             />
-          </div>
 
-          <div>
-            <label className="field-label">Hoặc dán trực tiếp nội dung đề / CSV / JSON</label>
-            <textarea
-              rows={3}
-              className="pipo-textarea"
-              value={pastedText}
-              onChange={(e) => setPastedText(e.target.value)}
-              placeholder="Câu 1: 1 + 1 = ?&#10;A. 1   B. 2   C. 3   D. 4"
-            />
-          </div>
-
-          <div className="grid-2">
-            {isPdf ? (
-              <div className="grid-item">
-                <label className="field-label">Khoảng trang PDF</label>
-                <input
-                  className="pipo-input"
-                  value={pageRange}
-                  onChange={(e) => setPageRange(e.target.value)}
-                  placeholder="Mặc định 10 trang đầu, VD: 1-5"
-                />
+            {sourceTab === "file" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <button
+                  type="button"
+                  className={`upload-drop ${file ? "has-file" : ""}`}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {file ? <Check size={18} /> : <Upload size={18} />}
+                  <span
+                    style={{
+                      fontSize: "0.8rem",
+                      fontWeight: 800,
+                      color: file ? "#166534" : "var(--text-strong)",
+                      wordBreak: "break-word",
+                    }}
+                  >
+                    {file ? file.name : "Chạm để chọn file đề cương"}
+                  </span>
+                  <span style={{ fontSize: "0.68rem", fontWeight: 600, color: "var(--text-muted)" }}>
+                    {file ? "Chạm để đổi tệp khác" : "DOCX · PDF · Ảnh · CSV · JSON"}
+                  </span>
+                </button>
+                {isPdf ? (
+                  <div>
+                    <label className="field-label">Khoảng trang PDF</label>
+                    <input
+                      className="pipo-input pipo-input-sm"
+                      value={pageRange}
+                      onChange={(e) => setPageRange(e.target.value)}
+                      placeholder="Mặc định 10 trang đầu, VD: 1-5"
+                    />
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-            <div className="grid-item">
-              <label className="field-label">Số câu tối đa (1–60)</label>
-              <input
-                type="number"
-                min={1}
-                max={60}
-                className="pipo-input"
-                value={maxQuestions}
-                onChange={(e) => setMaxQuestions(Number(e.target.value) || 25)}
+            ) : (
+              <textarea
+                rows={3}
+                className="pipo-textarea pipo-input-sm"
+                value={pastedText}
+                onChange={(e) => setPastedText(e.target.value)}
+                placeholder={"Câu 1: 1 + 1 = ?\nA. 1   B. 2   C. 3   D. 4"}
               />
-            </div>
+            )}
           </div>
 
           {/* Classification */}
@@ -475,7 +553,7 @@ export function SmartImportModal({
             <div className="grid-item">
               <label className="field-label">Cấp lớp</label>
               <select
-                className="pipo-select"
+                className="pipo-select pipo-input-sm"
                 value={grade}
                 onChange={(e) => {
                   setGrade(e.target.value);
@@ -492,7 +570,7 @@ export function SmartImportModal({
             <div className="grid-item">
               <label className="field-label">Môn học</label>
               <select
-                className="pipo-select"
+                className="pipo-select pipo-input-sm"
                 disabled={createNewSubject}
                 value={subjectId}
                 onChange={(e) => setSubjectId(e.target.value)}
@@ -507,10 +585,10 @@ export function SmartImportModal({
           </div>
 
           <div className="row-between">
-            <span style={{ fontSize: "0.78rem", fontWeight: 700 }}>+ Tạo nhanh môn học mới khi lưu</span>
+            <span style={{ fontSize: "0.76rem", fontWeight: 700 }}>+ Tạo nhanh môn học mới</span>
             <button
               type="button"
-              className={`toggle ${createNewSubject ? "on" : ""}`}
+              className={`toggle toggle-sm ${createNewSubject ? "on" : ""}`}
               onClick={() => setCreateNewSubject((v) => !v)}
               aria-label="Tạo nhanh môn học mới"
             />
@@ -521,27 +599,35 @@ export function SmartImportModal({
                 <div className="grid-item">
                   <label className="field-label">Tên môn mới</label>
                   <input
-                    className="pipo-input"
+                    className="pipo-input pipo-input-sm"
                     value={newSubName}
                     onChange={(e) => setNewSubName(e.target.value)}
-                    placeholder="VD: Tin học, Công nghệ..."
+                    placeholder="VD: Tin học..."
                   />
                 </div>
                 <div className="grid-item">
                   <label className="field-label">Biểu tượng</label>
-                  <select className="pipo-select" value={newSubIcon} onChange={(e) => setNewSubIcon(e.target.value)}>
+                  <select
+                    className="pipo-select pipo-input-sm"
+                    value={newSubIcon}
+                    onChange={(e) => setNewSubIcon(e.target.value)}
+                  >
                     <option value="💻">💻 Tin học</option>
                     <option value="⚙️">⚙️ Công nghệ</option>
                     <option value="🔬">🔬 Khoa học</option>
                     <option value="📘">📘 Học tập</option>
-                    <option value="🌱">🌱 Tự nhiên & XH</option>
+                    <option value="🌱">🌱 Tự nhiên &amp; XH</option>
                   </select>
                 </div>
               </div>
               <div className="grid-2">
                 <div className="grid-item">
                   <label className="field-label">Màu nhãn</label>
-                  <select className="pipo-select" value={newSubColorIdx} onChange={(e) => setNewSubColorIdx(Number(e.target.value))}>
+                  <select
+                    className="pipo-select pipo-input-sm"
+                    value={newSubColorIdx}
+                    onChange={(e) => setNewSubColorIdx(Number(e.target.value))}
+                  >
                     {NEW_SUBJECT_COLORS.map((c, i) => (
                       <option key={c.label} value={i}>
                         {c.label}
@@ -549,11 +635,11 @@ export function SmartImportModal({
                     ))}
                   </select>
                 </div>
-                <div className="grid-item row-between" style={{ alignSelf: "end", paddingBottom: 6 }}>
-                  <span style={{ fontSize: "0.76rem", fontWeight: 700 }}>Bật đọc TTS</span>
+                <div className="grid-item row-between" style={{ alignSelf: "end", paddingBottom: 5 }}>
+                  <span style={{ fontSize: "0.74rem", fontWeight: 700 }}>Đọc TTS</span>
                   <button
                     type="button"
-                    className={`toggle ${newSubTts ? "on" : ""}`}
+                    className={`toggle toggle-sm ${newSubTts ? "on" : ""}`}
                     onClick={() => setNewSubTts((v) => !v)}
                   />
                 </div>
@@ -561,58 +647,97 @@ export function SmartImportModal({
             </div>
           ) : null}
 
-          <div>
-            <label className="field-label">Tên bộ đề ôn thi</label>
-            <input
-              className="pipo-input"
-              value={examPack}
-              onChange={(e) => setExamPack(e.target.value)}
-              placeholder="VD: Đề cương HK1 Tin học 3"
-            />
+          <div className="grid-2">
+            <div className="grid-item">
+              <label className="field-label">Tên bộ đề</label>
+              <input
+                className="pipo-input pipo-input-sm"
+                value={examPack}
+                onChange={(e) => setExamPack(e.target.value)}
+                placeholder="VD: Tin học 3 HK1"
+              />
+            </div>
+            <div className="grid-item">
+              <label className="field-label" htmlFor="imp-max-q">
+                Số câu tối đa
+              </label>
+              <NumberInput
+                id="imp-max-q"
+                min={1}
+                max={60}
+                fallback={25}
+                className="pipo-input pipo-input-sm"
+                value={maxQuestions}
+                onChange={setMaxQuestions}
+                placeholder="1–60"
+              />
+            </div>
           </div>
 
-          {/* Assign profiles + pin */}
-          <div style={{ borderTop: "1px solid var(--border)", paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-            <label className="field-label" style={{ marginBottom: 0 }}>
-              Gán ngay cho hồ sơ bé (tùy chọn)
-            </label>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              {profiles.map((p) => {
-                const active = assignChildIds.includes(p.id);
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`chip ${active ? "chip-active" : ""}`}
-                    onClick={() => toggleChild(p.id)}
-                  >
-                    {p.avatar} {p.name} ({p.grade})
-                  </button>
-                );
-              })}
+          {/* Assign profiles + pin with (i) */}
+          <div
+            style={{
+              borderTop: "1px solid var(--divider)",
+              paddingTop: 10,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div className="row-between" style={{ flexWrap: "wrap", gap: 6 }}>
+              <label className="field-label" style={{ marginBottom: 0 }}>
+                Gán cho bé
+              </label>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                {profiles.map((p) => {
+                  const active = assignChildIds.includes(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`chip ${active ? "chip-active" : ""}`}
+                      style={{ padding: "4px 10px", fontSize: "0.71rem" }}
+                      onClick={() => toggleChild(p.id)}
+                    >
+                      {p.avatar} {p.name}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             <div className="row-between">
-              <span style={{ fontSize: "0.78rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: 5 }}>
-                <Pin size={13} /> Ghim ưu tiên bộ đề ôn thi này cho bé
-              </span>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <Pin size={13} color="var(--pipo-pink)" />
+                <span style={{ fontSize: "0.76rem", fontWeight: 700, color: "var(--text-strong)" }}>
+                  Ghim ưu tiên bộ đề
+                </span>
+                <InfoTipButton
+                  open={infoPin}
+                  label="Giải thích ghim ưu tiên"
+                  onToggle={() => setInfoPin((v) => !v)}
+                />
+              </div>
               <button
                 type="button"
                 disabled={assignChildIds.length === 0}
-                className={`toggle ${assignChildIds.length > 0 && pinExamPack ? "on-pink" : ""}`}
+                className={`toggle toggle-sm ${assignChildIds.length > 0 && pinExamPack ? "on-pink" : ""}`}
                 onClick={() => setPinExamPack((v) => !v)}
                 aria-label="Ghim ưu tiên bộ đề ôn thi"
               />
             </div>
-            <p className="onboard-hint">
-              Khi ghim, TV sẽ ưu tiên ra câu hỏi từ bộ đề này trước. Sau kỳ thi bố mẹ tắt ghim trong tab Hồ sơ.
-            </p>
+            {infoPin ? (
+              <div className="tip-box" style={{ marginTop: 0 }}>
+                Khi ghim, TV ưu tiên ra câu hỏi từ bộ đề này trước. Sau kỳ thi vào tab{" "}
+                <strong>Hồ sơ → Bài tập</strong> để tắt ghim.
+              </div>
+            ) : null}
           </div>
         </>
       ) : (
         <>
           {/* Staging Summary & quick controls */}
           <div className="row-between" style={{ flexWrap: "wrap", gap: 8 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <span className="badge badge-green">
                 Đã chọn {selectedCount}/{items.length} câu
               </span>
@@ -622,15 +747,13 @@ export function SmartImportModal({
                 </span>
               ) : null}
               {missingImageCount > 0 ? (
-                <span className="badge badge-orange">
-                  {missingImageCount} câu thiếu ảnh
-                </span>
+                <span className="badge badge-orange">{missingImageCount} câu thiếu ảnh</span>
               ) : null}
             </div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               <button
                 type="button"
-                className="btn btn-sm btn-ghost"
+                className="btn btn-xs btn-ghost"
                 onClick={() => setItems((prev) => prev.map((it) => ({ ...it, selected: true })))}
               >
                 Chọn tất cả
@@ -638,43 +761,36 @@ export function SmartImportModal({
               {missingImageCount > 0 ? (
                 <button
                   type="button"
-                  className="btn btn-sm btn-ghost"
+                  className="btn btn-xs btn-ghost"
                   onClick={() =>
                     setItems((prev) =>
-                      prev.map((it) => (it.needs_image && !it.image_url ? { ...it, selected: false } : it)),
+                      prev.map((it) =>
+                        it.needs_image && !it.image_url ? { ...it, selected: false } : it,
+                      ),
                     )
                   }
                 >
-                  Bỏ chọn câu thiếu ảnh
+                  Bỏ câu thiếu ảnh
                 </button>
               ) : null}
             </div>
           </div>
 
-          {/* AI Usage & Cost summary */}
           {analysis?.ai_usage ? (
-            <div
-              style={{
-                background: "#F0F9FF",
-                border: "1px solid #BAE6FD",
-                color: "#0369A1",
-                borderRadius: 14,
-                padding: "8px 12px",
-                fontSize: "0.75rem",
-                fontWeight: 700,
-              }}
-            >
-              ✨ {analysis.ai_usage.connection_name ?? analysis.ai_usage.provider} ({analysis.ai_usage.model}
-              {analysis.ai_usage.thinking_level ? ` • suy nghĩ: ${analysis.ai_usage.thinking_level}` : ""}) •{" "}
-              {analysis.ai_usage.input_tokens.toLocaleString("vi-VN")}/
+            <div className="tip-box" style={{ marginTop: 0 }}>
+              {analysis.ai_usage.connection_name ?? analysis.ai_usage.provider} (
+              {analysis.ai_usage.model}
+              {analysis.ai_usage.thinking_level
+                ? ` · suy nghĩ: ${analysis.ai_usage.thinking_level}`
+                : ""}
+              ) · {analysis.ai_usage.input_tokens.toLocaleString("vi-VN")}/
               {analysis.ai_usage.output_tokens.toLocaleString("vi-VN")} tokens
               {analysis.ai_usage.cost_usd !== null && analysis.ai_usage.cost_usd !== undefined
-                ? ` • ~$${analysis.ai_usage.cost_usd.toFixed(4)} (~${(analysis.ai_usage.cost_vnd ?? 0).toLocaleString("vi-VN")}đ)`
-                : " • (chưa có giá model)"}
+                ? ` · ~$${analysis.ai_usage.cost_usd.toFixed(4)} (~${(analysis.ai_usage.cost_vnd ?? 0).toLocaleString("vi-VN")}đ)`
+                : ""}
             </div>
           ) : null}
 
-          {/* Warnings */}
           {analysis && analysis.warnings.length > 0 ? (
             <div className="import-warning-box">
               {analysis.warnings.map((w, i) => (
@@ -688,8 +804,8 @@ export function SmartImportModal({
 
           {analysis?.mode === "tools" && items.length === 0 ? (
             <div className="list-item" style={{ alignItems: "center", textAlign: "center", gap: 10 }}>
-              <div style={{ fontSize: "0.84rem", fontWeight: 700 }}>
-                Chế độ Offline không tách được câu trắc nghiệm 4 đáp án từ tệp này (có thể là tự luận, Đúng/Sai hoặc ảnh scan).
+              <div style={{ fontSize: "0.82rem", fontWeight: 700 }}>
+                Chế độ Offline chưa tách được trắc nghiệm 4 đáp án (có thể là tự luận hoặc ảnh scan).
               </div>
               <button
                 type="button"
@@ -697,7 +813,7 @@ export function SmartImportModal({
                 disabled={analyzing}
                 onClick={() => void runAnalyze("ai")}
               >
-                <Sparkles size={14} /> {analyzing ? "Đang gọi AI..." : "Thử phân tích lại bằng AI"}
+                <Sparkles size={14} /> {analyzing ? "Đang gọi AI..." : "Thử lại bằng AI"}
               </button>
             </div>
           ) : null}
@@ -708,14 +824,18 @@ export function SmartImportModal({
               <div className="grid-item">
                 <label className="field-label">Tên bộ đề</label>
                 <input
-                  className="pipo-input"
+                  className="pipo-input pipo-input-sm"
                   value={examPack}
                   onChange={(e) => setExamPack(e.target.value)}
                 />
               </div>
               <div className="grid-item">
                 <label className="field-label">Lớp</label>
-                <select className="pipo-select" value={grade} onChange={(e) => setGrade(e.target.value)}>
+                <select
+                  className="pipo-select pipo-input-sm"
+                  value={grade}
+                  onChange={(e) => setGrade(e.target.value)}
+                >
                   {ALL_GRADES.map((g) => (
                     <option key={g} value={g}>
                       {g}
@@ -731,13 +851,17 @@ export function SmartImportModal({
                 </label>
                 {createNewSubject ? (
                   <input
-                    className="pipo-input"
+                    className="pipo-input pipo-input-sm"
                     value={newSubName}
                     onChange={(e) => setNewSubName(e.target.value)}
                     placeholder="Tên môn mới"
                   />
                 ) : (
-                  <select className="pipo-select" value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+                  <select
+                    className="pipo-select pipo-input-sm"
+                    value={subjectId}
+                    onChange={(e) => setSubjectId(e.target.value)}
+                  >
                     {subjects.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.icon} {s.name}
@@ -746,24 +870,26 @@ export function SmartImportModal({
                   </select>
                 )}
               </div>
-              <div className="grid-item row-between" style={{ alignSelf: "end", paddingBottom: 6 }}>
-                <span style={{ fontSize: "0.75rem", fontWeight: 700 }}>Tạo môn mới</span>
+              <div className="grid-item row-between" style={{ alignSelf: "end", paddingBottom: 5 }}>
+                <span style={{ fontSize: "0.74rem", fontWeight: 700 }}>Tạo môn mới</span>
                 <button
                   type="button"
-                  className={`toggle ${createNewSubject ? "on" : ""}`}
+                  className={`toggle toggle-sm ${createNewSubject ? "on" : ""}`}
                   onClick={() => setCreateNewSubject((v) => !v)}
                 />
               </div>
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-              <span style={{ fontSize: "0.74rem", fontWeight: 700, color: "var(--text-muted)" }}>Gán bé:</span>
+              <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--text-muted)" }}>
+                Gán bé:
+              </span>
               {profiles.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   className={`chip ${assignChildIds.includes(p.id) ? "chip-active" : ""}`}
                   onClick={() => toggleChild(p.id)}
-                  style={{ padding: "4px 10px", fontSize: "0.72rem" }}
+                  style={{ padding: "4px 10px", fontSize: "0.71rem" }}
                 >
                   {p.avatar} {p.name}
                 </button>
@@ -773,46 +899,53 @@ export function SmartImportModal({
                   type="button"
                   className={`chip ${pinExamPack ? "chip-active" : ""}`}
                   onClick={() => setPinExamPack((v) => !v)}
-                  style={{ padding: "4px 10px", fontSize: "0.72rem" }}
+                  style={{ padding: "4px 10px", fontSize: "0.71rem" }}
                 >
-                  <Pin size={12} /> {pinExamPack ? "Đang ghim" : "Không ghim"}
+                  <Pin size={11} /> {pinExamPack ? "Đang ghim" : "Không ghim"}
                 </button>
               ) : null}
             </div>
           </div>
 
           {/* Staging question cards */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
             {items.map((q, idx) => (
               <div key={idx} className={`staging-q-card ${q.selected ? "" : "unchecked"}`}>
                 <div className="row-between" style={{ flexWrap: "wrap", gap: 6 }}>
-                  <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontSize: "0.8rem", fontWeight: 800 }}>
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 7,
+                      cursor: "pointer",
+                      fontSize: "0.79rem",
+                      fontWeight: 800,
+                    }}
+                  >
                     <input
                       type="checkbox"
                       checked={q.selected}
                       onChange={(e) => updateItem(idx, { selected: e.target.checked })}
-                      style={{ accentColor: "var(--pipo-pink)", width: 16, height: 16 }}
+                      style={{ accentColor: "var(--pipo-pink)", width: 15, height: 15 }}
                     />
                     Câu {idx + 1}
                   </label>
                   <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
                     {q.needs_answer_review ? (
-                      <span className="badge badge-orange">⚠️ Kiểm tra đáp án</span>
+                      <span className="badge badge-orange">Kiểm tra đáp án</span>
                     ) : null}
                     {q.needs_image && !q.image_url ? (
-                      <span className="badge badge-pink">🖼️ Thiếu ảnh</span>
+                      <span className="badge badge-pink">Thiếu ảnh</span>
                     ) : null}
                   </div>
                 </div>
 
-                {/* Image preview / picker */}
                 {q.image_url ? (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-start" }}>
                     <img src={q.image_url} alt={`Minh họa câu ${idx + 1}`} className="question-thumb" />
                     <button
                       type="button"
-                      className="btn btn-sm btn-ghost"
-                      style={{ padding: "4px 8px", fontSize: "0.7rem" }}
+                      className="btn btn-xs btn-ghost"
                       onClick={() => updateItem(idx, { image_url: null })}
                     >
                       Gỡ ảnh
@@ -824,8 +957,7 @@ export function SmartImportModal({
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <ImageIcon size={13} color="var(--text-muted)" />
                     <select
-                      className="pipo-select"
-                      style={{ padding: "6px 10px", fontSize: "0.74rem" }}
+                      className="pipo-select pipo-input-sm"
                       value={q.image_url ?? ""}
                       onChange={(e) => updateItem(idx, { image_url: e.target.value || null })}
                     >
@@ -841,7 +973,7 @@ export function SmartImportModal({
 
                 <textarea
                   rows={2}
-                  className="pipo-textarea"
+                  className="pipo-textarea pipo-input-sm"
                   value={q.prompt}
                   onChange={(e) => updateItem(idx, { prompt: e.target.value })}
                   aria-label={`Nội dung câu ${idx + 1}`}
@@ -856,13 +988,13 @@ export function SmartImportModal({
                           type="button"
                           onClick={() => updateItem(idx, { answer_index: oIdx, needs_answer_review: false })}
                           style={{
-                            width: 28,
-                            height: 28,
+                            width: 26,
+                            height: 26,
                             borderRadius: 8,
                             border: isAns ? "1.5px solid var(--pipo-green)" : "1.5px solid var(--border)",
                             background: isAns ? "var(--pipo-green)" : "var(--background)",
                             color: isAns ? "#fff" : "var(--text-main)",
-                            fontSize: "0.74rem",
+                            fontSize: "0.72rem",
                             fontWeight: 900,
                             cursor: "pointer",
                             flexShrink: 0,
@@ -872,8 +1004,7 @@ export function SmartImportModal({
                           {lbl}
                         </button>
                         <input
-                          className="pipo-input"
-                          style={{ padding: "7px 10px", fontSize: "0.78rem" }}
+                          className="pipo-input pipo-input-sm"
                           value={q.options[oIdx] ?? ""}
                           onChange={(e) => updateOption(idx, oIdx, e.target.value)}
                         />
@@ -883,8 +1014,7 @@ export function SmartImportModal({
                 </div>
 
                 <input
-                  className="pipo-input"
-                  style={{ padding: "7px 10px", fontSize: "0.76rem" }}
+                  className="pipo-input pipo-input-sm"
                   placeholder="Giải thích ngắn (tùy chọn)"
                   value={q.explain}
                   onChange={(e) => updateItem(idx, { explain: e.target.value })}
@@ -894,7 +1024,17 @@ export function SmartImportModal({
           </div>
 
           {items.length === 0 ? (
-            <div style={{ textAlign: "center", fontSize: "0.78rem", color: "var(--text-muted)", display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+            <div
+              style={{
+                textAlign: "center",
+                fontSize: "0.78rem",
+                color: "var(--text-muted)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+              }}
+            >
               <Upload size={14} /> Chưa có câu hỏi để duyệt.
             </div>
           ) : null}

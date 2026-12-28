@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, MessageSquare, Settings, Tv, Users } from "lucide-react";
 import { AlertProvider, useAlert } from "./contexts/AlertContext";
-import { api } from "./lib/api";
+import { ApiError, api, setUnauthorizedHandler } from "./lib/api";
 import { connectParentWs } from "./lib/ws";
 import type {
   AiConnection,
@@ -13,7 +13,6 @@ import type {
   LiveState,
   MessageTemplate,
   OvertimeRequest,
-  Question,
   Subject,
   SystemSettings,
   TabKey,
@@ -52,7 +51,8 @@ function AppContent() {
   const [messages, setMessages] = useState<TvMessage[]>([]);
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [questions, setQuestions] = useState<Question[]>([]);
+  // Bumped on every refresh so BankTab reloads the page of questions it is showing.
+  const [refreshKey, setRefreshKey] = useState(0);
   const [examPacks, setExamPacks] = useState<ExamPackSummary[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
   const [settings, setSettings] = useState<SystemSettings | null>(null);
@@ -61,16 +61,34 @@ function AppContent() {
     {} as Record<AiProvider, AiProviderCatalogItem>,
   );
 
+  const authenticatedRef = useRef(false);
+  useEffect(() => {
+    authenticatedRef.current = authenticated;
+  }, [authenticated]);
+
+  const handleSessionEnded = useCallback(() => {
+    // Several requests fail together when a session ends: react to the first one only.
+    if (!authenticatedRef.current) return;
+    authenticatedRef.current = false;
+    setAuthenticated(false);
+    showAlert("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", { type: "warning" });
+  }, [showAlert]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(handleSessionEnded);
+    return () => setUnauthorizedHandler(null);
+  }, [handleSessionEnded]);
+
   const loadAll = useCallback(async () => {
+    setRefreshKey((k) => k + 1);
     try {
-      const [lv, pr, ot, ms, tp, sb, qs, ep, an, st, aiRes] = await Promise.all([
+      const [lv, pr, ot, ms, tp, sb, ep, an, st, aiRes] = await Promise.all([
         api.getLive(),
         api.listProfiles(),
         api.listOvertime("pending"),
         api.listMessages(),
         api.listTemplates(),
         api.listSubjects(),
-        api.listQuestions(),
         api.listExamPacks(),
         api.getAnalytics(7),
         api.getSystemSettings(),
@@ -82,13 +100,13 @@ function AppContent() {
       setMessages(ms.messages);
       setTemplates(tp.templates);
       setSubjects(sb.subjects);
-      setQuestions(qs.questions);
       setExamPacks(ep.exam_packs);
       setAnalytics(an);
       setSettings(st);
       setAiConnections(aiRes.connections);
       setAiCatalog(aiRes.catalog);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return; // handleSessionEnded already told the user
       showAlert(err instanceof Error ? err.message : "Không tải được dữ liệu", { type: "error" });
     }
   }, [showAlert]);
@@ -136,9 +154,19 @@ function AppContent() {
       () => {
         void loadAll();
       },
+      () => {
+        void api
+          .authStatus()
+          .then((res) => {
+            if (!res.authenticated) handleSessionEnded();
+          })
+          .catch(() => {
+            // Server unreachable: keep retrying, this is not a logout.
+          });
+      },
     );
     return cleanup;
-  }, [authenticated, loadAll, showAlert]);
+  }, [authenticated, loadAll, showAlert, handleSessionEnded]);
 
   if (!authChecked) {
     return (
@@ -163,11 +191,11 @@ function AppContent() {
   ];
 
   const subtitleMap: Record<TabKey, string> = {
-    live: "Theo dõi trực tiếp & duyệt giờ",
-    msg: "Gửi thông báo lên FPT Play 650",
-    profile: "Cấu hình quy tắc từng bé",
-    bank: "Môn học mở rộng & kho đề",
-    sys: "Báo cáo, bảo mật & tích hợp",
+    live: "Theo dõi trực tiếp",
+    msg: "Gửi thông báo lên TV",
+    profile: "Quy tắc từng bé",
+    bank: "Kho đề & môn học",
+    sys: "Báo cáo & tích hợp",
   };
 
   return (
@@ -182,8 +210,9 @@ function AppContent() {
             <div className="brand-sub">{subtitleMap[activeTab]}</div>
           </div>
         </div>
-        <span className={`badge ${live.online ? "badge-green" : "badge-muted"}`}>
-          ● {live.online ? "Box 650 Online" : "Chờ TV"}
+        <span className={`box-pill ${live.online ? "" : "offline"}`}>
+          <span className="box-dot" aria-hidden="true" />
+          {live.online ? "Box 650" : "Chờ TV"}
         </span>
       </header>
 
@@ -194,6 +223,7 @@ function AppContent() {
             profiles={profiles}
             pendingRequests={pendingRequests}
             onRefresh={() => void loadAll()}
+            onOpenProfiles={() => setActiveTab("profile")}
           />
         ) : null}
         {activeTab === "msg" ? (
@@ -214,7 +244,7 @@ function AppContent() {
         {activeTab === "bank" ? (
           <BankTab
             subjects={subjects}
-            questions={questions}
+            refreshKey={refreshKey}
             profiles={profiles}
             examPacks={examPacks}
             aiConnections={aiConnections}

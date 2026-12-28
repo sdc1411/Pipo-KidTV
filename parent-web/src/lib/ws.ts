@@ -7,6 +7,7 @@ export interface WsEvent {
 export function connectParentWs(
   onEvent: (ev: WsEvent) => void,
   onVisibilityRefresh: () => void,
+  onConnectionLost: () => void = () => {},
 ): () => void {
   let ws: WebSocket | null = null;
   let closedByUser = false;
@@ -46,6 +47,8 @@ export function connectParentWs(
         pingTimer = null;
       }
       if (!closedByUser) {
+        // The browser hides why a handshake was refused, so let the app check whether we are still logged in.
+        onConnectionLost();
         retryTimer = window.setTimeout(open, retryDelay);
         retryDelay = Math.min(10000, retryDelay * 1.8);
       }

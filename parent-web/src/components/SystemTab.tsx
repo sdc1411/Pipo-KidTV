@@ -1,5 +1,27 @@
 import { useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, Edit3, KeyRound, LogOut, Plus, RefreshCw, Save, Send, Trash2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  BarChart3,
+  Bell,
+  Copy,
+  Cpu,
+  Edit3,
+  HelpCircle,
+  KeyRound,
+  Lock,
+  LogOut,
+  MessageCircle,
+  Music,
+  Plus,
+  Power,
+  RefreshCw,
+  Save,
+  Send,
+  Timer,
+  Trash2,
+  Volume2,
+} from "lucide-react";
 import { api } from "../lib/api";
 import { useAlert } from "../contexts/AlertContext";
 import type {
@@ -11,6 +33,7 @@ import type {
   ThinkingLevel,
 } from "../types";
 import { ConfirmModal, Modal } from "./Modal";
+import { NumberInput } from "./NumberInput";
 
 const THINKING_LABEL: Record<string, string> = {
   "": "Mặc định",
@@ -76,6 +99,7 @@ export function SystemTab({
   const [tgTokenInput, setTgTokenInput] = useState("");
   const [zaloTokenInput, setZaloTokenInput] = useState("");
   const [zaloDiscovering, setZaloDiscovering] = useState(false);
+  const [zaloHelpOpen, setZaloHelpOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [pwdOpen, setPwdOpen] = useState(false);
@@ -112,6 +136,8 @@ export function SystemTab({
     return <div className="pipo-card">Đang tải cấu hình hệ thống...</div>;
   }
 
+  const hasUnsaved = isDirty || Boolean(newPin.trim() || tgTokenInput.trim() || zaloTokenInput.trim());
+
   const activeCatalogItem = catalog[connProvider] ?? FALLBACK_CATALOG[connProvider];
   const modelChoices = Array.from(
     new Set([
@@ -143,7 +169,6 @@ export function SystemTab({
         telegram_chat_ids: draft.telegram_chat_ids,
         zalo_enabled: draft.zalo_enabled,
         zalo_chat_ids: draft.zalo_chat_ids,
-        web_push_enabled: draft.web_push_enabled,
         tv_device_ip: draft.tv_device_ip,
       };
       if (newPin.trim()) payload.new_parent_pin = newPin.trim();
@@ -395,11 +420,14 @@ export function SystemTab({
 
   return (
     <>
-      {/* 7-Day Report */}
+      {/* 1. 7-Day Report */}
       {analytics ? (
         <div className="pipo-card">
-          <div className="card-title">
-            <span>Báo cáo 7 ngày qua</span>
+          <div className="card-title" style={{ marginBottom: 4 }}>
+            <span className="card-title-inline">
+              <BarChart3 size={15} color="var(--text-muted)" />
+              Báo cáo 7 ngày
+            </span>
             <span className="badge badge-green">Đúng {analytics.accuracy_pct}%</span>
           </div>
           <div
@@ -408,44 +436,69 @@ export function SystemTab({
               gridTemplateColumns: "repeat(7, 1fr)",
               gap: 6,
               alignItems: "end",
-              height: 110,
-              paddingTop: 10,
+              height: 102,
+              paddingTop: 8,
             }}
           >
             {analytics.daily_series.map((day) => (
               <div
                 key={day.date}
-                style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4, height: "100%", justifyContent: "flex-end" }}
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                  gap: 4,
+                  height: "100%",
+                  justifyContent: "flex-end",
+                }}
               >
-                <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 76 }}>
+                <div style={{ display: "flex", alignItems: "flex-end", gap: 3, height: 74 }}>
                   {analytics.profiles.map((p) => {
                     const mins = day.by_child[p.id] ?? 0;
-                    const h = mins > 0 ? Math.max(6, Math.round((mins / maxDailyMin) * 76)) : 3;
+                    const h = mins > 0 ? Math.max(6, Math.round((mins / maxDailyMin) * 74)) : 3;
                     return (
                       <div
                         key={p.id}
                         title={`${p.name}: ${mins} phút`}
                         style={{
-                          width: 8,
+                          width: 7,
                           height: h,
-                          borderRadius: "4px 4px 0 0",
+                          borderRadius: "4px 4px 2px 2px",
                           background: mins > 0 ? p.color : "#E2E8F0",
                         }}
                       />
                     );
                   })}
                 </div>
-                <span style={{ fontSize: "0.68rem", color: "var(--text-muted)", fontWeight: 700 }}>
-                  {day.date.slice(5)}
+                <span style={{ fontSize: "0.66rem", color: "var(--text-muted)", fontWeight: 700 }}>
+                  {day.date.slice(8)}
                 </span>
               </div>
             ))}
           </div>
-          <div className="row-between" style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--readonly-bg)", fontSize: "0.74rem", flexWrap: "wrap" }}>
+          <div
+            className="row-between"
+            style={{
+              marginTop: 8,
+              paddingTop: 8,
+              borderTop: "1px solid var(--divider)",
+              fontSize: "0.71rem",
+              flexWrap: "wrap",
+            }}
+          >
             <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
               {analytics.profiles.map((p) => (
                 <span key={p.id} style={{ fontWeight: 700, color: "var(--text-muted)" }}>
-                  <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 99, background: p.color, marginRight: 4 }} />
+                  <span
+                    style={{
+                      display: "inline-block",
+                      width: 7,
+                      height: 7,
+                      borderRadius: 99,
+                      background: p.color,
+                      marginRight: 4,
+                    }}
+                  />
                   {p.name}
                 </span>
               ))}
@@ -459,83 +512,410 @@ export function SystemTab({
         </div>
       ) : null}
 
-      {/* Warnings & HDMI-CEC */}
-      <div className="pipo-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <h2 className="card-title" style={{ marginBottom: 0 }}>
-          Âm thanh, Cảnh báo & HDMI-CEC
+      {/* 2. TV & Audio */}
+      <div className="pipo-card">
+        <h2 className="card-title">
+          <span className="card-title-inline">
+            <Volume2 size={15} color="var(--text-muted)" />
+            TV &amp; Âm thanh
+          </span>
         </h2>
-        <div className="grid-3">
+        <div className="grid-3" style={{ marginBottom: 10 }}>
           <div className="grid-item">
-            <label className="field-label">Cảnh báo 1 (phút)</label>
-            <input
-              type="number"
-              className="pipo-input"
+            <label className="field-label" htmlFor="sys-warn1">
+              Cảnh báo 1 (p)
+            </label>
+            <NumberInput
+              id="sys-warn1"
+              min={1}
+              max={30}
+              fallback={5}
+              className="pipo-input pipo-input-sm"
               value={draft.warn1_min}
-              onChange={(e) => patchDraft({ warn1_min: Number(e.target.value) || 5 })}
+              onChange={(n) => patchDraft({ warn1_min: n })}
             />
           </div>
           <div className="grid-item">
-            <label className="field-label">Cảnh báo 2 (phút)</label>
-            <input
-              type="number"
-              className="pipo-input"
+            <label className="field-label" htmlFor="sys-warn2">
+              Cảnh báo 2 (p)
+            </label>
+            <NumberInput
+              id="sys-warn2"
+              min={1}
+              max={15}
+              fallback={1}
+              className="pipo-input pipo-input-sm"
               value={draft.warn2_min}
-              onChange={(e) => patchDraft({ warn2_min: Number(e.target.value) || 1 })}
+              onChange={(n) => patchDraft({ warn2_min: n })}
             />
           </div>
           <div className="grid-item">
-            <label className="field-label">Standby (giây)</label>
-            <input
-              type="number"
-              className="pipo-input"
+            <label className="field-label" htmlFor="sys-standby">
+              Standby (s)
+            </label>
+            <NumberInput
+              id="sys-standby"
+              min={10}
+              max={600}
+              fallback={60}
+              className="pipo-input pipo-input-sm"
               value={draft.standby_sec}
-              onChange={(e) => patchDraft({ standby_sec: Number(e.target.value) || 60 })}
+              onChange={(n) => patchDraft({ standby_sec: n })}
             />
           </div>
         </div>
-        <div className="row-between">
-          <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Hiện Mini-timer góc màn hình TV</span>
-          <button type="button" className={`toggle ${draft.show_mini_timer ? "on" : ""}`} onClick={() => patchDraft({ show_mini_timer: !draft.show_mini_timer })} />
-        </div>
-        <div className="row-between">
-          <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Hiệu ứng âm thanh vui nhộn trên TV (SFX)</span>
-          <button type="button" className={`toggle ${draft.sfx_enabled ? "on" : ""}`} onClick={() => patchDraft({ sfx_enabled: !draft.sfx_enabled })} />
-        </div>
-        <div className="row-between">
-          <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Tự động đọc câu hỏi bài tập (TTS)</span>
-          <button type="button" className={`toggle ${draft.tts_read_questions ? "on" : ""}`} onClick={() => patchDraft({ tts_read_questions: !draft.tts_read_questions })} />
-        </div>
-        <div className="row-between">
-          <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Đọc cảnh báo bằng giọng nói (TTS)</span>
-          <button type="button" className={`toggle ${draft.tts_warning ? "on" : ""}`} onClick={() => patchDraft({ tts_warning: !draft.tts_warning })} />
-        </div>
-        <div className="row-between">
-          <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Tự tắt TV qua HDMI-CEC</span>
-          <button type="button" className={`toggle ${draft.hdmi_cec_enabled ? "on" : ""}`} onClick={() => patchDraft({ hdmi_cec_enabled: !draft.hdmi_cec_enabled })} />
+        <div className="group-rows">
+          <div className="row-item">
+            <div className="row-left">
+              <span className="icon-sq blue">
+                <Timer size={15} />
+              </span>
+              <span className="row-label">Mini-timer góc màn hình</span>
+            </div>
+            <button
+              type="button"
+              className={`toggle ${draft.show_mini_timer ? "on" : ""}`}
+              onClick={() => patchDraft({ show_mini_timer: !draft.show_mini_timer })}
+            />
+          </div>
+          <div className="row-item">
+            <div className="row-left">
+              <span className="icon-sq pink">
+                <Music size={15} />
+              </span>
+              <span className="row-label">Âm thanh vui nhộn (SFX)</span>
+            </div>
+            <button
+              type="button"
+              className={`toggle ${draft.sfx_enabled ? "on" : ""}`}
+              onClick={() => patchDraft({ sfx_enabled: !draft.sfx_enabled })}
+            />
+          </div>
+          <div className="row-item">
+            <div className="row-left">
+              <span className="icon-sq orange">
+                <Volume2 size={15} />
+              </span>
+              <span className="row-label">Tự đọc câu hỏi bài tập</span>
+            </div>
+            <button
+              type="button"
+              className={`toggle ${draft.tts_read_questions ? "on" : ""}`}
+              onClick={() => patchDraft({ tts_read_questions: !draft.tts_read_questions })}
+            />
+          </div>
+          <div className="row-item">
+            <div className="row-left">
+              <span className="icon-sq green">
+                <Bell size={15} />
+              </span>
+              <span className="row-label">Đọc cảnh báo bằng giọng nói</span>
+            </div>
+            <button
+              type="button"
+              className={`toggle ${draft.tts_warning ? "on" : ""}`}
+              onClick={() => patchDraft({ tts_warning: !draft.tts_warning })}
+            />
+          </div>
+          <div className="row-item">
+            <div className="row-left">
+              <span className="icon-sq rose">
+                <Power size={15} />
+              </span>
+              <span className="row-label">Tự tắt TV qua HDMI-CEC</span>
+            </div>
+            <button
+              type="button"
+              className={`toggle ${draft.hdmi_cec_enabled ? "on" : ""}`}
+              onClick={() => patchDraft({ hdmi_cec_enabled: !draft.hdmi_cec_enabled })}
+            />
+          </div>
         </div>
       </div>
 
-      {/* Security & Parent PIN */}
-      <div className="pipo-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {/* 3. Remote Approval & Notification Channels */}
+      <div className="pipo-card">
+        <h2 className="card-title" style={{ marginBottom: 4 }}>
+          <span className="card-title-inline">
+            <Bell size={15} color="var(--text-muted)" />
+            Duyệt từ xa &amp; Thông báo
+          </span>
+        </h2>
+
+        {/* Zalo Bot (expanded by default for quick setup & ID discovery) */}
+        <div className="channel-box">
+          <div className="row-between">
+            <div className="row-left">
+              <span className="icon-sq blue">
+                <MessageCircle size={15} />
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div className="row-label">Zalo Bot</div>
+                <div
+                  className="row-sub"
+                  style={{ color: draft.zalo_enabled ? "#166534" : "var(--text-muted)" }}
+                >
+                  {draft.zalo_enabled ? "● Đang bật" : "Đang tắt"}
+                  {draft.zalo_token_set ? ` · ${draft.zalo_token_masked}` : ""}
+                </div>
+              </div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+              <button
+                type="button"
+                className="btn-icon"
+                style={{ width: 28, height: 28, borderRadius: 999 }}
+                aria-label="Hướng dẫn Zalo Bot"
+                aria-expanded={zaloHelpOpen}
+                onClick={() => setZaloHelpOpen((v) => !v)}
+              >
+                <HelpCircle size={14} />
+              </button>
+              <button
+                type="button"
+                className={`toggle ${draft.zalo_enabled ? "on" : ""}`}
+                aria-label="Bật tắt Zalo Bot"
+                onClick={() => patchDraft({ zalo_enabled: !draft.zalo_enabled })}
+              />
+            </div>
+          </div>
+          <div className="channel-body">
+            {zaloHelpOpen ? (
+              <div className="tip-box" style={{ marginTop: 0 }}>
+                <strong>Nhóm chung (Bố + Mẹ + Bot):</strong> mời Bot vào nhóm → bấm <strong>Lấy ID</strong> → gõ <em>@tên_bot hi</em> trong nhóm. <strong>Chat riêng:</strong> nhắn <em>hi</em> cho Bot.
+              </div>
+            ) : null}
+            <input
+              type="password"
+              className="pipo-input pipo-input-sm"
+              value={zaloTokenInput}
+              onChange={(e) => setZaloTokenInput(e.target.value)}
+              placeholder={
+                draft.zalo_token_set
+                  ? `Zalo Token (đang dùng ${draft.zalo_token_masked})`
+                  : "Dán Zalo Bot Token..."
+              }
+            />
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <input
+                className="pipo-input pipo-input-sm"
+                style={{ flex: 1, minWidth: 140 }}
+                value={draft.zalo_chat_ids}
+                onChange={(e) => patchDraft({ zalo_chat_ids: e.target.value })}
+                placeholder="Group / Chat ID"
+              />
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                disabled={zaloDiscovering}
+                onClick={() => void handleDiscoverZalo()}
+              >
+                {zaloDiscovering ? "Đang dò..." : "Lấy ID"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs btn-ghost"
+                aria-label="Test Zalo"
+                onClick={() => void handleTestZalo()}
+              >
+                <Send size={13} />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Telegram Bot (collapsed when disabled) */}
+        <div className="channel-box">
+          <div className="row-between">
+            <div className="row-left">
+              <span className="icon-sq">
+                <Send size={14} />
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div className="row-label">Telegram Bot</div>
+                <div
+                  className="row-sub"
+                  style={{ color: draft.telegram_enabled ? "#166534" : "var(--text-muted)" }}
+                >
+                  {draft.telegram_enabled ? "● Đang bật" : "Đang tắt"}
+                  {draft.telegram_token_set ? ` · ${draft.telegram_token_masked}` : ""}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`toggle ${draft.telegram_enabled ? "on" : ""}`}
+              aria-label="Bật tắt Telegram Bot"
+              onClick={() => patchDraft({ telegram_enabled: !draft.telegram_enabled })}
+            />
+          </div>
+          {draft.telegram_enabled ? (
+            <div className="channel-body">
+              <input
+                type="password"
+                className="pipo-input pipo-input-sm"
+                value={tgTokenInput}
+                onChange={(e) => setTgTokenInput(e.target.value)}
+                placeholder={
+                  draft.telegram_token_set
+                    ? `Telegram Token (đang dùng ${draft.telegram_token_masked})`
+                    : "Dán Telegram Bot Token..."
+                }
+              />
+              <div style={{ display: "flex", gap: 6 }}>
+                <input
+                  className="pipo-input pipo-input-sm"
+                  style={{ flex: 1, minWidth: 0 }}
+                  value={draft.telegram_chat_ids}
+                  onChange={(e) => patchDraft({ telegram_chat_ids: e.target.value })}
+                  placeholder="Chat ID (cách nhau dấu phẩy)"
+                />
+                <button type="button" className="btn btn-xs btn-ghost" onClick={() => void handleTestTelegram()}>
+                  <Send size={13} /> Test
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Web Push */}
+        <div className="channel-box">
+          <div className="row-between">
+            <div className="row-left">
+              <span className="icon-sq green">
+                <Bell size={15} />
+              </span>
+              <div>
+                <div className="row-label">Web Push</div>
+                <div className="row-sub">Chưa hỗ trợ, hãy dùng Telegram hoặc Zalo</div>
+              </div>
+            </div>
+            <button type="button" className="toggle" aria-label="Web Push chưa hỗ trợ" disabled />
+          </div>
+        </div>
+      </div>
+
+      {/* 4. AI Connections (Dedicated Card) */}
+      <div className="pipo-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="card-title" style={{ marginBottom: 0 }}>
+          <span className="card-title-inline">
+            <Cpu size={15} color="var(--text-muted)" />
+            Kết nối AI (API)
+          </span>
+          <button type="button" className="btn btn-xs btn-ghost" onClick={openAddConn}>
+            <Plus size={13} /> Thêm kết nối
+          </button>
+        </div>
+
+        {aiConnections.length === 0 ? (
+          <div className="list-item" style={{ textAlign: "center", fontSize: "0.77rem", color: "var(--text-muted)" }}>
+            Chưa có kết nối AI nào. Bấm <strong>Thêm kết nối</strong> để nhập API Key (Gemini / OpenAI / Claude).
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            {aiConnections.map((c, idx) => (
+              <div key={c.id} className="list-item" style={{ opacity: c.enabled ? 1 : 0.6 }}>
+                <div className="row-between" style={{ gap: 6 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
+                    <span className="badge badge-blue">
+                      {idx + 1}. {PROVIDER_SHORT[c.provider]}
+                    </span>
+                    <span style={{ fontSize: "0.8rem", fontWeight: 800, color: "var(--text-strong)" }}>
+                      {c.name}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`toggle toggle-sm ${c.enabled ? "on" : ""}`}
+                    aria-label={`Bật tắt ${c.name}`}
+                    onClick={() => {
+                      void api.updateAiConnection(c.id, { enabled: !c.enabled }).then(onRefresh);
+                    }}
+                  />
+                </div>
+                <div style={{ fontSize: "0.7rem", color: "var(--text-muted)", fontWeight: 600 }}>
+                  {c.model} · Suy nghĩ: <strong>{THINKING_LABEL[c.thinking_level] ?? "Mặc định"}</strong> · {c.key_masked}
+                  {c.last_test_status === "ok" ? (
+                    <span style={{ color: "#166534", fontWeight: 800 }}> · ✓ Hợp lệ</span>
+                  ) : c.last_test_status ? (
+                    <span style={{ color: "var(--pipo-pink)", fontWeight: 800 }}> · ✕ Lỗi khóa</span>
+                  ) : null}
+                </div>
+                <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    disabled={idx === 0}
+                    aria-label="Ưu tiên cao hơn"
+                    onClick={() => void handleMoveConn(idx, -1)}
+                  >
+                    <ArrowUp size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    disabled={idx === aiConnections.length - 1}
+                    aria-label="Ưu tiên thấp hơn"
+                    onClick={() => void handleMoveConn(idx, 1)}
+                  >
+                    <ArrowDown size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    style={{ flex: 1 }}
+                    onClick={() => void handleQuickTest(c)}
+                  >
+                    <RefreshCw size={12} /> Kiểm tra
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    aria-label={`Sửa kết nối ${c.name}`}
+                    onClick={() => openEditConn(c)}
+                  >
+                    <Edit3 size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon danger"
+                    aria-label={`Xóa kết nối ${c.name}`}
+                    onClick={() => setDeleteConnTarget(c)}
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 5. Security & Device Info */}
+      <div className="pipo-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <h2 className="card-title" style={{ marginBottom: 0 }}>
-          Bảo mật & Chế độ Bố Mẹ
+          <span className="card-title-inline">
+            <Lock size={15} color="var(--text-muted)" />
+            Bảo mật &amp; Thiết bị
+          </span>
         </h2>
         <div>
           <label className="field-label">Đổi mã PIN Bố Mẹ (4–6 số, để trống nếu giữ nguyên)</label>
           <input
             type="password"
+            inputMode="numeric"
             maxLength={6}
-            className="pipo-input"
+            className="pipo-input pipo-input-sm"
             value={newPin}
-            onChange={(e) => setNewPin(e.target.value)}
+            onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
             placeholder="Nhập PIN mới..."
           />
         </div>
         <div className="row-between">
-          <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Tự khóa lại Adult Mode</span>
+          <span className="row-label">Tự khóa Adult Mode</span>
           <select
-            className="pipo-select"
-            style={{ width: 150 }}
+            className="pipo-select pipo-input-sm"
+            style={{ width: 140 }}
             value={draft.adult_auto_lock}
             onChange={(e) => patchDraft({ adult_auto_lock: e.target.value })}
           >
@@ -545,9 +925,24 @@ export function SystemTab({
             <option value="240">Sau 240 phút</option>
           </select>
         </div>
+        <div className="list-item">
+          <div className="row-between">
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: "0.8rem", fontWeight: 800, color: "var(--text-strong)" }}>
+                FPT Play 650 · {draft.tv_device_ip}
+              </div>
+              <div style={{ fontSize: "0.69rem", color: "var(--text-muted)", fontWeight: 600 }}>
+                Bản APK mới nhất: v{draft.tv_apk_version_name} (code {draft.tv_apk_version_code}), cài thủ công
+              </div>
+            </div>
+            <button type="button" className="btn btn-xs btn-ghost" onClick={() => void handleCopyTvToken()}>
+              <Copy size={12} /> Token
+            </button>
+          </div>
+        </div>
         <div className="grid-2">
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPwdOpen(true)}>
-            <KeyRound size={14} /> Đổi mật khẩu PWA
+            <KeyRound size={14} /> Đổi mật khẩu
           </button>
           <button type="button" className="btn btn-sm btn-danger-soft" onClick={() => void handleLogout()}>
             <LogOut size={14} /> Đăng xuất
@@ -555,207 +950,20 @@ export function SystemTab({
         </div>
       </div>
 
-      {/* Integrations & Box Info */}
-      <div className="pipo-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <h2 className="card-title" style={{ marginBottom: 0 }}>
-          Telegram Bot, AI & FPT Play 650
-        </h2>
-        <div className="row-between">
-          <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>✈️ Bật Telegram Bot duyệt từ xa</span>
-          <button type="button" className={`toggle ${draft.telegram_enabled ? "on" : ""}`} onClick={() => patchDraft({ telegram_enabled: !draft.telegram_enabled })} />
-        </div>
-        <div>
-          <label className="field-label">
-            Telegram Bot Token {draft.telegram_token_set ? `(${draft.telegram_token_masked})` : ""}
-          </label>
-          <input
-            className="pipo-input"
-            value={tgTokenInput}
-            onChange={(e) => setTgTokenInput(e.target.value)}
-            placeholder="Để trống nếu giữ token cũ"
-          />
-        </div>
-        <div style={{ display: "flex", gap: 8 }}>
-          <input
-            className="pipo-input"
-            style={{ flex: 1 }}
-            value={draft.telegram_chat_ids}
-            onChange={(e) => patchDraft({ telegram_chat_ids: e.target.value })}
-            placeholder="Chat ID (cách nhau dấu phẩy)"
-          />
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => void handleTestTelegram()}>
-            <Send size={13} /> Test
-          </button>
-        </div>
-
-        {/* Zalo Bot Manager */}
-        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-          <div className="row-between">
-            <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>💬 Bật Zalo Bot duyệt từ xa</span>
-            <button
-              type="button"
-              className={`toggle ${draft.zalo_enabled ? "on" : ""}`}
-              aria-label="Bật tắt Zalo Bot"
-              onClick={() => patchDraft({ zalo_enabled: !draft.zalo_enabled })}
-            />
-          </div>
-          <div>
-            <label className="field-label">
-              Zalo Bot Token {draft.zalo_token_set ? `(${draft.zalo_token_masked})` : ""}
-            </label>
-            <input
-              type="password"
-              className="pipo-input"
-              value={zaloTokenInput}
-              onChange={(e) => setZaloTokenInput(e.target.value)}
-              placeholder="Để trống nếu giữ token cũ"
-            />
-          </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input
-              className="pipo-input"
-              style={{ flex: 1, minWidth: 160 }}
-              value={draft.zalo_chat_ids}
-              onChange={(e) => patchDraft({ zalo_chat_ids: e.target.value })}
-              placeholder="Zalo Chat ID (cách nhau dấu phẩy)"
-            />
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              disabled={zaloDiscovering}
-              onClick={() => void handleDiscoverZalo()}
-            >
-              {zaloDiscovering ? "Đang dò..." : "Lấy ID"}
-            </button>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void handleTestZalo()}>
-              <Send size={13} /> Test
-            </button>
-          </div>
-          <p className="onboard-hint" style={{ marginTop: -2 }}>
-            Chat riêng: bấm <strong>Lấy ID</strong> → nhắn <em>hi</em> cho Bot. Dùng <strong>Nhóm chung (Bố + Mẹ + Bot)</strong>: mời Bot vào nhóm → bấm <strong>Lấy ID</strong> → gõ <em>@tên_bot hi</em> trong nhóm lúc nút hiện <em>Đang dò...</em> (Nếu chỉ muốn dùng nhóm, xóa Chat ID cũ chỉ giữ lại Group ID rồi bấm Lưu).
-          </p>
-        </div>
-
-        <div className="row-between">
-          <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>
-            🔔 Web Push ({draft.web_push_subscribers} thiết bị)
-          </span>
-          <button type="button" className={`toggle ${draft.web_push_enabled ? "on" : ""}`} onClick={() => patchDraft({ web_push_enabled: !draft.web_push_enabled })} />
-        </div>
-
-        <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, display: "flex", flexDirection: "column", gap: 10 }}>
-          <div className="row-between">
-            <div>
-              <div style={{ fontSize: "0.86rem", fontWeight: 800 }}>Kết nối AI (API Key)</div>
-              <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: 600 }}>
-                Gemini, OpenAI, Claude • tự dự phòng theo thứ tự ưu tiên
-              </div>
-            </div>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={openAddConn}>
-              <Plus size={14} /> Thêm kết nối
-            </button>
-          </div>
-
-          {aiConnections.length === 0 ? (
-            <div className="list-item" style={{ textAlign: "center", fontSize: "0.78rem", color: "var(--text-muted)" }}>
-              Chưa có kết nối AI nào. Bấm <strong>Thêm kết nối</strong> để nhập API Key (Gemini / OpenAI / Claude).
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {aiConnections.map((c, idx) => (
-                <div key={c.id} className="list-item" style={{ opacity: c.enabled ? 1 : 0.6 }}>
-                  <div className="row-between" style={{ flexWrap: "wrap", gap: 6 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>
-                      <span className="badge badge-blue">{idx + 1}. {PROVIDER_SHORT[c.provider]}</span>
-                      <span style={{ fontSize: "0.82rem", fontWeight: 800 }}>{c.name}</span>
-                      {c.last_test_status === "ok" ? (
-                        <span className="badge badge-green">✓ Hợp lệ</span>
-                      ) : c.last_test_status ? (
-                        <span className="badge badge-pink">✕ Lỗi khóa</span>
-                      ) : null}
-                    </div>
-                    <button
-                      type="button"
-                      className={`toggle ${c.enabled ? "on" : ""}`}
-                      aria-label={`Bật tắt ${c.name}`}
-                      onClick={() => {
-                        void api.updateAiConnection(c.id, { enabled: !c.enabled }).then(onRefresh);
-                      }}
-                    />
-                  </div>
-                  <div style={{ fontSize: "0.73rem", color: "var(--text-muted)", fontWeight: 600 }}>
-                    {c.model} • Suy nghĩ: <strong>{THINKING_LABEL[c.thinking_level] ?? "Mặc định"}</strong> • {c.key_masked}
-                  </div>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      style={{ padding: "5px 8px" }}
-                      disabled={idx === 0}
-                      aria-label="Ưu tiên cao hơn"
-                      onClick={() => void handleMoveConn(idx, -1)}
-                    >
-                      <ArrowUp size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      style={{ padding: "5px 8px" }}
-                      disabled={idx === aiConnections.length - 1}
-                      aria-label="Ưu tiên thấp hơn"
-                      onClick={() => void handleMoveConn(idx, 1)}
-                    >
-                      <ArrowDown size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      style={{ padding: "5px 10px" }}
-                      onClick={() => void handleQuickTest(c)}
-                    >
-                      <RefreshCw size={12} /> Kiểm tra
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      style={{ padding: "5px 10px" }}
-                      onClick={() => openEditConn(c)}
-                    >
-                      <Edit3 size={12} /> Sửa
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger-soft"
-                      style={{ padding: "5px 8px" }}
-                      aria-label={`Xóa kết nối ${c.name}`}
-                      onClick={() => setDeleteConnTarget(c)}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="list-item">
-          <div className="row-between">
-            <div>
-              <div style={{ fontSize: "0.82rem", fontWeight: 800 }}>FPT Play 650 • {draft.tv_device_ip}</div>
-              <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: 600 }}>
-                OTA APK v{draft.tv_apk_version_name} (code {draft.tv_apk_version_code})
-              </div>
-            </div>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => void handleCopyTvToken()}>
-              <Copy size={13} /> TV Token
-            </button>
-          </div>
-        </div>
-
-        <button type="button" className="btn btn-pink" disabled={saving} onClick={() => void saveSettings()}>
-          <Save size={15} />
-          {saving ? "Đang lưu..." : "Lưu cấu hình hệ thống"}
+      {/* Sticky Floating Save Bar */}
+      <div className={`save-bar ${hasUnsaved ? "show" : ""}`}>
+        <span className="save-bar-text">
+          <span className="unsaved-dot" />
+          Có thay đổi chưa lưu
+        </span>
+        <button
+          type="button"
+          className="btn btn-sm btn-pink"
+          disabled={saving}
+          onClick={() => void saveSettings()}
+        >
+          <Save size={14} />
+          {saving ? "Đang lưu..." : "Lưu ngay"}
         </button>
       </div>
 
@@ -836,10 +1044,19 @@ export function SystemTab({
         </div>
         <div>
           <div className="row-between" style={{ marginBottom: 4 }}>
-            <label className="field-label" style={{ marginBottom: 0 }}>AI Model</label>
+            <label className="field-label" style={{ marginBottom: 0 }}>
+              AI Model
+            </label>
             <button
               type="button"
-              style={{ border: "none", background: "transparent", color: "var(--pipo-pink)", fontSize: "0.72rem", fontWeight: 700, cursor: "pointer" }}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: "var(--pipo-pink)",
+                fontSize: "0.72rem",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
               onClick={() => setCustomModelMode((v) => !v)}
             >
               {customModelMode ? "Chọn từ danh sách" : "Nhập tên model thủ công"}
@@ -853,11 +1070,7 @@ export function SystemTab({
               placeholder="VD: gemini-2.5-flash"
             />
           ) : (
-            <select
-              className="pipo-select"
-              value={connModel}
-              onChange={(e) => setConnModel(e.target.value)}
-            >
+            <select className="pipo-select" value={connModel} onChange={(e) => setConnModel(e.target.value)}>
               {modelChoices.map((m) => (
                 <option key={m} value={m}>
                   {m}
@@ -866,7 +1079,7 @@ export function SystemTab({
             </select>
           )}
           {loadedModels.length > 0 ? (
-            <p className="onboard-hint">Đã tải {loadedModels.length} model khả dụng trực tiếp từ tài khoản API của bạn.</p>
+            <p className="onboard-hint">Đã tải {loadedModels.length} model khả dụng từ tài khoản API.</p>
           ) : null}
         </div>
         <div>
@@ -882,9 +1095,6 @@ export function SystemTab({
               </option>
             ))}
           </select>
-          <p className="onboard-hint">
-            Mức suy nghĩ càng cao thì giải Toán/chuyển đề tự luận càng chuẩn, nhưng tiêu thụ nhiều token hơn.
-          </p>
         </div>
       </Modal>
 

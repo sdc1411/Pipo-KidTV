@@ -10,10 +10,22 @@ class TvTtsSpeaker(context: Context) : TextToSpeech.OnInitListener {
     private var ready = false
 
     companion object {
+        // ":" is a division sign only between two operands ("24 : 6", "x : 3", "(8+4):2").
+        // In "Câu 1: 5 quả táo" or "Tìm x: ..." it is punctuation.
+        private val SPACED_DIVISION = Regex("(?<=[0-9)²]|\\b[a-zA-Z])\\s+:\\s+(?=[0-9(√?]|[a-zA-Z]\\b)")
+        private val TIGHT_COLON = Regex("([0-9]+|\\)):([0-9]+|\\()")
+
+        private fun isClockTime(left: String, right: String): Boolean =
+            right.length == 2 && (left.toIntOrNull() ?: 99) <= 23 && (right.toIntOrNull() ?: 99) <= 59
+
         fun formatVietnameseForTts(text: String): String {
             return text
                 .replace("×", " nhân ")
-                .replace(":", " chia ")
+                .replace(SPACED_DIVISION, " chia ")
+                .replace(TIGHT_COLON) { m ->
+                    val (left, right) = m.destructured
+                    if (isClockTime(left, right)) m.value else "$left chia $right"
+                }
                 .replace("−", " trừ ")
                 .replace("+", " cộng ")
                 .replace("=", " bằng ")

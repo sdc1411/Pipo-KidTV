@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
+from app.db.database import is_allowed_by_default
 from app.quiz.engine import compute_daily_limit_min, get_or_create_daily_usage
 from app.quiz.grades import normalize_grade, sanitize_quiz_grades
 from app.security import ParentDep
@@ -90,8 +92,7 @@ async def serialize_profile(db: Any, row: dict[str, Any]) -> dict[str, Any]:
     )
     apps = await db.fetch_all(
         """
-        SELECT a.package_name, a.label, a.is_system_locked, a.last_seen_at,
-               COALESCE(r.allowed, CASE WHEN a.is_system_locked = 1 THEN 0 ELSE 1 END) AS allowed
+        SELECT a.package_name, a.label, a.is_system_locked, a.last_seen_at, r.allowed
         FROM tv_apps a
         LEFT JOIN child_app_rules r
             ON r.package_name = a.package_name AND r.child_id = ?
@@ -169,7 +170,11 @@ async def serialize_profile(db: Any, row: dict[str, Any]) -> dict[str, Any]:
                 "package_name": a["package_name"],
                 "label": a["label"],
                 "is_system_locked": bool(a["is_system_locked"]),
-                "allowed": False if a["is_system_locked"] else bool(a["allowed"]),
+                "allowed": (
+                    is_allowed_by_default(a["package_name"], bool(a["is_system_locked"]))
+                    if a["is_system_locked"] or a["allowed"] is None
+                    else bool(a["allowed"])
+                ),
                 "last_seen_at": a["last_seen_at"],
             }
             for a in apps
@@ -235,7 +240,11 @@ async def create_profile(body: ProfileCreate, request: Request) -> dict:
     for app_row in apps:
         await db.conn.execute(
             "INSERT OR IGNORE INTO child_app_rules (child_id, package_name, allowed) VALUES (?, ?, ?)",
-            (pid, app_row["package_name"], 0 if app_row["is_system_locked"] else 1),
+            (
+                pid,
+                app_row["package_name"],
+                1 if is_allowed_by_default(app_row["package_name"], bool(app_row["is_system_locked"])) else 0,
+            ),
         )
     await db.conn.commit()
     await _notify_config_changed(request)
@@ -255,6 +264,10 @@ async def update_profile(profile_id: str, body: ProfilePatch, request: Request) 
 
     updates: dict[str, Any] = {}
     data = body.model_dump(exclude_unset=True)
+    if "child_pin" in data and data["child_pin"] is None:
+        data["child_pin"] = ""
+    # Every column is NOT NULL: an explicit null means "leave it as it is".
+    data = {k: v for k, v in data.items() if v is not None}
     if "unlock_mode" in data and data["unlock_mode"] not in ("session", "daily"):
         raise HTTPException(status_code=400, detail="unlock_mode phải là 'session' hoặc 'daily'.")
     if "subject_weights" in data and data["subject_weights"] is not None:
@@ -286,6 +299,16 @@ async def update_profile(profile_id: str, body: ProfilePatch, request: Request) 
             cur_qg = []
         merged = sanitize_quiz_grades([*cur_qg, data["grade_group"]], data["grade_group"])
         updates["quiz_grades_json"] = json.dumps(merged, ensure_ascii=False)
+    if "child_pin" in data or data.get("child_pin_enabled"):
+        pin = str(data.get("child_pin", existing["child_pin"]) or "").strip()
+        pin_enabled = data.get("child_pin_enabled")
+        if pin_enabled is None:
+            pin_enabled = bool(existing["child_pin_enabled"])
+        if pin and not re.fullmatch(r"[0-9]{4,6}", pin):
+            if pin_enabled:
+                raise HTTPException(status_code=400, detail="Mã PIN riêng của bé phải gồm 4–6 chữ số.")
+            pin = ""  # PIN is off: drop the unusable value instead of blocking the save
+        data["child_pin"] = pin
     bool_fields = {"require_quiz_to_unlock", "allow_earn_by_quiz", "child_pin_enabled", "notify_on_unlock"}
     for k, v in data.items():
         if k in bool_fields:
@@ -353,7 +376,7 @@ async def update_schedule(schedule_id: str, body: SchedulePatch, request: Reques
     existing = await db.fetch_one("SELECT * FROM blocked_schedules WHERE id = ?", (schedule_id,))
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy khung giờ cấm.")
-    data = body.model_dump(exclude_unset=True)
+    data = body.model_dump(exclude_unset=True, exclude_none=True)
     for tfield in ("start_hhmm", "end_hhmm"):
         if tfield in data and data[tfield] is not None:
             try:
@@ -384,6 +407,9 @@ async def update_app_rule(
     profile_id: str, package_name: str, body: AppRuleUpdate, request: Request
 ) -> dict:
     db = request.app.state.db
+    child = await db.fetch_one("SELECT id FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,))
+    if not child:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
     app_row = await db.fetch_one("SELECT * FROM tv_apps WHERE package_name = ?", (package_name,))
     if not app_row:
         raise HTTPException(status_code=404, detail="Không tìm thấy ứng dụng trên TV.")

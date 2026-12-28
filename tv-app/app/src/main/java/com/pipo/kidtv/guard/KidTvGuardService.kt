@@ -24,7 +24,9 @@ import com.pipo.kidtv.data.JsonParsers
 import com.pipo.kidtv.data.KidTvApi
 import com.pipo.kidtv.data.LocalStore
 import com.pipo.kidtv.data.OvertimeStatus
+import com.pipo.kidtv.data.BlockedSchedule
 import com.pipo.kidtv.data.TvMode
+import com.pipo.kidtv.data.TvProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,7 +36,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.WebSocket
 import org.json.JSONObject
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 class KidTvGuardService : Service() {
     companion object {
@@ -85,14 +90,28 @@ class KidTvGuardService : Service() {
 
     private var warn1Fired = false
     private var warn2Fired = false
-    private var usedDeltaAccumSec = 0
+
+    private val ledger = UsageLedger()
+    private var ledgerLoaded = false
+    private var savedLedger = ""
+    private var flushingUsage = false
+    private val handledOvertimeIds = mutableSetOf<String>()
+
+    @Volatile
+    private var wsGeneration = 0
+
+    @Volatile
+    private var missedEvents = false
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     val st = GuardStateHolder.current
-                    if (st.adultMode && st.settings.adultAutoLock == "standby") {
+                    if (st.mode == TvMode.WATCH) {
+                        // TV switched off mid-session: keep the unwatched minutes for later today
+                        lockNow()
+                    } else if (st.adultMode && st.settings.adultAutoLock == "standby") {
                         lockNow()
                     }
                 }
@@ -168,6 +187,12 @@ class KidTvGuardService : Service() {
             return
         }
 
+        if (!ledgerLoaded) {
+            ledgerLoaded = true
+            savedLedger = store.getUsageLedger()
+            ledger.restore(savedLedger)
+        }
+
         // Load cached bootstrap first (offline failsafe)
         store.getBootstrapJson()?.let { cached ->
             runCatching {
@@ -195,6 +220,9 @@ class KidTvGuardService : Service() {
             val raw = api.fetchBootstrapRaw()
             store.saveBootstrapJson(raw)
             val parsed = JsonParsers.parseBootstrap(raw)
+            parsed.profiles.forEach {
+                ledger.setServerRemaining(parsed.serverDate, it.id, it.todayLimitMin * 60 - it.todayUsedSec)
+            }
             GuardStateHolder.offlineQuestionsMap = parsed.offlineQuestions
             GuardStateHolder.update { st ->
                 st.copy(
@@ -214,13 +242,29 @@ class KidTvGuardService : Service() {
     }
 
     private fun connectWebSocket() {
+        // Closing the old socket reports onClosed later; without this check that would
+        // schedule a reconnect which closes the new socket, and so on forever.
+        val generation = ++wsGeneration
+        wsReconnectJob?.cancel()
         ws?.close(1000, "reconnect")
         val token = GuardStateHolder.current.tvToken
         if (token.isBlank()) return
         ws = api.openWebSocket(
             onEvent = { event, payload -> handleWsEvent(event, payload) },
-            onOpen = { GuardStateHolder.update { it.copy(online = true) } },
-            onClosed = {
+            onOpen = onOpen@{
+                if (generation != wsGeneration) return@onOpen
+                GuardStateHolder.update { it.copy(online = true) }
+                if (missedEvents) {
+                    missedEvents = false
+                    scope.launch {
+                        refreshBootstrapFromServer()
+                        checkWaitingOvertime()
+                    }
+                }
+            },
+            onClosed = onClosed@{
+                if (generation != wsGeneration) return@onClosed
+                missedEvents = true
                 GuardStateHolder.update { it.copy(online = false) }
                 wsReconnectJob?.cancel()
                 wsReconnectJob = scope.launch {
@@ -259,61 +303,15 @@ class KidTvGuardService : Service() {
                         overlay.showBanner("💬 ${msg.sender}: ${msg.text}", "#E41E66", msg.durationSec)
                     }
                 }
-                "overtime_decided" -> {
-                    val status = payload.optString("status")
-                    val approvedMin = payload.optInt("approved_minutes", 0)
-                    val reqMin = payload.optInt("requested_minutes", 0)
-                    if (status == "approved" && approvedMin > 0) {
-                        warn1Fired = false
-                        warn2Fired = false
-                        GuardStateHolder.update { st ->
-                            st.copy(
-                                sessionRemainingSec = st.sessionRemainingSec + approvedMin * 60,
-                                overtime = OvertimeStatus(
-                                    state = "approved",
-                                    requestedMinutes = reqMin,
-                                    approvedMinutes = approvedMin
-                                )
-                            )
-                        }
-                        sfx.playUnlock()
-                        scope.launch {
-                            delay(450)
-                            tts.speakVietnamese("Bố mẹ đã đồng ý cho con xem thêm $approvedMin phút!")
-                        }
-                        overlay.showBanner("🎉 Bố Mẹ đã duyệt +$approvedMin phút!", "#48B158", 8)
-                    } else {
-                        GuardStateHolder.update { st ->
-                            st.copy(
-                                overtime = OvertimeStatus(
-                                    state = "denied",
-                                    requestedMinutes = reqMin,
-                                    approvedMinutes = 0
-                                )
-                            )
-                        }
-                        sfx.playTimeout()
-                        scope.launch {
-                            delay(350)
-                            tts.speakVietnamese("Hôm nay mình nghỉ mắt thôi con nhé!")
-                        }
-                    }
-                }
+                "overtime_decided" -> onOvertimeDecided(payload)
                 "control_command" -> {
                     when (payload.optString("command")) {
                         "lock" -> lockNow()
                         "add_minutes" -> {
-                            val mins = payload.optInt("minutes", 15)
-                            warn1Fired = false
-                            warn2Fired = false
-                            GuardStateHolder.update { st ->
-                                val nextRem = st.sessionRemainingSec + mins * 60
-                                st.copy(
-                                    sessionRemainingSec = nextRem,
-                                    mode = if (st.mode == TvMode.TIMEOUT) TvMode.WATCH else st.mode
-                                )
-                            }
-                            overlay.showBanner("➕ Bố Mẹ vừa cộng thêm +$mins phút!", "#48B158", 6)
+                            val mins = payload.optInt("minutes", 0)
+                            val childId = payload.optString("child_id")
+                            applyExtraMinutes(childId, mins)
+                            overlay.showBanner("➕ Bố Mẹ vừa cộng thêm +$mins phút cho ${childName(childId)}!", "#48B158", 6)
                         }
                         "adult_mode" -> {
                             val enabled = payload.optBoolean("enabled", false)
@@ -346,18 +344,9 @@ class KidTvGuardService : Service() {
                 delay(15000)
                 val st = GuardStateHolder.current
                 if (st.tvToken.isNotBlank() && st.mode != TvMode.SETUP) {
-                    val delta = usedDeltaAccumSec
-                    usedDeltaAccumSec = 0
-                    api.sendHeartbeat(
-                        mode = st.mode.name.lowercase(),
-                        activeChildId = st.activeChildId,
-                        activeAppPkg = st.activeAppPackage,
-                        activeAppLabel = st.activeAppLabel,
-                        usedDeltaSec = delta,
-                        sessionRemainingSec = st.sessionRemainingSec,
-                        adultMode = st.adultMode,
-                        apkVersion = BuildConfig.VERSION_NAME
-                    )
+                    runCatching { flushUsage() }
+                    checkWaitingOvertime()
+                    sendHeartbeat()
                 }
             }
         }
@@ -376,27 +365,19 @@ class KidTvGuardService : Service() {
         if (st.mode == TvMode.WATCH) {
             // Check bedtime schedule
             st.activeProfile?.let { profile ->
-                val cal = Calendar.getInstance()
-                val mon0 = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
-                val blocked = ScheduleEvaluator.isProfileInBedtime(
-                    profile,
-                    cal.get(Calendar.HOUR_OF_DAY),
-                    cal.get(Calendar.MINUTE),
-                    mon0
-                )
+                val blocked = currentBlock(profile)
                 if (blocked != null) {
                     pauseBackgroundMedia()
                     overlay.updateMiniTimer(false, "", false)
-                    GuardStateHolder.update {
-                        it.copy(mode = TvMode.BEDTIME, bedtimeLabel = blocked.label, standbyCountdownSec = it.settings.standbySec)
-                    }
+                    GuardStateHolder.update { SessionRules.toBedtime(it, blocked.label) }
                     bringMainToFront()
+                    onWatchEnded()
                     return
                 }
             }
 
             val nextSec = (st.sessionRemainingSec - 1).coerceAtLeast(0)
-            usedDeltaAccumSec += 1
+            st.activeChildId?.let { ledger.addUsed(todayStr(), it) }
             GuardStateHolder.update { it.copy(sessionRemainingSec = nextSec) }
 
             val warn1Sec = st.settings.warn1Min * 60
@@ -440,17 +421,17 @@ class KidTvGuardService : Service() {
                     }
                 }
                 overlay.updateMiniTimer(false, "", false)
-                GuardStateHolder.update {
-                    it.copy(
-                        mode = TvMode.TIMEOUT,
-                        standbyCountdownSec = it.settings.standbySec,
-                        overtime = OvertimeStatus(state = "idle")
-                    )
-                }
+                GuardStateHolder.update { SessionRules.toTimeout(it) }
                 bringMainToFront()
+                onWatchEnded()
             }
         } else {
             overlay.updateMiniTimer(false, "", false)
+            if (st.mode == TvMode.BEDTIME && st.activeProfile?.let { currentBlock(it) } == null) {
+                // The blocked window is over (or was removed by the parents)
+                GuardStateHolder.update { SessionRules.toLock(it) }
+                return
+            }
             if ((st.mode == TvMode.TIMEOUT || st.mode == TvMode.BEDTIME) &&
                 st.settings.hdmiCecEnabled &&
                 st.overtime.state != "waiting" &&
@@ -466,17 +447,159 @@ class KidTvGuardService : Service() {
         }
     }
 
+    private fun todayStr(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private fun currentBlock(profile: TvProfile): BlockedSchedule? {
+        val cal = Calendar.getInstance()
+        return ScheduleEvaluator.isProfileInBedtime(
+            profile,
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE),
+            (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
+        )
+    }
+
+    /** Session length to use when the server did not answer an unlock request. */
+    fun offlineGrantSec(profile: TvProfile): Int = SessionRules.offlineGrantSec(
+        profile.unlockMode,
+        profile.sessionDurationMin,
+        remainingTodaySec(profile)
+    )
+
+    private fun remainingTodaySec(profile: TvProfile): Int {
+        val day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK)
+        val weekend = day == Calendar.SATURDAY || day == Calendar.SUNDAY
+        val fullDaySec = (if (weekend) profile.weekendLimitMin else profile.weekdayLimitMin) * 60
+        return ledger.remainingSec(todayStr(), profile.id, fullDaySec)
+    }
+
+    private suspend fun saveLedger() {
+        val encoded = ledger.encode()
+        if (encoded != savedLedger) {
+            store.saveUsageLedger(encoded)
+            savedLedger = encoded
+        }
+    }
+
+    private suspend fun flushUsage() {
+        if (flushingUsage) return
+        flushingUsage = true
+        try {
+            while (true) {
+                val report = ledger.nextReport() ?: break
+                saveLedger() // keep the report id across a power cut
+                val resp = runCatching {
+                    api.reportUsage(report.id, report.childId, report.date, report.seconds)
+                }.getOrNull() ?: break
+                ledger.acknowledge(report.id)
+                if (!resp.isNull("remaining_daily_sec")) {
+                    ledger.setServerRemaining(resp.getString("date"), report.childId, resp.getInt("remaining_daily_sec"))
+                }
+            }
+            saveLedger()
+        } finally {
+            flushingUsage = false
+        }
+    }
+
+    private suspend fun sendHeartbeat() {
+        val st = GuardStateHolder.current
+        api.sendHeartbeat(
+            mode = st.mode.name.lowercase(),
+            activeChildId = st.activeChildId,
+            activeAppPkg = st.activeAppPackage,
+            activeAppLabel = st.activeAppLabel,
+            sessionRemainingSec = st.sessionRemainingSec,
+            adultMode = st.adultMode,
+            apkVersion = BuildConfig.VERSION_NAME
+        )
+    }
+
+    private fun onWatchEnded() {
+        scope.launch {
+            runCatching { flushUsage() }
+            sendHeartbeat() // the box may go to sleep before the next regular one
+            refreshBootstrapFromServer()
+        }
+    }
+
+    /** Recovers a decision that was made while the WebSocket was down. */
+    private suspend fun checkWaitingOvertime() {
+        val ot = GuardStateHolder.current.overtime
+        val requestId = ot.requestId
+        if (ot.state != "waiting" || requestId == null) return
+        val row = runCatching { api.fetchOvertimeStatus(requestId) }.getOrNull() ?: return
+        if (row.optString("status") != "pending") onOvertimeDecided(row)
+    }
+
+    private fun childName(childId: String): String =
+        GuardStateHolder.current.profiles.firstOrNull { it.id == childId }?.name ?: "bé"
+
+    /** Applies extra minutes; returns true if they changed what this child is seeing now. */
+    private fun applyExtraMinutes(childId: String, minutes: Int): Boolean {
+        var applied = false
+        GuardStateHolder.update { st ->
+            SessionRules.addMinutes(st, childId, minutes).also { applied = it !== st }
+        }
+        if (applied) {
+            warn1Fired = false
+            warn2Fired = false
+        }
+        scope.launch { refreshBootstrapFromServer() }
+        return applied
+    }
+
+    private fun onOvertimeDecided(payload: JSONObject) {
+        // The same decision can arrive by WebSocket and by polling
+        val requestId = payload.optString("id")
+        if (requestId.isNotBlank() && !handledOvertimeIds.add(requestId)) return
+
+        val childId = payload.optString("child_id")
+        val approvedMin = payload.optInt("approved_minutes", 0)
+        if (payload.optString("status") == "approved" && approvedMin > 0) {
+            if (applyExtraMinutes(childId, approvedMin)) {
+                sfx.playUnlock()
+                scope.launch {
+                    delay(450)
+                    tts.speakVietnamese("Bố mẹ đã đồng ý cho con xem thêm $approvedMin phút!")
+                }
+            }
+            overlay.showBanner("🎉 Bố Mẹ đã duyệt +$approvedMin phút cho ${childName(childId)}!", "#48B158", 8)
+        } else {
+            var applied = false
+            GuardStateHolder.update { st ->
+                SessionRules.denyOvertime(st, childId).also { applied = it !== st }
+            }
+            if (applied) {
+                sfx.playTimeout()
+                scope.launch {
+                    delay(350)
+                    tts.speakVietnamese("Hôm nay mình nghỉ mắt thôi con nhé!")
+                }
+            }
+        }
+    }
+
+    /** The child ends the session early; unwatched minutes stay in today's quota. */
+    fun stopWatching() {
+        val st = GuardStateHolder.current
+        if (st.mode != TvMode.WATCH) return
+        lockNow()
+        st.activeProfile?.let {
+            overlay.showBanner("⏸ Đã cất giờ! Hôm nay ${it.name} còn ${(remainingTodaySec(it) + 59) / 60} phút.", "#48B158", 8)
+        }
+    }
+
+    fun continueWatching() = openHomeLauncher()
+
     fun lockNow() {
+        val wasWatching = GuardStateHolder.current.mode == TvMode.WATCH
         overlay.updateMiniTimer(false, "", false)
         GuardStateHolder.update {
-            it.copy(
-                mode = TvMode.LOCK,
-                adultMode = false,
-                adultExpiresAtMs = 0L,
-                overtime = OvertimeStatus()
-            )
+            SessionRules.toLock(it).copy(adultMode = false, adultExpiresAtMs = 0L)
         }
         bringMainToFront()
+        if (wasWatching) onWatchEnded()
     }
 
     fun enterAdultMode(durationMin: Int? = null) {

@@ -47,6 +47,7 @@ class ScheduleAndPinTest {
             )
         )
         assertTrue(ScheduleEvaluator.isPackageBlocked("com.android.settings", profile, adultMode = false))
+        assertTrue(ScheduleEvaluator.isPackageBlocked("com.android.tv.settings", profile, adultMode = false))
         assertTrue(ScheduleEvaluator.isPackageBlocked("com.android.vending", profile, adultMode = false))
         assertFalse(ScheduleEvaluator.isPackageBlocked("com.google.android.youtube.tv", profile, adultMode = false))
         assertFalse(ScheduleEvaluator.isPackageBlocked("com.android.settings", profile, adultMode = true))
@@ -71,5 +72,17 @@ class ScheduleAndPinTest {
         assertEquals("(24 cộng 16) nhân 3 trừ 18 bằng", spoken)
         val sq = TvTtsSpeaker.formatVietnameseForTts("5² − 3² = ?")
         assertEquals("5 bình phương trừ 3 bình phương bằng", sq)
+    }
+
+    @Test
+    fun colonIsReadAsDivisionOnlyBetweenOperands() {
+        fun spoken(s: String) = TvTtsSpeaker.formatVietnameseForTts(s)
+        assertEquals("Tính: 24 chia 6 bằng", spoken("Tính: 24 : 6 = ?"))
+        assertEquals("(8 cộng 4) chia 2 bằng", spoken("(8 + 4) : 2 = ?"))
+        assertEquals("x chia 3 bằng 5", spoken("x : 3 = 5"))
+        assertEquals("48 chia 6 bằng", spoken("48:6 = ?"))
+        assertEquals("Câu 1: 5 quả táo", spoken("Câu 1: 5 quả táo"))
+        assertEquals("Tìm x: x cộng 3 bằng 5", spoken("Tìm x: x + 3 = 5"))
+        assertEquals("Mẹ nhắn: 7:30 đi ngủ nhé", spoken("Mẹ nhắn: 7:30 đi ngủ nhé"))
     }
 }

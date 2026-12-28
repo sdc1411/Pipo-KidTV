@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import io
+import logging
 import re
+import time
 import uuid
 import zipfile
 from dataclasses import dataclass, field
@@ -12,6 +15,8 @@ from xml.etree import ElementTree as ET
 from app.quiz.ai_generator import _extract_json_array, call_with_fallback
 from app.quiz.grades import normalize_grade
 from app.quiz.importer import parse_questions_payload
+
+logger = logging.getLogger(__name__)
 
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
@@ -152,6 +157,33 @@ def _save_media_bytes(media_dir: Path, data: bytes, ext_or_mime: str) -> tuple[s
     fname = f"imp_{uuid.uuid4().hex[:12]}{ext}"
     (media_dir / fname).write_bytes(data)
     return fname, f"/api/media/{fname}"
+
+
+_IMPORTED_MEDIA_RE = re.compile(r"^imp_[0-9a-f]{12}\.[a-z]+$")
+ORPHAN_MEDIA_MAX_AGE_SEC = 7 * 24 * 3600
+
+
+def remove_orphan_media(media_dir: Path, used_urls: set[str]) -> int:
+    """Delete imported pictures that no question uses.
+
+    Pictures are saved when an exam is analysed, before the parent confirms the questions, so
+    recent files are kept: they may belong to an import that is still being reviewed.
+    """
+    if not media_dir.is_dir():
+        return 0
+    used_names = {url.rsplit("/", 1)[-1] for url in used_urls}
+    cutoff = time.time() - ORPHAN_MEDIA_MAX_AGE_SEC
+    removed = 0
+    for path in media_dir.iterdir():
+        if path.name in used_names or not _IMPORTED_MEDIA_RE.match(path.name):
+            continue
+        try:
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+        except OSError as exc:
+            logger.warning("Could not remove unused picture %s: %s", path.name, exc)
+    return removed
 
 
 def _local_tag(tag: str) -> str:
@@ -477,6 +509,70 @@ def _parse_page_range(page_range: str | None, total_pages: int, max_default_page
     return pages, warnings
 
 
+def _save_pdf_image(
+    media_dir: Path,
+    img_file: Any,
+    seen_hashes: set[str],
+    min_side: int = 40,
+    min_area: int = 2000,
+) -> tuple[str, str] | None:
+    """Validate, filter tiny/solid/duplicate PDF images, and normalize format for TV & browsers."""
+    from PIL import Image
+
+    raw_data = getattr(img_file, "data", b"") or b""
+    pil_img = getattr(img_file, "image", None)
+    if pil_img is None:
+        if not raw_data:
+            return None
+        try:
+            pil_img = Image.open(io.BytesIO(raw_data))
+        except Exception:
+            ext = Path(getattr(img_file, "name", "") or "img.png").suffix or ".png"
+            return _save_media_bytes(media_dir, raw_data, ext)
+
+    w, h = pil_img.size
+    if w < min_side or h < min_side or (w * h) < min_area:
+        return None
+
+    # Skip solid-color decorative masks / blank rectangles
+    try:
+        extrema = pil_img.convert("RGB").getextrema()
+        if all((hi - lo) < 6 for lo, hi in extrema):
+            return None
+    except Exception:
+        pass
+
+    # Deduplicate repeated headers/logos across pages
+    if raw_data:
+        digest = hashlib.sha256(raw_data).hexdigest()
+    else:
+        digest = hashlib.sha256(pil_img.convert("RGB").resize((16, 16)).tobytes()).hexdigest()
+    if digest in seen_hashes:
+        return None
+    seen_hashes.add(digest)
+
+    img_out = pil_img.copy()
+    if max(w, h) > 1280:
+        img_out.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+        w, h = img_out.size
+
+    out_buf = io.BytesIO()
+    if img_out.mode in ("RGBA", "LA", "PA"):
+        img_out = img_out.convert("RGBA")
+        img_out.save(out_buf, format="PNG", optimize=True)
+        ext = ".png"
+    else:
+        img_out = img_out.convert("RGB")
+        if max(w, h) <= 450:
+            img_out.save(out_buf, format="PNG", optimize=True)
+            ext = ".png"
+        else:
+            img_out.save(out_buf, format="JPEG", quality=86, optimize=True)
+            ext = ".jpg"
+
+    return _save_media_bytes(media_dir, out_buf.getvalue(), ext)
+
+
 def extract_pdf_content(
     raw_bytes: bytes,
     media_dir: Path,
@@ -490,9 +586,13 @@ def extract_pdf_content(
     pages_to_read, warnings = _parse_page_range(page_range, total_pages, max_default_pages)
 
     images: dict[str, str] = {}
+    seen_hashes: set[str] = set()
     lines: list[LineMeta] = []
     text_chars = 0
     total_imgs = 0
+    max_imgs_per_page = 16
+    max_imgs_total = 80
+    missing_pillow_warned = False
 
     for page_num in pages_to_read:
         page = reader.pages[page_num - 1]
@@ -508,20 +608,39 @@ def extract_pdf_content(
             if clean:
                 lines.append(LineMeta(text=clean))
 
+        if len(images) >= max_imgs_total:
+            continue
         try:
             page_images = list(page.images)
-        except Exception:
+        except ImportError:
+            if not missing_pillow_warned:
+                warnings.append("Máy chủ thiếu thư viện Pillow nên chưa trích được ảnh trong PDF.")
+                missing_pillow_warned = True
             page_images = []
-        for img_file in page_images[:6]:
+        except Exception as exc:
+            if "pillow" in str(exc).lower() and not missing_pillow_warned:
+                warnings.append("Máy chủ thiếu thư viện Pillow nên chưa trích được ảnh trong PDF.")
+                missing_pillow_warned = True
+            page_images = []
+
+        added_on_page = 0
+        for img_file in page_images:
+            if added_on_page >= max_imgs_per_page or len(images) >= max_imgs_total:
+                break
             try:
-                ext = Path(img_file.name or "img.png").suffix or ".png"
-                saved = _save_media_bytes(media_dir, img_file.data, ext)
+                saved = _save_pdf_image(media_dir, img_file, seen_hashes)
                 if saved:
                     _fname, url = saved
                     ref = f"img_{len(images) + 1}"
                     images[ref] = url
                     total_imgs += 1
+                    added_on_page += 1
                     lines.append(LineMeta(text=f"[IMAGE:{ref}]"))
+            except ImportError:
+                if not missing_pillow_warned:
+                    warnings.append("Máy chủ thiếu thư viện Pillow nên chưa trích được ảnh trong PDF.")
+                    missing_pillow_warned = True
+                break
             except Exception:
                 continue
 
@@ -1023,6 +1142,7 @@ async def analyze_with_ai(
     if not chunks:
         return [], warnings, build_usage()
 
+    unreadable: Exception | None = None
     for idx, chunk in enumerate(chunks):
         remaining = limit - len(results)
         if remaining <= 0:
@@ -1031,18 +1151,36 @@ async def analyze_with_ai(
             f"Phần {idx + 1}/{len(chunks)} của tài liệu ôn thi. "
             f"Hãy trích xuất hoặc chuyển đổi thành tối đa {remaining} câu hỏi trắc nghiệm 4 đáp án:\n\n{chunk}"
         )
-        res, used_conn, skipped = await call_with_fallback(
-            connections=active_conns,
-            system_prompt=sys_prompt,
-            user_prompt=user_msg,
-            thinking_level_override=thinking_level_override,
-            temperature=0.3,
-            timeout=90.0,
-        )
+        try:
+            res, used_conn, skipped = await call_with_fallback(
+                connections=active_conns,
+                system_prompt=sys_prompt,
+                user_prompt=user_msg,
+                thinking_level_override=thinking_level_override,
+                temperature=0.3,
+                timeout=90.0,
+            )
+        except Exception as exc:
+            # Every connection was already tried, so the next parts would only fail as slowly.
+            if not results:
+                raise
+            logger.warning("AI import stopped at part %d/%d: %s", idx + 1, len(chunks), exc)
+            warnings.append(
+                f"AI dừng ở phần {idx + 1}/{len(chunks)} của tài liệu ({exc}). "
+                f"Chỉ có {len(results)} câu của các phần trước, hãy import lại phần còn thiếu."
+            )
+            break
         accumulate(res, used_conn, skipped)
-        raw = _extract_json_array(res.text)
-        results.extend(
-            _normalize_ai_items(raw, subject_id=subject_id, grade_group=grade_group, images_map=extracted.images)
-        )
+        try:
+            raw = _extract_json_array(res.text)
+            results.extend(
+                _normalize_ai_items(raw, subject_id=subject_id, grade_group=grade_group, images_map=extracted.images)
+            )
+        except Exception as exc:
+            logger.warning("AI import could not read part %d/%d: %s", idx + 1, len(chunks), exc)
+            unreadable = exc
+            warnings.append(f"Bỏ qua phần {idx + 1}/{len(chunks)} vì AI trả về nội dung không đọc được.")
 
+    if not results and unreadable is not None:
+        raise ValueError(str(unreadable)) from unreadable
     return results[:limit], warnings, build_usage()

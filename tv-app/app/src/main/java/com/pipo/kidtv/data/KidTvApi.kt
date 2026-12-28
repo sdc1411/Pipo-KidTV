@@ -13,6 +13,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+class ApiHttpException(val code: Int, body: String) : IllegalStateException("HTTP $code: $body")
+
 class KidTvApi(
     private val baseUrlProvider: () -> String,
     private val tokenProvider: () -> String
@@ -59,7 +61,34 @@ class KidTvApi(
             .build()
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}: $body")
+            if (!resp.isSuccessful) throw ApiHttpException(resp.code, body)
+            JSONObject(body)
+        }
+    }
+
+    /** Throws unless the server confirmed the report, so the caller keeps it for a retry. */
+    suspend fun reportUsage(reportId: String, childId: String, date: String, seconds: Int): JSONObject =
+        withContext(Dispatchers.IO) {
+            val obj = JSONObject()
+                .put("report_id", reportId)
+                .put("child_id", childId)
+                .put("date", date)
+                .put("seconds", seconds)
+            val req = reqBuilder("/api/tv/usage")
+                .post(obj.toString().toRequestBody(jsonMedia))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw ApiHttpException(resp.code, body)
+                JSONObject(body)
+            }
+        }
+
+    suspend fun fetchOvertimeStatus(requestId: String): JSONObject = withContext(Dispatchers.IO) {
+        val req = reqBuilder("/api/tv/overtime-request/$requestId").get().build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw ApiHttpException(resp.code, body)
             JSONObject(body)
         }
     }
@@ -143,7 +172,6 @@ class KidTvApi(
         activeChildId: String?,
         activeAppPkg: String?,
         activeAppLabel: String?,
-        usedDeltaSec: Int,
         sessionRemainingSec: Int,
         adultMode: Boolean,
         apkVersion: String
@@ -153,7 +181,6 @@ class KidTvApi(
             .put("active_child_id", activeChildId ?: JSONObject.NULL)
             .put("active_app_package", activeAppPkg ?: JSONObject.NULL)
             .put("active_app_label", activeAppLabel ?: JSONObject.NULL)
-            .put("used_delta_sec", usedDeltaSec.coerceIn(0, 300))
             .put("session_remaining_sec", sessionRemainingSec.coerceAtLeast(0))
             .put("adult_mode", adultMode)
             .put("apk_version", apkVersion)

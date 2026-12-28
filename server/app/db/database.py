@@ -15,6 +15,23 @@ from app.timeutil import now_iso
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
+# Android TV boxes ship their settings screen under its own package name.
+LOCKED_PACKAGES = frozenset(
+    {
+        "com.android.settings",
+        "com.android.tv.settings",
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
+    }
+)
+# Not locked, but a parent has to allow them explicitly.
+DENIED_BY_DEFAULT_PACKAGES = frozenset({"com.android.vending"})
+
+
+def is_allowed_by_default(package_name: str, is_system_locked: bool = False) -> bool:
+    return not is_system_locked and package_name not in LOCKED_PACKAGES | DENIED_BY_DEFAULT_PACKAGES
+
+
 DEFAULT_TV_APPS: list[tuple[str, str, int, int]] = [
     # (package_name, label, is_system_locked, default_allowed)
     ("com.android.settings", "Cài đặt hệ thống", 1, 0),
@@ -57,6 +74,8 @@ class Database:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = await aiosqlite.connect(self.db_path)
         self._conn.row_factory = aiosqlite.Row
+        # SQLite's own LOWER/LIKE only fold ASCII, so "Đ" would not match "đ".
+        await self._conn.create_function("py_lower", 1, lambda s: str(s or "").lower(), deterministic=True)
         await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.execute("PRAGMA foreign_keys=ON")
         await self._conn.execute("PRAGMA busy_timeout=5000")
@@ -208,12 +227,18 @@ class Database:
     async def _seed_defaults(self) -> None:
         ts = now_iso(self.settings.timezone)
 
+        # The PIN hash hides its length, which the TV keypad needs. On databases created before
+        # this setting existed the length is unknown (0) until the PIN is next used or changed.
+        has_pin = await self.get_setting("parent_pin_hash", "")
+        pin_length = 0 if has_pin else len(self.settings.initial_parent_pin)
+
         # Ensure system settings defaults
         defaults: dict[str, str] = {
             "secret_key": self.settings.secret_key or secrets.token_urlsafe(32),
             "tv_token": self.settings.tv_token or secrets.token_urlsafe(24),
             "admin_password_hash": hash_secret(self.settings.initial_admin_password),
             "parent_pin_hash": hash_secret(self.settings.initial_parent_pin),
+            "parent_pin_length": str(pin_length),
             "warn1_min": "5",
             "warn2_min": "1",
             "show_mini_timer": "true",
@@ -253,6 +278,19 @@ class Database:
             await self.conn.execute(
                 "UPDATE system_settings SET value = ?, updated_at = ? WHERE key = 'secret_key'",
                 (self.settings.secret_key, ts),
+            )
+
+        # A redeploy brings a newer APK: follow it. An old server.env may still pin an older number.
+        bundled = type(self.settings).model_fields
+        apk_code, apk_name = max(
+            (self.settings.tv_apk_version_code, self.settings.tv_apk_version_name),
+            (bundled["tv_apk_version_code"].default, bundled["tv_apk_version_name"].default),
+            key=lambda v: v[0],
+        )
+        for key, value in (("tv_apk_version_code", str(apk_code)), ("tv_apk_version_name", apk_name)):
+            await self.conn.execute(
+                "UPDATE system_settings SET value = ?, updated_at = ? WHERE key = ? AND value != ?",
+                (value, ts, key, value),
             )
 
         # Seed subjects if empty

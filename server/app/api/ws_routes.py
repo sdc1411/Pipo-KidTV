@@ -4,7 +4,8 @@ import hmac
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.security import SESSION_COOKIE_NAME, verify_session_token
+from app.security import verify_parent_token
+from app.ws.hub import parent_socket_token
 
 router = APIRouter(tags=["websocket"])
 
@@ -37,9 +38,8 @@ async def ws_tv_endpoint(ws: WebSocket) -> None:
 
 @router.websocket("/ws/parent")
 async def ws_parent_endpoint(ws: WebSocket) -> None:
-    token = ws.cookies.get(SESSION_COOKIE_NAME) or ws.query_params.get("token", "")
-    payload = verify_session_token(token, ws.app.state.secret_key) if token else None
-    if not payload or payload.get("sub") != "parent":
+    token = parent_socket_token(ws)
+    if not await verify_parent_token(token, ws.app.state):
         await ws.close(code=4401)
         return
 
@@ -48,6 +48,10 @@ async def ws_parent_endpoint(ws: WebSocket) -> None:
     try:
         while True:
             msg = await ws.receive_json()
+            # The session can end while the socket is open (expiry, password reset from the CLI).
+            if not await verify_parent_token(token, ws.app.state):
+                await ws.close(code=4401)
+                break
             if msg.get("event") == "ping":
                 await ws.send_json({"event": "pong", "payload": {}})
     except WebSocketDisconnect:

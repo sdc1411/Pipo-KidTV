@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pin, Plus, Sparkles, Trash2, Upload } from "lucide-react";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { useAlert } from "../contexts/AlertContext";
 import { ALL_GRADES } from "../constants/grades";
 import type {
@@ -14,17 +14,21 @@ import type {
   ThinkingLevel,
 } from "../types";
 import { ConfirmModal, Modal } from "./Modal";
+import { NumberInput } from "./NumberInput";
 import { SmartImportModal } from "./SmartImportModal";
 
 interface BankTabProps {
   subjects: Subject[];
-  questions: Question[];
+  refreshKey: number;
   profiles: ChildProfile[];
   examPacks: ExamPackSummary[];
   aiConnections: AiConnection[];
   aiConfigured: boolean;
   onRefresh: () => void;
 }
+
+const PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 1000; // server limit for one request
 
 const COLOR_PRESETS = [
   { label: "Tím nổi bật", color: "#8B5CF6", bg: "#EDE9FE" },
@@ -36,7 +40,7 @@ const COLOR_PRESETS = [
 
 export function BankTab({
   subjects,
-  questions,
+  refreshKey,
   profiles,
   examPacks,
   aiConnections,
@@ -84,22 +88,61 @@ export function BankTab({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiPreview, setAiPreview] = useState<AiGeneratedQuestion[]>([]);
 
-  const filtered = questions.filter((q) => {
-    if (filterSub !== "all" && q.subject_id !== filterSub) return false;
-    if (filterGrade !== "all" && q.grade_group !== filterGrade) return false;
-    if (filterPack !== "all" && (q.exam_pack || "") !== filterPack) return false;
-    if (search.trim()) {
-      const needle = search.trim().toLowerCase();
-      if (
-        !q.prompt.toLowerCase().includes(needle) &&
-        !q.topic.toLowerCase().includes(needle) &&
-        !(q.exam_pack || "").toLowerCase().includes(needle)
-      ) {
-        return false;
+  // Questions are searched and paged on the server: the bank can hold thousands.
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [total, setTotal] = useState(0);
+  const [listLoading, setListLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState("");
+  const requestSeq = useRef(0);
+  const shown = useRef({ filterKey: "", count: 0 });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearchTerm(search.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const loadQuestions = useCallback(
+    async (offset: number, limit: number) => {
+      const seq = ++requestSeq.current;
+      setListLoading(true);
+      try {
+        const res = await api.listQuestions({
+          subject_id: filterSub !== "all" ? filterSub : undefined,
+          grade_group: filterGrade !== "all" ? filterGrade : undefined,
+          exam_pack: filterPack !== "all" ? filterPack : undefined,
+          search: searchTerm || undefined,
+          limit,
+          offset,
+        });
+        if (seq !== requestSeq.current) return; // a newer filter or refresh took over
+        setTotal(res.total);
+        setQuestions((prev) => {
+          const seen = new Set(prev.map((q) => q.id));
+          return offset > 0 ? [...prev, ...res.questions.filter((q) => !seen.has(q.id))] : res.questions;
+        });
+      } catch (err) {
+        if (seq !== requestSeq.current || (err instanceof ApiError && err.status === 401)) return;
+        showAlert(err instanceof Error ? err.message : "Không tải được câu hỏi", { type: "error" });
+      } finally {
+        if (seq === requestSeq.current) setListLoading(false);
       }
-    }
-    return true;
-  });
+    },
+    [filterSub, filterGrade, filterPack, searchTerm, showAlert],
+  );
+
+  useEffect(() => {
+    shown.current.count = questions.length;
+  }, [questions]);
+
+  useEffect(() => {
+    const filterKey = JSON.stringify([filterSub, filterGrade, filterPack, searchTerm]);
+    // A refresh keeps everything the parent already scrolled through; a new filter starts at the top.
+    const keep = shown.current.filterKey === filterKey ? shown.current.count : 0;
+    shown.current.filterKey = filterKey;
+    void loadQuestions(0, Math.min(MAX_PAGE_SIZE, Math.max(PAGE_SIZE, keep)));
+  }, [loadQuestions, refreshKey, filterSub, filterGrade, filterPack, searchTerm]);
+
+  const bankTotal = subjects.reduce((sum, s) => sum + s.question_count, 0);
 
   const handleCreateSubject = async () => {
     if (!subName.trim()) {
@@ -208,87 +251,13 @@ export function BankTab({
   };
 
   const getSub = (id: string) => subjects.find((s) => s.id === id);
+  const activeCustomSub = filterSub !== "all" ? subjects.find((s) => s.id === filterSub && !s.is_builtin) : undefined;
 
   return (
     <>
-      {/* Subject Cards */}
-      <div className="pipo-card">
-        <div className="card-title">
-          <span>Môn học ({subjects.length})</span>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSubModalOpen(true)}>
-            <Plus size={14} /> Thêm môn mới
-          </button>
-        </div>
-        <div className="grid-2">
-          {subjects.map((s) => (
-            <div
-              key={s.id}
-              className="grid-item"
-              onClick={() => setFilterSub((cur) => (cur === s.id ? "all" : s.id))}
-              style={{
-                padding: 12,
-                borderRadius: 18,
-                border: filterSub === s.id ? "2px solid var(--pipo-pink)" : "1.5px solid var(--border)",
-                background: "var(--surface)",
-                cursor: "pointer",
-              }}
-            >
-              <div className="row-between">
-                <span
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 12,
-                    background: s.bg,
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: "1.1rem",
-                  }}
-                >
-                  {s.icon}
-                </span>
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ fontSize: "0.74rem", fontWeight: 800, color: s.color }}>
-                    {s.question_count} câu
-                  </span>
-                  {!s.is_builtin ? (
-                    <button
-                      type="button"
-                      aria-label={`Xóa môn ${s.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteSubTarget(s);
-                      }}
-                      style={{ border: "none", background: "transparent", color: "var(--text-muted)", cursor: "pointer", padding: 2 }}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              <div style={{ fontSize: "0.84rem", fontWeight: 800, marginTop: 8 }}>{s.name}</div>
-              <div style={{ fontSize: "0.7rem", color: "var(--text-muted)", fontWeight: 600 }}>
-                {s.has_generator ? "Thuật toán + Ngân hàng" : s.tts_enabled ? "Ngân hàng + TTS" : "Môn tùy chỉnh"}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Action Buttons */}
-      <div className="grid-3">
-        <button
-          type="button"
-          className="btn btn-sm btn-pink"
-          onClick={() => {
-            setQSubId(filterSub !== "all" ? filterSub : (subjects[0]?.id ?? "math"));
-            setQModalOpen(true);
-          }}
-        >
-          <Plus size={14} /> Câu hỏi
-        </button>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setImpOpen(true)}>
+      {/* 50/50 Primary Action Bar */}
+      <div className="grid-2">
+        <button type="button" className="btn btn-sm btn-pink" onClick={() => setImpOpen(true)}>
           <Upload size={14} /> Import đề thi
         </button>
         <button type="button" className="btn btn-sm btn-green" onClick={() => setAiOpen(true)}>
@@ -296,131 +265,179 @@ export function BankTab({
         </button>
       </div>
 
-      {/* Imported Exam Packs */}
-      {examPacks.length > 0 ? (
-        <div className="pipo-card" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-          <div className="row-between">
-            <span style={{ fontSize: "0.84rem", fontWeight: 800, display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Pin size={14} color="var(--pipo-orange)" /> Bộ đề ôn thi đã import ({examPacks.length})
-            </span>
-            {filterPack !== "all" ? (
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                style={{ padding: "4px 8px" }}
-                onClick={() => setFilterPack("all")}
-              >
-                Bỏ lọc
-              </button>
-            ) : null}
-          </div>
-          <div className="scroll-x">
-            {examPacks.map((ep) => {
-              const active = filterPack === ep.exam_pack;
-              return (
-                <div
-                  key={`${ep.exam_pack}_${ep.subject_id}_${ep.grade_group}`}
-                  className={`chip ${active ? "chip-active" : ""}`}
-                  style={{ gap: 8, paddingRight: 8 }}
-                >
-                  <span
-                    onClick={() => setFilterPack((cur) => (cur === ep.exam_pack ? "all" : ep.exam_pack))}
-                    style={{ cursor: "pointer" }}
-                  >
-                    {ep.exam_pack} • {ep.question_count} câu
-                    {ep.image_count > 0 ? ` (${ep.image_count} ảnh)` : ""}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`Xóa bộ đề ${ep.exam_pack}`}
-                    onClick={() => setDeletePackTarget(ep.exam_pack)}
-                    style={{
-                      border: "none",
-                      background: "transparent",
-                      color: "var(--text-muted)",
-                      cursor: "pointer",
-                      padding: 2,
-                      display: "inline-flex",
-                    }}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
-
-      {/* Filters */}
-      <div className="pipo-card" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
-        <input
-          className="pipo-input"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Tìm nội dung hoặc chủ đề câu hỏi..."
-        />
-        <div className="scroll-x">
+      {/* Horizontal Subject Pill Strip */}
+      <div className="swipe-hint-row">
+        <div className="scroll-x" style={{ paddingRight: 20 }}>
           <button
             type="button"
-            className={`chip ${filterGrade === "all" ? "chip-active" : ""}`}
-            onClick={() => setFilterGrade("all")}
+            className={`chip ${filterSub === "all" ? "chip-active" : ""}`}
+            onClick={() => setFilterSub("all")}
           >
-            Tất cả lớp
+            Tất cả <span style={{ opacity: 0.65, fontSize: "0.68rem" }}>({bankTotal})</span>
           </button>
-          {ALL_GRADES.map((g) => (
+          {subjects.map((s) => (
             <button
-              key={g}
+              key={s.id}
               type="button"
-              className={`chip ${filterGrade === g ? "chip-active" : ""}`}
-              onClick={() => setFilterGrade(g)}
+              className={`chip ${filterSub === s.id ? "chip-active" : ""}`}
+              onClick={() => setFilterSub((cur) => (cur === s.id ? "all" : s.id))}
             >
-              {g}
+              {s.icon} {s.name}
+              <span style={{ opacity: 0.65, fontSize: "0.68rem" }}>({s.question_count})</span>
             </button>
           ))}
+          <button
+            type="button"
+            className="chip chip-dashed"
+            onClick={() => setSubModalOpen(true)}
+          >
+            <Plus size={13} /> Môn mới
+          </button>
         </div>
       </div>
 
+      {/* Unified Filter Card */}
+      <div className="pipo-card" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+        <input
+          className="pipo-input pipo-input-sm"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Tìm câu hỏi, chủ đề hoặc bộ đề..."
+        />
+
+        {examPacks.length > 0 ? (
+          <div className="swipe-hint-row">
+            <div className="scroll-x" style={{ paddingRight: 20 }}>
+              <button
+                type="button"
+                className={`chip ${filterPack === "all" ? "chip-active" : ""}`}
+                style={{ padding: "4px 9px", fontSize: "0.7rem" }}
+                onClick={() => setFilterPack("all")}
+              >
+                Tất cả bộ đề
+              </button>
+              {examPacks.map((ep) => {
+                const active = filterPack === ep.exam_pack;
+                return (
+                  <button
+                    key={`${ep.exam_pack}_${ep.subject_id}_${ep.grade_group}`}
+                    type="button"
+                    className={`chip ${active ? "chip-active" : ""}`}
+                    style={{ padding: "4px 9px", fontSize: "0.7rem" }}
+                    onClick={() => setFilterPack((cur) => (cur === ep.exam_pack ? "all" : ep.exam_pack))}
+                  >
+                    <Pin size={11} />
+                    {ep.exam_pack} ({ep.question_count})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="swipe-hint-row">
+          <div className="scroll-x" style={{ paddingRight: 20 }}>
+            <button
+              type="button"
+              className={`chip ${filterGrade === "all" ? "chip-active" : ""}`}
+              style={{ padding: "4px 9px", fontSize: "0.7rem" }}
+              onClick={() => setFilterGrade("all")}
+            >
+              Mọi lớp
+            </button>
+            {ALL_GRADES.map((g) => (
+              <button
+                key={g}
+                type="button"
+                className={`chip ${filterGrade === g ? "chip-active" : ""}`}
+                style={{ padding: "4px 9px", fontSize: "0.7rem" }}
+                onClick={() => setFilterGrade(g)}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Count + contextual actions */}
+      <div className="row-between" style={{ padding: "0 2px", flexWrap: "wrap", gap: 6 }}>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <span style={{ fontSize: "0.76rem", fontWeight: 800, color: "var(--text-muted)" }}>
+            {total} câu hỏi
+          </span>
+          {filterPack !== "all" ? (
+            <button
+              type="button"
+              className="btn btn-xs btn-danger-soft"
+              onClick={() => setDeletePackTarget(filterPack)}
+            >
+              <Trash2 size={11} /> Xóa bộ đề
+            </button>
+          ) : null}
+          {activeCustomSub ? (
+            <button
+              type="button"
+              className="btn btn-xs btn-danger-soft"
+              aria-label={`Xóa môn ${activeCustomSub.name}`}
+              onClick={() => setDeleteSubTarget(activeCustomSub)}
+            >
+              <Trash2 size={11} /> Xóa môn
+            </button>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          className="btn btn-xs btn-ghost"
+          onClick={() => {
+            setQSubId(filterSub !== "all" ? filterSub : (subjects[0]?.id ?? "math"));
+            setQModalOpen(true);
+          }}
+        >
+          <Plus size={13} /> Thêm câu lẻ
+        </button>
+      </div>
+
       {/* Question List */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        {filtered.length === 0 ? (
-          <div className="pipo-card" style={{ textAlign: "center", color: "var(--text-muted)", fontSize: "0.82rem" }}>
-            Không tìm thấy câu hỏi nào khớp bộ lọc.
+      <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
+        {questions.length === 0 ? (
+          <div className="pipo-card" style={{ textAlign: "center", color: "var(--text-muted)", fontSize: "0.8rem" }}>
+            {listLoading ? "Đang tải câu hỏi..." : "Không tìm thấy câu hỏi nào khớp bộ lọc."}
           </div>
         ) : (
-          filtered.map((q) => {
+          questions.map((q) => {
             const sub = getSub(q.subject_id);
             return (
-              <div key={q.id} className="pipo-card" style={{ padding: 14, opacity: q.enabled ? 1 : 0.6 }}>
-                <div className="row-between" style={{ marginBottom: 6, flexWrap: "wrap", gap: 6 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+              <div key={q.id} className="pipo-card" style={{ padding: 13, opacity: q.enabled ? 1 : 0.58 }}>
+                <div className="row-between" style={{ marginBottom: 6, gap: 6 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", minWidth: 0 }}>
                     <span
                       className="badge"
                       style={{ background: sub?.bg ?? "#F1F5F9", color: sub?.color ?? "#334155" }}
                     >
-                      {sub?.icon} {sub?.name ?? q.subject_id} • {q.grade_group}
+                      {sub?.icon} {sub?.name ?? q.subject_id} · {q.grade_group}
                     </span>
                     {q.exam_pack ? (
                       <span className="badge badge-orange">
-                        📌 {q.exam_pack}
+                        <Pin size={10} /> {q.exam_pack}
                       </span>
                     ) : null}
                   </div>
-                  <div style={{ display: "flex", gap: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                     <button
                       type="button"
-                      className="btn btn-sm btn-ghost"
-                      style={{ padding: "4px 8px" }}
+                      className={`toggle toggle-sm ${q.enabled ? "on" : ""}`}
+                      aria-label={q.enabled ? "Ẩn câu hỏi" : "Hiện câu hỏi"}
+                      title={q.enabled ? "Đang hiện trên TV" : "Đang ẩn"}
                       onClick={() => {
                         void api.updateQuestion(q.id, { enabled: !q.enabled }).then(onRefresh);
                       }}
-                    >
-                      {q.enabled ? "Bật" : "Tắt"}
-                    </button>
+                    />
                     <button
                       type="button"
-                      className="btn btn-sm btn-danger-soft"
-                      style={{ padding: "4px 8px" }}
+                      className="btn-icon danger"
+                      style={{ width: 26, height: 26 }}
+                      aria-label="Xóa câu hỏi"
                       onClick={() => {
                         void api.deleteQuestion(q.id).then(() => {
                           showAlert("Đã xóa câu hỏi.", { type: "info" });
@@ -428,7 +445,7 @@ export function BankTab({
                         });
                       }}
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={12} />
                     </button>
                   </div>
                 </div>
@@ -437,14 +454,26 @@ export function BankTab({
                     <img src={q.image_url} alt="Minh họa câu hỏi" className="question-thumb" />
                   </div>
                 ) : null}
-                <div style={{ fontSize: "0.86rem", fontWeight: 800, marginBottom: 4 }}>{q.prompt}</div>
-                <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "var(--pipo-green)" }}>
-                  ✓ Đáp án đúng: {q.options[q.answer_index]}
+                <div style={{ fontSize: "0.82rem", fontWeight: 800, color: "var(--text-strong)", marginBottom: 4, lineHeight: 1.35 }}>
+                  {q.prompt}
+                </div>
+                <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#166534" }}>
+                  ✓ {q.options[q.answer_index]}
                 </div>
               </div>
             );
           })
         )}
+        {questions.length > 0 && questions.length < total ? (
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            disabled={listLoading}
+            onClick={() => void loadQuestions(questions.length, PAGE_SIZE)}
+          >
+            {listLoading ? "Đang tải..." : `Xem thêm (còn ${total - questions.length} câu)`}
+          </button>
+        ) : null}
       </div>
 
       {/* Add Subject Modal */}
@@ -498,7 +527,6 @@ export function BankTab({
           <span style={{ fontSize: "0.82rem", fontWeight: 700 }}>Hỗ trợ đọc TTS câu hỏi</span>
           <button type="button" className={`toggle ${subTts ? "on" : ""}`} onClick={() => setSubTts((v) => !v)} />
         </div>
-        <p className="onboard-hint">Môn học mới sẽ tự động xuất hiện ở thanh tỉ trọng % trong tab Hồ sơ.</p>
       </Modal>
 
       {/* Add Question Modal */}
@@ -607,7 +635,7 @@ export function BankTab({
               {aiLoading ? "Đang sinh..." : "Xem trước"}
             </button>
             <button type="button" className="btn btn-sm btn-green" disabled={aiLoading} onClick={() => void handleAiGenerate(true)}>
-              Sinh & Lưu kho
+              Sinh &amp; Lưu kho
             </button>
           </>
         }
@@ -635,8 +663,18 @@ export function BankTab({
           </div>
         </div>
         <div>
-          <label className="field-label">Số lượng câu (1–30)</label>
-          <input type="number" min={1} max={30} className="pipo-input" value={aiCount} onChange={(e) => setAiCount(Number(e.target.value) || 5)} />
+          <label className="field-label" htmlFor="ai-gen-count">
+            Số lượng câu (1–30)
+          </label>
+          <NumberInput
+            id="ai-gen-count"
+            min={1}
+            max={30}
+            fallback={5}
+            className="pipo-input"
+            value={aiCount}
+            onChange={setAiCount}
+          />
         </div>
         <div>
           <label className="field-label">Yêu cầu sinh đề (Prompt)</label>
@@ -672,29 +710,18 @@ export function BankTab({
             </select>
           </div>
         </div>
-        <p className="onboard-hint">Quản lý API Key (Gemini / OpenAI / Claude) ở tab Hệ thống. Đề lưu xong sẽ chạy 100% offline.</p>
         {aiUsage ? (
-          <div
-            style={{
-              background: "#F0F9FF",
-              border: "1px solid #BAE6FD",
-              color: "#0369A1",
-              borderRadius: 12,
-              padding: "7px 10px",
-              fontSize: "0.73rem",
-              fontWeight: 700,
-            }}
-          >
-            {aiUsage.model} • {aiUsage.input_tokens}/{aiUsage.output_tokens} tokens
+          <div className="tip-box" style={{ marginTop: 0 }}>
+            {aiUsage.model} · {aiUsage.input_tokens}/{aiUsage.output_tokens} tokens
             {aiUsage.cost_usd !== null && aiUsage.cost_usd !== undefined
-              ? ` • ~$${aiUsage.cost_usd.toFixed(4)} (~${(aiUsage.cost_vnd ?? 0).toLocaleString("vi-VN")}đ)`
+              ? ` · ~$${aiUsage.cost_usd.toFixed(4)} (~${(aiUsage.cost_vnd ?? 0).toLocaleString("vi-VN")}đ)`
               : ""}
           </div>
         ) : null}
         {aiPreview.map((item, idx) => (
           <div key={idx} className="list-item">
-            <div style={{ fontSize: "0.8rem", fontWeight: 800 }}>{item.prompt}</div>
-            <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "var(--pipo-green)" }}>
+            <div style={{ fontSize: "0.79rem", fontWeight: 800 }}>{item.prompt}</div>
+            <div style={{ fontSize: "0.73rem", fontWeight: 700, color: "#166534" }}>
               ✓ {item.options[item.answer_index]}
             </div>
           </div>

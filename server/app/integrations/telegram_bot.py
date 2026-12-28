@@ -148,7 +148,7 @@ class TelegramBotWorker:
         if "callback_query" in upd:
             cb = upd["callback_query"]
             chat_id = str(cb.get("message", {}).get("chat", {}).get("id", ""))
-            if allowed_chats and chat_id not in allowed_chats:
+            if chat_id not in allowed_chats:
                 return
             data = str(cb.get("data", ""))
             if data.startswith("ot:"):
@@ -181,7 +181,8 @@ class TelegramBotWorker:
         if not msg:
             return
         chat_id = str(msg.get("chat", {}).get("id", ""))
-        if allowed_chats and chat_id not in allowed_chats:
+        # An empty allow-list means nobody is allowed, not everybody.
+        if chat_id not in allowed_chats:
             return
         text = str(msg.get("text", "")).strip()
         if not text.startswith("/"):
