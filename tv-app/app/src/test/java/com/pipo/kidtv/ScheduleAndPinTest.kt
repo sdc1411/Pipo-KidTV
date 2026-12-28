@@ -1,0 +1,75 @@
+package com.pipo.kidtv
+
+import com.pipo.kidtv.data.BlockedSchedule
+import com.pipo.kidtv.data.PinVerifier
+import com.pipo.kidtv.data.TvAppRule
+import com.pipo.kidtv.data.TvProfile
+import com.pipo.kidtv.guard.ScheduleEvaluator
+import com.pipo.kidtv.guard.TvTtsSpeaker
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+
+class ScheduleAndPinTest {
+    @Test
+    fun testOvernightBlockedSchedule() {
+        val bed = BlockedSchedule(
+            id = "bed1",
+            label = "Giờ ngủ",
+            startHhmm = "21:00",
+            endHhmm = "07:00",
+            daysMask = 1, // Monday only
+            enabled = true
+        )
+        assertTrue(ScheduleEvaluator.isInSchedule(22, 30, dayOfWeekMon0 = 0, bed))
+        assertTrue(ScheduleEvaluator.isInSchedule(6, 15, dayOfWeekMon0 = 1, bed)) // Tuesday early morning
+        assertFalse(ScheduleEvaluator.isInSchedule(7, 0, dayOfWeekMon0 = 1, bed))
+        assertFalse(ScheduleEvaluator.isInSchedule(14, 0, dayOfWeekMon0 = 0, bed))
+    }
+
+    @Test
+    fun testSmartBlacklistAppBlocking() {
+        val profile = TvProfile(
+            id = "na", name = "Bé Na", grade = "Lớp 4", gradeGroup = "Lớp 3–5",
+            avatar = "👧", colorHex = "#E41E66", bgSoftHex = "#FCE7F3",
+            stars = 0, streak = 0, unlockMode = "session", questionsToUnlock = 5,
+            sessionDurationMin = 30, wrongPenaltyExtraQ = 1, wrongLockSec = 2,
+            weekdayLimitMin = 60, weekendLimitMin = 120, maxOvertimePerDay = 2,
+            allowEarnByQuiz = true, childPinEnabled = false, childPin = "",
+            todayUsedMin = 0, todayLimitMin = 60, todayRemainingMin = 60,
+            blockedSchedules = emptyList(),
+            apps = listOf(
+                TvAppRule("com.android.vending", "CH Play", isSystemLocked = false, allowed = false),
+                TvAppRule("com.google.android.youtube.tv", "YouTube", isSystemLocked = false, allowed = true)
+            )
+        )
+        assertTrue(ScheduleEvaluator.isPackageBlocked("com.android.settings", profile, adultMode = false))
+        assertTrue(ScheduleEvaluator.isPackageBlocked("com.android.vending", profile, adultMode = false))
+        assertFalse(ScheduleEvaluator.isPackageBlocked("com.google.android.youtube.tv", profile, adultMode = false))
+        assertFalse(ScheduleEvaluator.isPackageBlocked("com.android.settings", profile, adultMode = true))
+    }
+
+    @Test
+    fun testOfflinePbkdf2PinVerifier() {
+        val salt = "0123456789abcdef"
+        val iterations = 1000
+        val spec = PBEKeySpec("5678".toCharArray(), salt.toByteArray(Charsets.UTF_8), iterations, 256)
+        val digestHex = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(spec).encoded.joinToString("") { "%02x".format(it) }
+        val stored = "pbkdf2_sha256\$$iterations\$$salt\$$digestHex"
+
+        assertTrue(PinVerifier.verifyPbkdf2Sha256("5678", stored))
+        assertFalse(PinVerifier.verifyPbkdf2Sha256("1234", stored))
+    }
+
+    @Test
+    fun testVietnameseMathTtsFormatting() {
+        val spoken = TvTtsSpeaker.formatVietnameseForTts("(24 + 16) × 3 − 18 = ?")
+        assertEquals("(24 cộng 16) nhân 3 trừ 18 bằng", spoken)
+        val sq = TvTtsSpeaker.formatVietnameseForTts("5² − 3² = ?")
+        assertEquals("5 bình phương trừ 3 bình phương bằng", sq)
+    }
+}

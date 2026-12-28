@@ -1,0 +1,426 @@
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, status
+from pydantic import BaseModel, Field
+
+from app.quiz.engine import compute_daily_limit_min, get_or_create_daily_usage
+from app.quiz.grades import normalize_grade, sanitize_quiz_grades
+from app.security import ParentDep
+from app.services import grant_bonus_minutes
+from app.timeutil import now_iso, parse_hhmm, today_str
+
+router = APIRouter(prefix="/api/profiles", tags=["profiles"], dependencies=[ParentDep])
+
+
+class ProfileCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    grade: str = Field(default="Lớp 1", min_length=1, max_length=40)
+    grade_group: str | None = None
+    quiz_grades: list[str] | None = None
+    avatar: str = "🧒"
+    color: str = "#48B158"
+    bg_soft: str = "#DCFCE7"
+    unlock_mode: str = "session"
+    require_quiz_to_unlock: bool = True
+    questions_to_unlock: int = Field(default=5, ge=1, le=20)
+    session_duration_min: int = Field(default=30, ge=5, le=240)
+    weekday_limit_min: int = Field(default=60, ge=10, le=600)
+    weekend_limit_min: int = Field(default=120, ge=10, le=720)
+
+
+class ProfilePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    grade: str | None = None
+    grade_group: str | None = None
+    quiz_grades: list[str] | None = None
+    avatar: str | None = None
+    color: str | None = None
+    bg_soft: str | None = None
+    unlock_mode: str | None = None
+    require_quiz_to_unlock: bool | None = None
+    questions_to_unlock: int | None = Field(default=None, ge=1, le=20)
+    session_duration_min: int | None = Field(default=None, ge=5, le=240)
+    wrong_penalty_extra_q: int | None = Field(default=None, ge=0, le=5)
+    wrong_lock_sec: int | None = Field(default=None, ge=0, le=15)
+    weekday_limit_min: int | None = Field(default=None, ge=10, le=600)
+    weekend_limit_min: int | None = Field(default=None, ge=10, le=720)
+    max_overtime_per_day: int | None = Field(default=None, ge=0, le=20)
+    allow_earn_by_quiz: bool | None = None
+    child_pin_enabled: bool | None = None
+    child_pin: str | None = Field(default=None, max_length=6)
+    notify_on_unlock: bool | None = None
+    star_reward_target: int | None = Field(default=None, ge=10, le=500)
+    star_reward_min: int | None = Field(default=None, ge=5, le=120)
+    subject_weights: dict[str, int] | None = None
+    pinned_exam_packs: list[str] | None = None
+
+
+class ScheduleCreate(BaseModel):
+    label: str = Field(min_length=1, max_length=80)
+    start_hhmm: str
+    end_hhmm: str
+    days_mask: int = Field(default=127, ge=1, le=127)
+    enabled: bool = True
+
+
+class SchedulePatch(BaseModel):
+    label: str | None = None
+    start_hhmm: str | None = None
+    end_hhmm: str | None = None
+    days_mask: int | None = Field(default=None, ge=1, le=127)
+    enabled: bool | None = None
+
+
+class AppRuleUpdate(BaseModel):
+    allowed: bool
+
+
+def _infer_grade_group(grade: str) -> str:
+    return normalize_grade(grade)
+
+
+async def serialize_profile(db: Any, row: dict[str, Any]) -> dict[str, Any]:
+    schedules = await db.fetch_all(
+        "SELECT * FROM blocked_schedules WHERE child_id = ? ORDER BY start_hhmm",
+        (row["id"],),
+    )
+    apps = await db.fetch_all(
+        """
+        SELECT a.package_name, a.label, a.is_system_locked, a.last_seen_at,
+               COALESCE(r.allowed, CASE WHEN a.is_system_locked = 1 THEN 0 ELSE 1 END) AS allowed
+        FROM tv_apps a
+        LEFT JOIN child_app_rules r
+            ON r.package_name = a.package_name AND r.child_id = ?
+        ORDER BY a.is_system_locked DESC, a.label ASC
+        """,
+        (row["id"],),
+    )
+    today = today_str(db.settings.timezone)
+    usage = await get_or_create_daily_usage(db, row["id"], today)
+    daily_limit_min = compute_daily_limit_min(row, usage, db.settings.timezone)
+    used_min = int(usage["used_seconds"]) // 60
+
+    primary_grade = normalize_grade(row.get("grade_group") or row.get("grade"))
+    try:
+        raw_qg = json.loads(row.get("quiz_grades_json") or "[]")
+    except json.JSONDecodeError:
+        raw_qg = []
+    quiz_grades = sanitize_quiz_grades(raw_qg if isinstance(raw_qg, list) else None, primary_grade)
+    try:
+        raw_pinned = json.loads(row.get("pinned_exam_packs_json") or "[]")
+    except json.JSONDecodeError:
+        raw_pinned = []
+    pinned_exam_packs = [str(p).strip() for p in raw_pinned if str(p).strip()] if isinstance(raw_pinned, list) else []
+
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "grade": row["grade"],
+        "grade_group": primary_grade,
+        "quiz_grades": quiz_grades,
+        "avatar": row["avatar"],
+        "color": row["color"],
+        "bg_soft": row["bg_soft"],
+        "stars": int(row["stars"]),
+        "streak": int(row["streak"]),
+        "last_active_date": row["last_active_date"],
+        "unlock_mode": row["unlock_mode"],
+        "require_quiz_to_unlock": bool(row.get("require_quiz_to_unlock", 1)),
+        "questions_to_unlock": int(row["questions_to_unlock"]),
+        "session_duration_min": int(row["session_duration_min"]),
+        "wrong_penalty_extra_q": int(row["wrong_penalty_extra_q"]),
+        "wrong_lock_sec": int(row["wrong_lock_sec"]),
+        "weekday_limit_min": int(row["weekday_limit_min"]),
+        "weekend_limit_min": int(row["weekend_limit_min"]),
+        "max_overtime_per_day": int(row["max_overtime_per_day"]),
+        "allow_earn_by_quiz": bool(row["allow_earn_by_quiz"]),
+        "child_pin_enabled": bool(row["child_pin_enabled"]),
+        "child_pin": row["child_pin"] or "",
+        "notify_on_unlock": bool(row["notify_on_unlock"]),
+        "star_reward_target": int(row["star_reward_target"]),
+        "star_reward_min": int(row["star_reward_min"]),
+        "subject_weights": json.loads(row["subject_weights_json"] or "{}"),
+        "pinned_exam_packs": pinned_exam_packs,
+        "today_used_seconds": int(usage["used_seconds"]),
+        "today_used_min": used_min,
+        "today_limit_min": daily_limit_min,
+        "today_remaining_min": max(0, daily_limit_min - used_min),
+        "today_bonus_min": int(usage["bonus_minutes_granted"]),
+        "today_overtime_requests": int(usage["overtime_requests_count"]),
+        "session_expires_at": usage.get("session_expires_at"),
+        "blocked_schedules": [
+            {
+                "id": s["id"],
+                "child_id": s["child_id"],
+                "label": s["label"],
+                "start_hhmm": s["start_hhmm"],
+                "end_hhmm": s["end_hhmm"],
+                "days_mask": int(s["days_mask"]),
+                "enabled": bool(s["enabled"]),
+            }
+            for s in schedules
+        ],
+        "apps": [
+            {
+                "package_name": a["package_name"],
+                "label": a["label"],
+                "is_system_locked": bool(a["is_system_locked"]),
+                "allowed": False if a["is_system_locked"] else bool(a["allowed"]),
+                "last_seen_at": a["last_seen_at"],
+            }
+            for a in apps
+        ],
+    }
+
+
+async def _notify_config_changed(request: Request) -> None:
+    await request.app.state.hub.broadcast_to_tv("config_updated", {"scope": "profiles"})
+    await request.app.state.hub.broadcast_to_parents("config_updated", {"scope": "profiles"})
+
+
+@router.get("")
+async def list_profiles(request: Request) -> dict:
+    db = request.app.state.db
+    rows = await db.fetch_all(
+        "SELECT * FROM child_profiles WHERE archived = 0 ORDER BY sort_order, created_at"
+    )
+    items = [await serialize_profile(db, r) for r in rows]
+    return {"profiles": items}
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_profile(body: ProfileCreate, request: Request) -> dict:
+    db = request.app.state.db
+    if body.unlock_mode not in ("session", "daily"):
+        raise HTTPException(status_code=400, detail="unlock_mode phải là 'session' hoặc 'daily'.")
+    pid = f"kid_{uuid.uuid4().hex[:8]}"
+    gg = normalize_grade(body.grade_group or body.grade)
+    qg = sanitize_quiz_grades(body.quiz_grades, gg)
+    subjects = await db.fetch_all("SELECT id FROM subjects")
+    weights = {s["id"]: (50 if s["id"] in ("math", "eng") else 0) for s in subjects}
+    ts = now_iso(db.settings.timezone)
+
+    await db.conn.execute(
+        """
+        INSERT INTO child_profiles (
+            id, name, grade, grade_group, quiz_grades_json, avatar, color, bg_soft,
+            unlock_mode, require_quiz_to_unlock, questions_to_unlock, session_duration_min,
+            weekday_limit_min, weekend_limit_min, subject_weights_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            pid,
+            body.name.strip(),
+            gg,
+            gg,
+            json.dumps(qg, ensure_ascii=False),
+            body.avatar,
+            body.color,
+            body.bg_soft,
+            body.unlock_mode,
+            1 if body.require_quiz_to_unlock else 0,
+            body.questions_to_unlock,
+            body.session_duration_min,
+            body.weekday_limit_min,
+            body.weekend_limit_min,
+            json.dumps(weights),
+            ts,
+        ),
+    )
+    apps = await db.fetch_all("SELECT package_name, is_system_locked FROM tv_apps")
+    for app_row in apps:
+        await db.conn.execute(
+            "INSERT OR IGNORE INTO child_app_rules (child_id, package_name, allowed) VALUES (?, ?, ?)",
+            (pid, app_row["package_name"], 0 if app_row["is_system_locked"] else 1),
+        )
+    await db.conn.commit()
+    await _notify_config_changed(request)
+    row = await db.fetch_one("SELECT * FROM child_profiles WHERE id = ?", (pid,))
+    assert row is not None
+    return await serialize_profile(db, row)
+
+
+@router.patch("/{profile_id}")
+async def update_profile(profile_id: str, body: ProfilePatch, request: Request) -> dict:
+    db = request.app.state.db
+    existing = await db.fetch_one(
+        "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,)
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
+
+    updates: dict[str, Any] = {}
+    data = body.model_dump(exclude_unset=True)
+    if "unlock_mode" in data and data["unlock_mode"] not in ("session", "daily"):
+        raise HTTPException(status_code=400, detail="unlock_mode phải là 'session' hoặc 'daily'.")
+    if "subject_weights" in data and data["subject_weights"] is not None:
+        updates["subject_weights_json"] = json.dumps(
+            {str(k): max(0, int(v)) for k, v in data.pop("subject_weights").items()}
+        )
+    if "pinned_exam_packs" in data and data["pinned_exam_packs"] is not None:
+        cleaned_pins = list(
+            dict.fromkeys(str(p).strip() for p in data.pop("pinned_exam_packs") if str(p).strip())
+        )
+        updates["pinned_exam_packs_json"] = json.dumps(cleaned_pins, ensure_ascii=False)
+    if "grade" in data and data["grade"] is not None:
+        exact_g = normalize_grade(data["grade"])
+        data["grade"] = exact_g
+        data["grade_group"] = exact_g
+    elif "grade_group" in data and data["grade_group"] is not None:
+        exact_g = normalize_grade(data["grade_group"])
+        data["grade_group"] = exact_g
+    if "quiz_grades" in data and data["quiz_grades"] is not None:
+        primary_g = data.get("grade_group") or normalize_grade(existing["grade_group"] or existing["grade"])
+        updates["quiz_grades_json"] = json.dumps(
+            sanitize_quiz_grades(data.pop("quiz_grades"), primary_g),
+            ensure_ascii=False,
+        )
+    elif "grade_group" in data and data["grade_group"] is not None:
+        try:
+            cur_qg = json.loads(existing.get("quiz_grades_json") or "[]")
+        except json.JSONDecodeError:
+            cur_qg = []
+        merged = sanitize_quiz_grades([*cur_qg, data["grade_group"]], data["grade_group"])
+        updates["quiz_grades_json"] = json.dumps(merged, ensure_ascii=False)
+    bool_fields = {"require_quiz_to_unlock", "allow_earn_by_quiz", "child_pin_enabled", "notify_on_unlock"}
+    for k, v in data.items():
+        if k in bool_fields:
+            updates[k] = 1 if v else 0
+        else:
+            updates[k] = v
+
+    if updates:
+        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        params = (*updates.values(), profile_id)
+        await db.execute(f"UPDATE child_profiles SET {set_clause} WHERE id = ?", params)
+        await _notify_config_changed(request)
+
+    row = await db.fetch_one("SELECT * FROM child_profiles WHERE id = ?", (profile_id,))
+    assert row is not None
+    return await serialize_profile(db, row)
+
+
+@router.delete("/{profile_id}")
+async def delete_profile(profile_id: str, request: Request) -> dict:
+    db = request.app.state.db
+    cnt = await db.fetch_one("SELECT COUNT(*) AS c FROM child_profiles WHERE archived = 0")
+    if cnt and int(cnt["c"]) <= 1:
+        raise HTTPException(status_code=400, detail="Cần giữ lại ít nhất 1 hồ sơ bé.")
+    await db.execute("UPDATE child_profiles SET archived = 1 WHERE id = ?", (profile_id,))
+    await _notify_config_changed(request)
+    return {"ok": True}
+
+
+@router.post("/{profile_id}/schedules", status_code=status.HTTP_201_CREATED)
+async def add_schedule(profile_id: str, body: ScheduleCreate, request: Request) -> dict:
+    db = request.app.state.db
+    exists = await db.fetch_one("SELECT id FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,))
+    if not exists:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
+    try:
+        parse_hhmm(body.start_hhmm)
+        parse_hhmm(body.end_hhmm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    sid = f"bs_{uuid.uuid4().hex[:10]}"
+    await db.execute(
+        """
+        INSERT INTO blocked_schedules (id, child_id, label, start_hhmm, end_hhmm, days_mask, enabled)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (sid, profile_id, body.label.strip(), body.start_hhmm, body.end_hhmm, body.days_mask, 1 if body.enabled else 0),
+    )
+    await _notify_config_changed(request)
+    return {
+        "id": sid,
+        "child_id": profile_id,
+        "label": body.label.strip(),
+        "start_hhmm": body.start_hhmm,
+        "end_hhmm": body.end_hhmm,
+        "days_mask": body.days_mask,
+        "enabled": body.enabled,
+    }
+
+
+@router.patch("/schedules/{schedule_id}")
+async def update_schedule(schedule_id: str, body: SchedulePatch, request: Request) -> dict:
+    db = request.app.state.db
+    existing = await db.fetch_one("SELECT * FROM blocked_schedules WHERE id = ?", (schedule_id,))
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy khung giờ cấm.")
+    data = body.model_dump(exclude_unset=True)
+    for tfield in ("start_hhmm", "end_hhmm"):
+        if tfield in data and data[tfield] is not None:
+            try:
+                parse_hhmm(data[tfield])
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if "enabled" in data:
+        data["enabled"] = 1 if data["enabled"] else 0
+    if data:
+        set_clause = ", ".join(f"{k} = ?" for k in data)
+        await db.execute(f"UPDATE blocked_schedules SET {set_clause} WHERE id = ?", (*data.values(), schedule_id))
+        await _notify_config_changed(request)
+    row = await db.fetch_one("SELECT * FROM blocked_schedules WHERE id = ?", (schedule_id,))
+    assert row is not None
+    row["enabled"] = bool(row["enabled"])
+    return row
+
+
+@router.delete("/schedules/{schedule_id}")
+async def delete_schedule(schedule_id: str, request: Request) -> dict:
+    await request.app.state.db.execute("DELETE FROM blocked_schedules WHERE id = ?", (schedule_id,))
+    await _notify_config_changed(request)
+    return {"ok": True}
+
+
+@router.put("/{profile_id}/apps/{package_name}")
+async def update_app_rule(
+    profile_id: str, package_name: str, body: AppRuleUpdate, request: Request
+) -> dict:
+    db = request.app.state.db
+    app_row = await db.fetch_one("SELECT * FROM tv_apps WHERE package_name = ?", (package_name,))
+    if not app_row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy ứng dụng trên TV.")
+    if app_row["is_system_locked"] and body.allowed:
+        raise HTTPException(
+            status_code=400,
+            detail="Ứng dụng hệ thống này được khóa bảo vệ bắt buộc.",
+        )
+    await db.execute(
+        """
+        INSERT INTO child_app_rules (child_id, package_name, allowed)
+        VALUES (?, ?, ?)
+        ON CONFLICT(child_id, package_name) DO UPDATE SET allowed = excluded.allowed
+        """,
+        (profile_id, package_name, 1 if body.allowed else 0),
+    )
+    await _notify_config_changed(request)
+    return {"child_id": profile_id, "package_name": package_name, "allowed": body.allowed}
+
+
+@router.post("/{profile_id}/redeem-stars")
+async def redeem_stars(profile_id: str, request: Request) -> dict:
+    db = request.app.state.db
+    profile = await db.fetch_one(
+        "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,)
+    )
+    if not profile:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
+    target = int(profile["star_reward_target"])
+    reward_min = int(profile["star_reward_min"])
+    if int(profile["stars"]) < target:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Bé cần ít nhất {target} sao để đổi +{reward_min} phút thưởng.",
+        )
+    new_stars = int(profile["stars"]) - target
+    await db.execute("UPDATE child_profiles SET stars = ? WHERE id = ?", (new_stars, profile_id))
+    bonus = await grant_bonus_minutes(request.app.state, profile_id, reward_min)
+    await _notify_config_changed(request)
+    return {"ok": True, "remaining_stars": new_stars, **bonus}

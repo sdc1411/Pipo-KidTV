@@ -1,0 +1,167 @@
+CREATE TABLE IF NOT EXISTS system_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS child_profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    grade TEXT NOT NULL,
+    grade_group TEXT NOT NULL,
+    quiz_grades_json TEXT NOT NULL DEFAULT '[]',
+    avatar TEXT NOT NULL DEFAULT '👧',
+    color TEXT NOT NULL DEFAULT '#E41E66',
+    bg_soft TEXT NOT NULL DEFAULT '#FCE7F3',
+    stars INTEGER NOT NULL DEFAULT 0,
+    streak INTEGER NOT NULL DEFAULT 0,
+    last_active_date TEXT,
+    unlock_mode TEXT NOT NULL DEFAULT 'session',
+    require_quiz_to_unlock INTEGER NOT NULL DEFAULT 1,
+    questions_to_unlock INTEGER NOT NULL DEFAULT 5,
+    session_duration_min INTEGER NOT NULL DEFAULT 30,
+    wrong_penalty_extra_q INTEGER NOT NULL DEFAULT 1,
+    wrong_lock_sec INTEGER NOT NULL DEFAULT 2,
+    weekday_limit_min INTEGER NOT NULL DEFAULT 60,
+    weekend_limit_min INTEGER NOT NULL DEFAULT 120,
+    max_overtime_per_day INTEGER NOT NULL DEFAULT 2,
+    allow_earn_by_quiz INTEGER NOT NULL DEFAULT 1,
+    child_pin_enabled INTEGER NOT NULL DEFAULT 0,
+    child_pin TEXT NOT NULL DEFAULT '',
+    notify_on_unlock INTEGER NOT NULL DEFAULT 1,
+    star_reward_target INTEGER NOT NULL DEFAULT 50,
+    star_reward_min INTEGER NOT NULL DEFAULT 15,
+    subject_weights_json TEXT NOT NULL DEFAULT '{}',
+    pinned_exam_packs_json TEXT NOT NULL DEFAULT '[]',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS blocked_schedules (
+    id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    start_hhmm TEXT NOT NULL,
+    end_hhmm TEXT NOT NULL,
+    days_mask INTEGER NOT NULL DEFAULT 127,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS tv_apps (
+    package_name TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    is_system_locked INTEGER NOT NULL DEFAULT 0,
+    last_seen_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS child_app_rules (
+    child_id TEXT NOT NULL,
+    package_name TEXT NOT NULL,
+    allowed INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (child_id, package_name),
+    FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE,
+    FOREIGN KEY (package_name) REFERENCES tv_apps(package_name) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS subjects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT '📘',
+    color TEXT NOT NULL DEFAULT '#E41E66',
+    bg TEXT NOT NULL DEFAULT '#FCE7F3',
+    tts_enabled INTEGER NOT NULL DEFAULT 0,
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    has_generator INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS questions (
+    id TEXT PRIMARY KEY,
+    subject_id TEXT NOT NULL,
+    grade_group TEXT NOT NULL,
+    topic TEXT NOT NULL DEFAULT 'Tổng hợp',
+    prompt TEXT NOT NULL,
+    options_json TEXT NOT NULL,
+    answer_index INTEGER NOT NULL,
+    explain TEXT NOT NULL DEFAULT '',
+    tts_text TEXT,
+    image_url TEXT,
+    exam_pack TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'manual',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS daily_usage (
+    date_str TEXT NOT NULL,
+    child_id TEXT NOT NULL,
+    used_seconds INTEGER NOT NULL DEFAULT 0,
+    sessions_unlocked INTEGER NOT NULL DEFAULT 0,
+    overtime_requests_count INTEGER NOT NULL DEFAULT 0,
+    bonus_minutes_granted INTEGER NOT NULL DEFAULT 0,
+    session_expires_at TEXT,
+    PRIMARY KEY (date_str, child_id),
+    FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS overtime_requests (
+    id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    requested_minutes INTEGER NOT NULL,
+    approved_minutes INTEGER,
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    decided_by TEXT,
+    created_at TEXT NOT NULL,
+    decided_at TEXT,
+    FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS tv_messages (
+    id TEXT PRIMARY KEY,
+    sender TEXT NOT NULL DEFAULT 'Bố Mẹ',
+    text TEXT NOT NULL,
+    display_type TEXT NOT NULL DEFAULT 'banner',
+    tts INTEGER NOT NULL DEFAULT 0,
+    duration_sec INTEGER NOT NULL DEFAULT 20,
+    status TEXT NOT NULL DEFAULT 'sent',
+    acked_by TEXT,
+    created_at TEXT NOT NULL,
+    acked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS message_templates (
+    id TEXT PRIMARY KEY,
+    emoji TEXT NOT NULL DEFAULT '💬',
+    text TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS quiz_attempts (
+    id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    topic TEXT NOT NULL DEFAULT '',
+    question_id TEXT NOT NULL,
+    is_correct INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id TEXT PRIMARY KEY,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_questions_subject_grade ON questions(subject_id, grade_group, enabled);
+CREATE INDEX IF NOT EXISTS idx_quiz_attempts_child_created ON quiz_attempts(child_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_overtime_status ON overtime_requests(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_daily_usage_date ON daily_usage(date_str);

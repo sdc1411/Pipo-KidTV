@@ -1,0 +1,323 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import App from "../App";
+import { Modal } from "../components/Modal";
+
+const mockProfile = {
+  id: "na",
+  name: "Bé Na",
+  grade: "Lớp 4",
+  grade_group: "Lớp 4",
+  quiz_grades: ["Lớp 4"],
+  avatar: "👧",
+  color: "#E41E66",
+  bg_soft: "#FCE7F3",
+  stars: 60,
+  streak: 5,
+  last_active_date: "2026-12-28",
+  unlock_mode: "session",
+  require_quiz_to_unlock: true,
+  questions_to_unlock: 5,
+  session_duration_min: 30,
+  wrong_penalty_extra_q: 1,
+  wrong_lock_sec: 2,
+  weekday_limit_min: 60,
+  weekend_limit_min: 120,
+  max_overtime_per_day: 2,
+  allow_earn_by_quiz: true,
+  child_pin_enabled: false,
+  child_pin: "",
+  notify_on_unlock: true,
+  star_reward_target: 50,
+  star_reward_min: 15,
+  subject_weights: { math: 50, eng: 50 },
+  pinned_exam_packs: [],
+  today_used_seconds: 900,
+  today_used_min: 15,
+  today_limit_min: 60,
+  today_remaining_min: 45,
+  today_bonus_min: 0,
+  today_overtime_requests: 1,
+  session_expires_at: null,
+  blocked_schedules: [],
+  apps: [
+    {
+      package_name: "com.android.settings",
+      label: "Cài đặt hệ thống",
+      is_system_locked: true,
+      allowed: false,
+      last_seen_at: "2026-12-28T10:00:00",
+    },
+  ],
+};
+
+function setupFetchMock(authenticated: boolean) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const json = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(data), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    if (url.includes("/api/auth/status")) return json({ authenticated });
+    if (url.includes("/api/control/live")) {
+      return json({
+        online: true,
+        mode: "watch",
+        active_child_id: "na",
+        active_child_name: "Bé Na",
+        active_app_package: "com.google.android.youtube.tv",
+        active_app_label: "YouTube",
+        session_remaining_sec: 1200,
+        adult_mode: false,
+        adult_expires_at: null,
+        apk_version: "1.0.0",
+        last_heartbeat_at: "2026-12-28T10:00:00",
+      });
+    }
+    if (url.includes("/api/profiles")) return json({ profiles: [mockProfile] });
+    if (url.includes("/api/overtime?status=pending")) {
+      return json({
+        requests: [
+          {
+            id: "ot_1",
+            child_id: "na",
+            child_name: "Bé Na",
+            requested_minutes: 10,
+            approved_minutes: null,
+            reason: "Xem nốt tập phim",
+            status: "pending",
+            created_at: "2026-12-28T16:28:00",
+          },
+        ],
+      });
+    }
+    if (url.includes("/api/overtime/ot_1/decide") && init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      return json({
+        id: "ot_1",
+        child_id: "na",
+        child_name: "Bé Na",
+        requested_minutes: 10,
+        approved_minutes: body.approved_minutes ?? 10,
+        status: body.decision === "approve" ? "approved" : "denied",
+        reason: "Xem nốt tập phim",
+        created_at: "2026-12-28T16:28:00",
+      });
+    }
+    if (url.includes("/api/messages/templates")) return json({ templates: [] });
+    if (url.includes("/api/messages")) return json({ messages: [] });
+    if (url.includes("/api/subjects")) {
+      return json({
+        subjects: [
+          {
+            id: "math",
+            name: "Toán",
+            icon: "📐",
+            color: "#E41E66",
+            bg: "#FCE7F3",
+            tts_enabled: false,
+            is_builtin: true,
+            has_generator: true,
+            question_count: 5,
+            sort_order: 0,
+          },
+        ],
+      });
+    }
+    if (url.includes("/api/questions/exam-packs")) return json({ exam_packs: [] });
+    if (url.includes("/api/questions/smart-import/analyze") && init?.method === "POST") {
+      return json({
+        mode: "tools",
+        source_type: "text",
+        detected_grade: "Lớp 3",
+        detected_subject_name: "Tin học",
+        matched_subject_id: null,
+        suggested_exam_pack: "Ôn HK1 Tin học 3",
+        resolved_grade: "Lớp 3",
+        page_count: null,
+        pages_processed: [],
+        needs_multimodal: false,
+        extracted_images: {},
+        warnings: [],
+        questions: [
+          {
+            subject_id: "",
+            grade_group: "Lớp 3",
+            topic: "Ôn thi",
+            prompt: "Thiết bị nào dùng để gõ văn bản?",
+            options: ["Bàn phím", "Loa", "Màn hình", "Chuột"],
+            answer_index: 0,
+            explain: "Bàn phím dùng để nhập chữ và số.",
+            tts_text: null,
+            image_url: null,
+            needs_image: false,
+            needs_answer_review: true,
+            confidence: "low",
+          },
+        ],
+      });
+    }
+    if (url.includes("/api/questions/smart-import/commit") && init?.method === "POST") {
+      return json(
+        {
+          ok: true,
+          saved_count: 1,
+          subject_id: "sub_tin_hoc",
+          exam_pack: "Ôn HK1 Tin học 3",
+          pinned: true,
+        },
+        201,
+      );
+    }
+    if (url.includes("/api/questions")) return json({ questions: [] });
+    if (url.includes("/api/analytics/summary")) {
+      return json({
+        days: 7,
+        profiles: [{ id: "na", name: "Bé Na", grade: "Lớp 4", color: "#E41E66", stars: 60, streak: 5 }],
+        daily_series: [
+          { date: "2026-12-22", by_child: { na: 40 } },
+          { date: "2026-12-23", by_child: { na: 30 } },
+          { date: "2026-12-24", by_child: { na: 50 } },
+          { date: "2026-12-25", by_child: { na: 60 } },
+          { date: "2026-12-26", by_child: { na: 45 } },
+          { date: "2026-12-27", by_child: { na: 90 } },
+          { date: "2026-12-28", by_child: { na: 15 } },
+        ],
+        total_attempts: 10,
+        total_correct: 8,
+        accuracy_pct: 80,
+        by_subject: [],
+        weakest_topics: [{ subject_id: "math", topic: "Tìm x", wrong: 2, total: 5 }],
+      });
+    }
+    if (url.includes("/api/system/settings")) {
+      return json({
+        warn1_min: 5,
+        warn2_min: 1,
+        show_mini_timer: true,
+        tts_warning: true,
+        sfx_enabled: true,
+        tts_read_questions: true,
+        standby_sec: 60,
+        hdmi_cec_enabled: true,
+        adult_auto_lock: "120",
+        telegram_enabled: false,
+        telegram_token_set: false,
+        telegram_token_masked: "",
+        telegram_chat_ids: "",
+        web_push_enabled: false,
+        web_push_subscribers: 0,
+        ai_provider: "gemini",
+        ai_model: "gemini-2.0-flash",
+        ai_api_key_set: false,
+        ai_api_key_masked: "",
+        tv_apk_version_code: 1,
+        tv_apk_version_name: "1.0.0",
+        tv_device_ip: "192.168.1.65",
+      });
+    }
+    return json({});
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("PIPO KidTV Parent Web PWA", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows LoginScreen when unauthenticated", async () => {
+    setupFetchMock(false);
+    render(<App />);
+    expect(await screen.findByLabelText("Mật khẩu quản trị")).toBeInTheDocument();
+  });
+
+  it("supports custom approved minutes on overtime requests and tab navigation", async () => {
+    const fetchMock = setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect((await screen.findAllByText(/Bé Na/)).length).toBeGreaterThanOrEqual(1);
+    expect(await screen.findByText(/\+10 phút/)).toBeInTheDocument();
+
+    const customInput = screen.getByLabelText("Hoặc duyệt số phút tùy chỉnh:");
+    await user.clear(customInput);
+    await user.type(customInput, "5");
+    await user.click(screen.getByRole("button", { name: /^Duyệt$/ }));
+
+    await waitFor(() => {
+      const decideCall = fetchMock.mock.calls.find((c) =>
+        String(c[0]).includes("/api/overtime/ot_1/decide"),
+      );
+      expect(decideCall).toBeTruthy();
+      expect(JSON.parse(String(decideCall?.[1]?.body))).toEqual({
+        decision: "approve",
+        approved_minutes: 5,
+      });
+    });
+
+    // Navigate across tabs
+    await user.click(screen.getByRole("button", { name: /Nhắn TV/ }));
+    expect(await screen.findByText("Gửi thông báo lên màn hình TV")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Hồ sơ/ }));
+    expect(await screen.findByText("1. Thông tin & Bảo mật hồ sơ")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Bài tập/ }));
+    expect(await screen.findByText("Thêm môn mới")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Hệ thống/ }));
+    expect(await screen.findByText("Báo cáo 7 ngày qua")).toBeInTheDocument();
+  });
+
+  it("keeps Modal open when clicking overlay backdrop (Modal Safety)", async () => {
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Modal open title="Kiểm tra an toàn" onClose={onClose}>
+        <div>Nội dung đang nhập</div>
+      </Modal>,
+    );
+    await user.click(screen.getByRole("dialog"));
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Đóng" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports 2-step Smart Exam Import flow and pinning", async () => {
+    const fetchMock = setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /Bài tập/ }));
+    await user.click(await screen.findByRole("button", { name: /Import đề thi/ }));
+
+    expect(await screen.findByText("Import đề thi thông minh (Tools + AI)")).toBeInTheDocument();
+    const textarea = screen.getByPlaceholderText(/Câu 1: 1 \+ 1/);
+    await user.type(textarea, "Câu 1: Thiết bị nào dùng để gõ? A. Bàn phím B. Loa C. Màn hình D. Chuột");
+    await user.click(screen.getByRole("button", { name: /Bé Na/ }));
+    await user.click(screen.getByRole("button", { name: /Phân tích đề thi/ }));
+
+    expect(await screen.findByText("Duyệt câu hỏi trước khi lưu")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Thiết bị nào dùng để gõ văn bản?")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Lưu 1 câu vào kho/ }));
+
+    await waitFor(() => {
+      const commitCall = fetchMock.mock.calls.find((c) =>
+        String(c[0]).includes("/api/questions/smart-import/commit"),
+      );
+      expect(commitCall).toBeTruthy();
+      const body = JSON.parse(String(commitCall?.[1]?.body));
+      expect(body.exam_pack).toBe("Ôn HK1 Tin học 3");
+      expect(body.assign_child_ids).toEqual(["na"]);
+      expect(body.pin_exam_pack).toBe(true);
+      expect(body.new_subject?.name).toBe("Tin học");
+    });
+  });
+});

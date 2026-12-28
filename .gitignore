@@ -1,0 +1,34 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# SQLite & local runtime data
+*.db
+*.db-wal
+*.db-shm
+server/data/
+server/releases/
+server/static/parent/
+.env
+
+# Node / Web PWA
+node_modules/
+parent-web/dist/
+
+# Android / Gradle
+tv-app/.gradle/
+tv-app/.kotlin/
+tv-app/build/
+tv-app/app/build/
+tv-app/local.properties
+tv-app/keystore.properties
+*.jks
+*.keystore
+
+# Misc
+.DS_Store
+Thumbs.db

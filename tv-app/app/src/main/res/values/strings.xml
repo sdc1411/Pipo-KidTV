@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PIPO KidTV</string>
+    <string name="accessibility_label">PIPO KidTV Bảo vệ TV</string>
+    <string name="accessibility_description">Giữ màn hình khóa học tập PIPO KidTV, chặn các ứng dụng bố mẹ không cho phép và đưa TV về chế độ chờ khi hết giờ.</string>
+</resources>

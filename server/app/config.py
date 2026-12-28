@@ -1,0 +1,32 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="PIPO_KIDTV_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    db_path: Path = Path("./data/pipo_kidtv.db")
+    media_dir: Path = Path("./data/question-media")
+    static_dir: Path = Path("./static/parent")
+    apk_dir: Path = Path("./releases")
+    secret_key: str = ""
+    initial_admin_password: str = "pipokidtv123"
+    initial_parent_pin: str = "1234"
+    tv_token: str = ""
+    lan_host: str = "192.168.1.22"
+    http_port: int = 8091
+    https_port: int = 8444
+    timezone: str = "Asia/Ho_Chi_Minh"
+    enable_background_workers: bool = True
+    session_max_age_sec: int = 30 * 24 * 3600
+    tv_apk_version_code: int = 6
+    tv_apk_version_name: str = "1.0.5"
+    tv_device_ip: str = "192.168.1.65"

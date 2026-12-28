@@ -1,0 +1,349 @@
+from __future__ import annotations
+
+import json
+import secrets
+from pathlib import Path
+from typing import Any
+
+import aiosqlite
+
+from app.config import Settings
+from app.quiz.grades import normalize_grade
+from app.quiz.seed_bank import SEED_QUESTIONS
+from app.security import hash_secret
+from app.timeutil import now_iso
+
+SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+
+DEFAULT_TV_APPS: list[tuple[str, str, int, int]] = [
+    # (package_name, label, is_system_locked, default_allowed)
+    ("com.android.settings", "Cài đặt hệ thống", 1, 0),
+    ("com.google.android.packageinstaller", "Cài đặt gói APK", 1, 0),
+    ("com.android.vending", "CH Play", 0, 0),
+    ("com.google.android.youtube.tv", "YouTube", 0, 1),
+    ("com.fptplay.activity", "FPT Play", 0, 1),
+    ("com.pipo.karaoke.tv", "PipoKaraoke", 0, 1),
+]
+
+DEFAULT_MESSAGE_TEMPLATES: list[tuple[str, str, str, int]] = [
+    ("tpl_eat", "🍚", "Đi ăn cơm thôi các con ơi!", 0),
+    ("tpl_bath", "🚿", "Tắt TV đi tắm nhé!", 1),
+    ("tpl_study", "📚", "Đến giờ làm bài tập rồi!", 2),
+    ("tpl_sleep", "🌙", "Chuẩn bị đi ngủ thôi!", 3),
+]
+
+DEFAULT_SUBJECTS: list[tuple[str, str, str, str, str, int, int, int, int]] = [
+    # (id, name, icon, color, bg, tts_enabled, is_builtin, has_generator, sort_order)
+    ("math", "Toán", "📐", "#E41E66", "#FCE7F3", 0, 1, 1, 0),
+    ("eng", "Tiếng Anh", "🔤", "#0284C7", "#E0F2FE", 1, 1, 0, 1),
+    ("geo", "Địa lý", "🌍", "#48B158", "#DCFCE7", 0, 0, 0, 2),
+    ("hist", "Lịch sử", "🏛️", "#F97316", "#FFEDD5", 0, 0, 0, 3),
+]
+
+
+class Database:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.db_path = settings.db_path
+        self._conn: aiosqlite.Connection | None = None
+
+    @property
+    def conn(self) -> aiosqlite.Connection:
+        if self._conn is None:
+            raise RuntimeError("Database has not been initialized.")
+        return self._conn
+
+    async def connect(self) -> None:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = await aiosqlite.connect(self.db_path)
+        self._conn.row_factory = aiosqlite.Row
+        await self._conn.execute("PRAGMA journal_mode=WAL")
+        await self._conn.execute("PRAGMA foreign_keys=ON")
+        await self._conn.execute("PRAGMA busy_timeout=5000")
+        await self.init_db()
+
+    async def close(self) -> None:
+        if self._conn is not None:
+            await self._conn.close()
+            self._conn = None
+
+    async def fetch_one(self, sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
+        async with self.conn.execute(sql, params) as cur:
+            row = await cur.fetchone()
+            return dict(row) if row is not None else None
+
+    async def fetch_all(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        async with self.conn.execute(sql, params) as cur:
+            rows = await cur.fetchall()
+            return [dict(r) for r in rows]
+
+    async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+        await self.conn.execute(sql, params)
+        await self.conn.commit()
+
+    async def get_setting(self, key: str, default: str = "") -> str:
+        row = await self.fetch_one("SELECT value FROM system_settings WHERE key = ?", (key,))
+        return row["value"] if row is not None else default
+
+    async def set_setting(self, key: str, value: str) -> None:
+        ts = now_iso(self.settings.timezone)
+        await self.conn.execute(
+            """
+            INSERT INTO system_settings (key, value, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (key, str(value), ts),
+        )
+        await self.conn.commit()
+
+    async def get_all_settings(self) -> dict[str, str]:
+        rows = await self.fetch_all("SELECT key, value FROM system_settings")
+        return {r["key"]: r["value"] for r in rows}
+
+    async def init_db(self) -> None:
+        schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
+        await self.conn.executescript(schema_sql)
+        await self.conn.commit()
+        await self._migrate_columns()
+        await self._seed_defaults()
+
+    async def _migrate_columns(self) -> None:
+        cols = await self.fetch_all("PRAGMA table_info(child_profiles)")
+        col_names = {c["name"] for c in cols}
+        if "require_quiz_to_unlock" not in col_names:
+            await self.conn.execute(
+                "ALTER TABLE child_profiles ADD COLUMN require_quiz_to_unlock INTEGER NOT NULL DEFAULT 1"
+            )
+            await self.conn.commit()
+        if "quiz_grades_json" not in col_names:
+            await self.conn.execute(
+                "ALTER TABLE child_profiles ADD COLUMN quiz_grades_json TEXT NOT NULL DEFAULT '[]'"
+            )
+            await self.conn.commit()
+        if "pinned_exam_packs_json" not in col_names:
+            await self.conn.execute(
+                "ALTER TABLE child_profiles ADD COLUMN pinned_exam_packs_json TEXT NOT NULL DEFAULT '[]'"
+            )
+            await self.conn.commit()
+
+        q_cols = await self.fetch_all("PRAGMA table_info(questions)")
+        q_col_names = {c["name"] for c in q_cols}
+        if "image_url" not in q_col_names:
+            await self.conn.execute("ALTER TABLE questions ADD COLUMN image_url TEXT")
+            await self.conn.commit()
+        if "exam_pack" not in q_col_names:
+            await self.conn.execute(
+                "ALTER TABLE questions ADD COLUMN exam_pack TEXT NOT NULL DEFAULT ''"
+            )
+            await self.conn.commit()
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_questions_exam_pack ON questions(exam_pack, enabled)"
+        )
+        await self.conn.commit()
+
+        # Normalize existing profiles from legacy ranges (e.g. 'Lớp 3–5') to exact grades 1..9
+        profiles = await self.fetch_all("SELECT id, grade, grade_group, quiz_grades_json FROM child_profiles")
+        for p in profiles:
+            exact = normalize_grade(p["grade"])
+            cur_qg_raw = p.get("quiz_grades_json") or "[]"
+            try:
+                cur_qg = json.loads(cur_qg_raw)
+            except json.JSONDecodeError:
+                cur_qg = []
+            if not isinstance(cur_qg, list) or not cur_qg or p["grade_group"] != exact:
+                next_qg = [exact] if not cur_qg else list(dict.fromkeys(normalize_grade(g, exact) for g in cur_qg))
+                await self.conn.execute(
+                    "UPDATE child_profiles SET grade_group = ?, quiz_grades_json = ? WHERE id = ?",
+                    (exact, json.dumps(next_qg, ensure_ascii=False), p["id"]),
+                )
+
+        # Normalize any legacy manual questions and refresh seed questions if still using 'Lớp 3–5'
+        await self.conn.execute(
+            "UPDATE questions SET grade_group = 'Lớp 4' WHERE grade_group = 'Lớp 3–5' AND source != 'seed'"
+        )
+        old_seed = await self.fetch_one("SELECT COUNT(*) AS c FROM questions WHERE source = 'seed' AND grade_group = 'Lớp 3–5'")
+        if old_seed and int(old_seed["c"]) > 0:
+            await self.conn.execute("DELETE FROM questions WHERE source = 'seed'")
+        await self.conn.commit()
+
+    async def _seed_defaults(self) -> None:
+        ts = now_iso(self.settings.timezone)
+
+        # Ensure system settings defaults
+        defaults: dict[str, str] = {
+            "secret_key": self.settings.secret_key or secrets.token_urlsafe(32),
+            "tv_token": self.settings.tv_token or secrets.token_urlsafe(24),
+            "admin_password_hash": hash_secret(self.settings.initial_admin_password),
+            "parent_pin_hash": hash_secret(self.settings.initial_parent_pin),
+            "warn1_min": "5",
+            "warn2_min": "1",
+            "show_mini_timer": "true",
+            "tts_warning": "true",
+            "sfx_enabled": "true",
+            "tts_read_questions": "true",
+            "standby_sec": "60",
+            "hdmi_cec_enabled": "true",
+            "adult_auto_lock": "120",
+            "telegram_enabled": "false",
+            "telegram_token": "",
+            "telegram_chat_ids": "",
+            "web_push_enabled": "false",
+            "ai_provider": "gemini",
+            "ai_model": "gemini-2.0-flash",
+            "ai_api_key": "",
+            "tv_apk_version_code": str(self.settings.tv_apk_version_code),
+            "tv_apk_version_name": self.settings.tv_apk_version_name,
+            "tv_device_ip": self.settings.tv_device_ip,
+        }
+        for k, v in defaults.items():
+            await self.conn.execute(
+                "INSERT OR IGNORE INTO system_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                (k, v, ts),
+            )
+
+        # If env explicitly overrides tv_token / secret_key, keep in sync
+        if self.settings.tv_token:
+            await self.conn.execute(
+                "UPDATE system_settings SET value = ?, updated_at = ? WHERE key = 'tv_token'",
+                (self.settings.tv_token, ts),
+            )
+        if self.settings.secret_key:
+            await self.conn.execute(
+                "UPDATE system_settings SET value = ?, updated_at = ? WHERE key = 'secret_key'",
+                (self.settings.secret_key, ts),
+            )
+
+        # Seed subjects if empty
+        sub_count = await self.fetch_one("SELECT COUNT(*) AS cnt FROM subjects")
+        if sub_count and sub_count["cnt"] == 0:
+            for sid, name, icon, color, bg, tts, builtin, gen, order in DEFAULT_SUBJECTS:
+                await self.conn.execute(
+                    """
+                    INSERT INTO subjects
+                    (id, name, icon, color, bg, tts_enabled, is_builtin, has_generator, sort_order, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (sid, name, icon, color, bg, tts, builtin, gen, order, ts),
+                )
+
+        # Seed default child profiles if empty
+        prof_count = await self.fetch_one("SELECT COUNT(*) AS cnt FROM child_profiles")
+        if prof_count and prof_count["cnt"] == 0:
+            na_weights = json.dumps({"math": 40, "eng": 40, "geo": 20, "hist": 0})
+            minh_weights = json.dumps({"math": 35, "eng": 35, "geo": 15, "hist": 15})
+            await self.conn.execute(
+                """
+                INSERT INTO child_profiles (
+                    id, name, grade, grade_group, quiz_grades_json, avatar, color, bg_soft,
+                    stars, streak, unlock_mode, questions_to_unlock, session_duration_min,
+                    wrong_penalty_extra_q, wrong_lock_sec, weekday_limit_min, weekend_limit_min,
+                    max_overtime_per_day, allow_earn_by_quiz, child_pin_enabled, child_pin,
+                    notify_on_unlock, star_reward_target, star_reward_min, subject_weights_json,
+                    sort_order, archived, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "na", "Bé Na", "Lớp 4", "Lớp 4", json.dumps(["Lớp 4"], ensure_ascii=False), "👧", "#E41E66", "#FCE7F3",
+                    0, 0, "session", 5, 30,
+                    1, 2, 60, 120,
+                    2, 1, 0, "",
+                    1, 50, 15, na_weights,
+                    0, 0, ts,
+                ),
+            )
+            await self.conn.execute(
+                """
+                INSERT INTO child_profiles (
+                    id, name, grade, grade_group, quiz_grades_json, avatar, color, bg_soft,
+                    stars, streak, unlock_mode, questions_to_unlock, session_duration_min,
+                    wrong_penalty_extra_q, wrong_lock_sec, weekday_limit_min, weekend_limit_min,
+                    max_overtime_per_day, allow_earn_by_quiz, child_pin_enabled, child_pin,
+                    notify_on_unlock, star_reward_target, star_reward_min, subject_weights_json,
+                    sort_order, archived, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "minh", "Anh Minh", "Lớp 8", "Lớp 8", json.dumps(["Lớp 8"], ensure_ascii=False), "👦", "#0284C7", "#E0F2FE",
+                    0, 0, "daily", 6, 60,
+                    1, 3, 60, 120,
+                    1, 1, 0, "",
+                    1, 60, 20, minh_weights,
+                    1, 0, ts,
+                ),
+            )
+            # Default blocked schedules (days_mask: Mon-Fri=31, All days=127)
+            schedules = [
+                ("bs_na_study", "na", "Giờ học tối", "19:00", "20:30", 31, 1),
+                ("bs_na_bed", "na", "Giờ đi ngủ", "21:00", "07:00", 127, 1),
+                ("bs_minh_study", "minh", "Giờ tự học tối", "19:30", "21:30", 31, 1),
+                ("bs_minh_bed", "minh", "Giờ đi ngủ", "22:00", "06:30", 127, 1),
+            ]
+            for sid, cid, label, start_t, end_t, mask, en in schedules:
+                await self.conn.execute(
+                    """
+                    INSERT INTO blocked_schedules (id, child_id, label, start_hhmm, end_hhmm, days_mask, enabled)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (sid, cid, label, start_t, end_t, mask, en),
+                )
+
+        # Seed TV apps if empty
+        app_count = await self.fetch_one("SELECT COUNT(*) AS cnt FROM tv_apps")
+        if app_count and app_count["cnt"] == 0:
+            for pkg, label, sys_lock, _default_allowed in DEFAULT_TV_APPS:
+                await self.conn.execute(
+                    """
+                    INSERT INTO tv_apps (package_name, label, is_system_locked, last_seen_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (pkg, label, sys_lock, ts),
+                )
+            profiles = await self.fetch_all("SELECT id FROM child_profiles")
+            for p in profiles:
+                for pkg, _label, sys_lock, default_allowed in DEFAULT_TV_APPS:
+                    allowed = 0 if sys_lock else default_allowed
+                    await self.conn.execute(
+                        """
+                        INSERT OR IGNORE INTO child_app_rules (child_id, package_name, allowed)
+                        VALUES (?, ?, ?)
+                        """,
+                        (p["id"], pkg, allowed),
+                    )
+
+        # Seed message templates if empty
+        tpl_count = await self.fetch_one("SELECT COUNT(*) AS cnt FROM message_templates")
+        if tpl_count and tpl_count["cnt"] == 0:
+            for tid, emoji, text, order in DEFAULT_MESSAGE_TEMPLATES:
+                await self.conn.execute(
+                    "INSERT INTO message_templates (id, emoji, text, sort_order) VALUES (?, ?, ?, ?)",
+                    (tid, emoji, text, order),
+                )
+
+        # Seed questions if no seed questions exist
+        q_count = await self.fetch_one("SELECT COUNT(*) AS cnt FROM questions WHERE source = 'seed'")
+        if q_count and q_count["cnt"] == 0:
+            for idx, q in enumerate(SEED_QUESTIONS):
+                await self.conn.execute(
+                    """
+                    INSERT OR IGNORE INTO questions (
+                        id, subject_id, grade_group, topic, prompt, options_json,
+                        answer_index, explain, tts_text, source, enabled, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    """,
+                    (
+                        f"seed_{idx + 1:03d}",
+                        q["subject_id"],
+                        q["grade_group"],
+                        q["topic"],
+                        q["prompt"],
+                        json.dumps(q["options"], ensure_ascii=False),
+                        q["answer_index"],
+                        q["explain"],
+                        q.get("tts_text"),
+                        "seed",
+                        ts,
+                    ),
+                )
+
+        await self.conn.commit()

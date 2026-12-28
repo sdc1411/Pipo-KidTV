@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import hmac
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+from app.security import SESSION_COOKIE_NAME, verify_session_token
+
+router = APIRouter(tags=["websocket"])
+
+
+@router.websocket("/ws/tv")
+async def ws_tv_endpoint(ws: WebSocket) -> None:
+    token = ws.query_params.get("token", "") or ws.headers.get("x-tv-token", "")
+    expected = ws.app.state.tv_token
+    if not token or not hmac.compare_digest(token, expected):
+        await ws.close(code=4401)
+        return
+
+    hub = ws.app.state.hub
+    await hub.connect_tv(ws)
+    try:
+        while True:
+            msg = await ws.receive_json()
+            if msg.get("event") == "ping":
+                await ws.send_json({"event": "pong", "payload": {}})
+            elif msg.get("event") == "state" and isinstance(msg.get("payload"), dict):
+                updated = hub.update_live(**msg["payload"])
+                await hub.broadcast_to_parents("live_update", updated)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        await hub.disconnect_tv(ws)
+
+
+@router.websocket("/ws/parent")
+async def ws_parent_endpoint(ws: WebSocket) -> None:
+    token = ws.cookies.get(SESSION_COOKIE_NAME) or ws.query_params.get("token", "")
+    payload = verify_session_token(token, ws.app.state.secret_key) if token else None
+    if not payload or payload.get("sub") != "parent":
+        await ws.close(code=4401)
+        return
+
+    hub = ws.app.state.hub
+    await hub.connect_parent(ws)
+    try:
+        while True:
+            msg = await ws.receive_json()
+            if msg.get("event") == "ping":
+                await ws.send_json({"event": "pong", "payload": {}})
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        hub.disconnect_parent(ws)

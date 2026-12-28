@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app import __version__
+from app.api.analytics_system import analytics_router, system_router
+from app.api.auth import router as auth_router
+from app.api.control_tv import control_router, tv_router
+from app.api.overtime_messages import messages_router, overtime_router
+from app.api.profiles import router as profiles_router
+from app.api.subjects_questions import questions_router, subjects_router
+from app.api.ws_routes import router as ws_router
+from app.config import Settings
+from app.db.database import Database
+from app.integrations.telegram_bot import TelegramBotWorker
+from app.security import LoginRateLimiter
+from app.ws.hub import RealtimeHub
+
+
+def _get_rss_mb() -> float | None:
+    try:
+        status_path = Path("/proc/self/status")
+        if not status_path.is_file():
+            return None
+        for line in status_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("VmRSS:"):
+                kb = int(line.split()[1])
+                return round(kb / 1024.0, 1)
+    except Exception:
+        return None
+    return None
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    cfg = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        db = Database(cfg)
+        await db.connect()
+        cfg.media_dir.mkdir(parents=True, exist_ok=True)
+
+        app.state.settings = cfg
+        app.state.db = db
+        app.state.secret_key = await db.get_setting("secret_key")
+        app.state.tv_token = await db.get_setting("tv_token")
+        app.state.login_limiter = LoginRateLimiter()
+        app.state.hub = RealtimeHub(timezone=cfg.timezone)
+        app.state.telegram = TelegramBotWorker(app.state)
+
+        if cfg.enable_background_workers:
+            app.state.telegram.start()
+
+        try:
+            yield
+        finally:
+            await app.state.telegram.stop()
+            await db.close()
+
+    app = FastAPI(title="Pipo KidTV Companion Server", version=__version__, lifespan=lifespan)
+
+    @app.get("/health")
+    async def health() -> dict:
+        return {
+            "ok": True,
+            "service": "pipo-kidtv",
+            "version": __version__,
+            "tv_clients": len(app.state.hub.tv_sockets),
+            "parent_clients": len(app.state.hub.parent_sockets),
+            "rss_mb": _get_rss_mb(),
+        }
+
+    app.include_router(auth_router)
+    app.include_router(profiles_router)
+    app.include_router(subjects_router)
+    app.include_router(questions_router)
+    app.include_router(overtime_router)
+    app.include_router(messages_router)
+    app.include_router(control_router)
+    app.include_router(tv_router)
+    app.include_router(analytics_router)
+    app.include_router(system_router)
+    app.include_router(ws_router)
+
+    allowed_media_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+
+    @app.get("/api/media/{filename}")
+    async def serve_question_media(filename: str) -> FileResponse:
+        if not filename or "/" in filename or "\\" in filename or ".." in filename:
+            raise HTTPException(status_code=400, detail="Tên tệp không hợp lệ.")
+        suffix = Path(filename).suffix.lower()
+        if suffix not in allowed_media_exts:
+            raise HTTPException(status_code=400, detail="Định dạng ảnh không được hỗ trợ.")
+        media_root = cfg.media_dir.resolve()
+        candidate = (media_root / filename).resolve()
+        if media_root not in candidate.parents or not candidate.is_file():
+            raise HTTPException(status_code=404, detail="Không tìm thấy hình ảnh.")
+        return FileResponse(
+            candidate,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    # Serve built Parent Web PWA if present
+    static_dir = cfg.static_dir
+    if static_dir.is_dir():
+        assets_dir = static_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+        @app.get("/{full_path:path}")
+        async def serve_spa(full_path: str) -> FileResponse:
+            if full_path.startswith("api/") or full_path.startswith("ws/"):
+                raise HTTPException(status_code=404, detail="Not found")
+            candidate = (static_dir / full_path).resolve()
+            if full_path and candidate.is_file() and static_dir.resolve() in candidate.parents:
+                return FileResponse(candidate)
+            index_file = static_dir / "index.html"
+            if index_file.is_file():
+                return FileResponse(index_file)
+            raise HTTPException(status_code=404, detail="Parent Web PWA chưa được build.")
+
+    return app

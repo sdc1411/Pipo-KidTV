@@ -1,0 +1,40 @@
+[Unit]
+Description=Pipo KidTV Companion Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pipo-kidtv
+Group=pipo-kidtv
+WorkingDirectory=/opt/pipo-kidtv/current
+EnvironmentFile=/etc/pipo-kidtv/server.env
+Environment=PATH=/opt/pipo-kidtv/current/venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/var/lib/pipo-kidtv
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/pipo-kidtv/current/venv/bin/python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 18200 --workers 1 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+
+# Co-existence resource budget alongside phincomm-r1.service and pipo-karaoke.service
+MemoryHigh=256M
+MemoryMax=384M
+CPUWeight=50
+Nice=5
+
+# Sandboxing & hardening
+StateDirectory=pipo-kidtv
+StateDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/pipo-kidtv
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,224 @@
+export interface BlockedSchedule {
+  id: string;
+  child_id: string;
+  label: string;
+  start_hhmm: string;
+  end_hhmm: string;
+  days_mask: number;
+  enabled: boolean;
+}
+
+export interface TvAppRule {
+  package_name: string;
+  label: string;
+  is_system_locked: boolean;
+  allowed: boolean;
+  last_seen_at: string;
+}
+
+export interface ChildProfile {
+  id: string;
+  name: string;
+  grade: string;
+  grade_group: string;
+  quiz_grades: string[];
+  avatar: string;
+  color: string;
+  bg_soft: string;
+  stars: number;
+  streak: number;
+  last_active_date: string | null;
+  unlock_mode: "session" | "daily";
+  require_quiz_to_unlock: boolean;
+  questions_to_unlock: number;
+  session_duration_min: number;
+  wrong_penalty_extra_q: number;
+  wrong_lock_sec: number;
+  weekday_limit_min: number;
+  weekend_limit_min: number;
+  max_overtime_per_day: number;
+  allow_earn_by_quiz: boolean;
+  child_pin_enabled: boolean;
+  child_pin: string;
+  notify_on_unlock: boolean;
+  star_reward_target: number;
+  star_reward_min: number;
+  subject_weights: Record<string, number>;
+  pinned_exam_packs: string[];
+  today_used_seconds: number;
+  today_used_min: number;
+  today_limit_min: number;
+  today_remaining_min: number;
+  today_bonus_min: number;
+  today_overtime_requests: number;
+  session_expires_at: string | null;
+  blocked_schedules: BlockedSchedule[];
+  apps: TvAppRule[];
+}
+
+export interface Subject {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  bg: string;
+  tts_enabled: boolean;
+  is_builtin: boolean;
+  has_generator: boolean;
+  question_count: number;
+  sort_order: number;
+}
+
+export interface Question {
+  id: string;
+  subject_id: string;
+  grade_group: string;
+  topic: string;
+  prompt: string;
+  options: string[];
+  answer_index: number;
+  explain: string;
+  tts_text: string | null;
+  image_url: string | null;
+  exam_pack: string;
+  source: string;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface AiGeneratedQuestion {
+  topic: string;
+  prompt: string;
+  options: string[];
+  answer_index: number;
+  explain: string;
+  tts_text: string | null;
+}
+
+export interface ExamPackSummary {
+  exam_pack: string;
+  subject_id: string;
+  subject_name: string;
+  grade_group: string;
+  question_count: number;
+  image_count: number;
+  created_at: string;
+}
+
+export interface SmartImportDraftQuestion {
+  subject_id: string;
+  grade_group: string;
+  topic: string;
+  prompt: string;
+  options: string[];
+  answer_index: number;
+  explain: string;
+  tts_text: string | null;
+  image_url: string | null;
+  needs_image: boolean;
+  needs_answer_review: boolean;
+  confidence: "high" | "medium" | "low";
+}
+
+export interface SmartImportAnalyzeResponse {
+  mode: "tools" | "ai";
+  source_type: string;
+  detected_grade: string | null;
+  detected_subject_name: string | null;
+  matched_subject_id: string | null;
+  suggested_exam_pack: string;
+  resolved_grade: string;
+  page_count: number | null;
+  pages_processed: number[];
+  needs_multimodal: boolean;
+  extracted_images: Record<string, string>;
+  warnings: string[];
+  questions: SmartImportDraftQuestion[];
+}
+
+export interface OvertimeRequest {
+  id: string;
+  child_id: string;
+  child_name?: string;
+  child_grade?: string;
+  requested_minutes: number;
+  approved_minutes: number | null;
+  reason: string;
+  status: "pending" | "approved" | "denied";
+  decided_by?: string | null;
+  created_at: string;
+  decided_at?: string | null;
+}
+
+export interface TvMessage {
+  id: string;
+  sender: string;
+  text: string;
+  display_type: "banner" | "popup";
+  tts: boolean;
+  duration_sec: number;
+  status: "sent" | "acked";
+  acked_by: string | null;
+  created_at: string;
+  acked_at: string | null;
+}
+
+export interface MessageTemplate {
+  id: string;
+  emoji: string;
+  text: string;
+  sort_order: number;
+}
+
+export interface LiveState {
+  online: boolean;
+  mode: string;
+  active_child_id: string | null;
+  active_child_name: string | null;
+  active_app_package: string | null;
+  active_app_label: string;
+  session_remaining_sec: number;
+  adult_mode: boolean;
+  adult_expires_at: string | null;
+  apk_version: string | null;
+  last_heartbeat_at: string | null;
+  pending_overtime_count?: number;
+}
+
+export interface AnalyticsSummary {
+  days: number;
+  profiles: Array<{ id: string; name: string; grade: string; color: string; stars: number; streak: number }>;
+  daily_series: Array<{ date: string; by_child: Record<string, number> }>;
+  total_attempts: number;
+  total_correct: number;
+  accuracy_pct: number;
+  by_subject: Array<{ subject_id: string; total: number; correct: number; accuracy_pct: number }>;
+  weakest_topics: Array<{ subject_id: string; topic: string; wrong: number; total: number }>;
+}
+
+export interface SystemSettings {
+  warn1_min: number;
+  warn2_min: number;
+  show_mini_timer: boolean;
+  tts_warning: boolean;
+  sfx_enabled: boolean;
+  tts_read_questions: boolean;
+  standby_sec: number;
+  hdmi_cec_enabled: boolean;
+  adult_auto_lock: string;
+  telegram_enabled: boolean;
+  telegram_token_set: boolean;
+  telegram_token_masked: string;
+  telegram_chat_ids: string;
+  web_push_enabled: boolean;
+  web_push_subscribers: number;
+  ai_provider: "gemini" | "openai";
+  ai_model: string;
+  ai_api_key_set: boolean;
+  ai_api_key_masked: string;
+  tv_apk_version_code: number;
+  tv_apk_version_name: string;
+  tv_device_ip: string;
+}
+
+export type TabKey = "live" | "msg" | "profile" | "bank" | "sys";
