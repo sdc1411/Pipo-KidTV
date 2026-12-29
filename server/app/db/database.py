@@ -55,6 +55,7 @@ DEFAULT_SUBJECTS: list[tuple[str, str, str, str, str, int, int, int, int]] = [
     ("eng", "Tiếng Anh", "🔤", "#0284C7", "#E0F2FE", 1, 1, 0, 1),
     ("geo", "Địa lý", "🌍", "#48B158", "#DCFCE7", 0, 0, 0, 2),
     ("hist", "Lịch sử", "🏛️", "#F97316", "#FFEDD5", 0, 0, 0, 3),
+    ("lit", "Văn học", "📖", "#8B5CF6", "#EDE9FE", 0, 0, 0, 4),
 ]
 
 
@@ -309,8 +310,8 @@ class Database:
         # Seed default child profiles if empty
         prof_count = await self.fetch_one("SELECT COUNT(*) AS cnt FROM child_profiles")
         if prof_count and prof_count["cnt"] == 0:
-            na_weights = json.dumps({"math": 40, "eng": 40, "geo": 20, "hist": 0})
-            minh_weights = json.dumps({"math": 35, "eng": 35, "geo": 15, "hist": 15})
+            na_weights = json.dumps({"math": 40, "eng": 40, "geo": 20, "hist": 0, "lit": 0})
+            minh_weights = json.dumps({"math": 30, "eng": 30, "geo": 15, "hist": 15, "lit": 10})
             await self.conn.execute(
                 """
                 INSERT INTO child_profiles (
@@ -399,22 +400,59 @@ class Database:
                     (tid, emoji, text, order),
                 )
 
+        # Add the default Literature subject once to databases created before it existed.
+        # If a family already created their own "Văn học" / "Ngữ văn" subject, reuse it instead of duplicating.
+        loaded_lit = await self.conn.execute(
+            "INSERT OR IGNORE INTO system_settings (key, value, updated_at) VALUES ('seed_subject_lit', 'true', ?)",
+            (ts,),
+        )
+        if loaded_lit.rowcount > 0:
+            existing_lit = await self.fetch_one(
+                "SELECT id FROM subjects WHERE id = 'lit' OR py_lower(trim(name)) IN ('văn học', 'ngữ văn', 'môn văn') LIMIT 1"
+            )
+            if existing_lit is None:
+                await self.conn.execute(
+                    """
+                    INSERT OR IGNORE INTO subjects
+                    (id, name, icon, color, bg, tts_enabled, is_builtin, has_generator, sort_order, created_at)
+                    VALUES ('lit', 'Văn học', '📖', '#8B5CF6', '#EDE9FE', 0, 0, 0, 4, ?)
+                    """,
+                    (ts,),
+                )
+
+        subject_aliases: dict[str, str] = {}
+        lit_by_id = await self.fetch_one("SELECT id FROM subjects WHERE id = 'lit'")
+        if lit_by_id is None:
+            lit_custom = await self.fetch_one(
+                "SELECT id FROM subjects WHERE py_lower(trim(name)) IN ('văn học', 'ngữ văn', 'môn văn') LIMIT 1"
+            )
+            if lit_custom is not None:
+                subject_aliases["lit"] = lit_custom["id"]
+
         # Seed questions if no seed questions exist
         q_count = await self.fetch_one("SELECT COUNT(*) AS cnt FROM questions WHERE source = 'seed'")
         if q_count and q_count["cnt"] == 0:
-            await self._insert_seed_questions("seed", SEED_QUESTIONS, ts)
+            await self._insert_seed_questions("seed", SEED_QUESTIONS, ts, subject_aliases)
         for pack, questions in SEED_PACKS.items():
             loaded = await self.conn.execute(
                 "INSERT OR IGNORE INTO system_settings (key, value, updated_at) VALUES (?, 'true', ?)",
                 (f"seed_pack_{pack}", ts),
             )
             if loaded.rowcount > 0:
-                await self._insert_seed_questions(f"seed_{pack}", questions, ts)
+                await self._insert_seed_questions(f"seed_{pack}", questions, ts, subject_aliases)
 
         await self.conn.commit()
 
-    async def _insert_seed_questions(self, id_prefix: str, questions: list[dict[str, Any]], ts: str) -> None:
+    async def _insert_seed_questions(
+        self,
+        id_prefix: str,
+        questions: list[dict[str, Any]],
+        ts: str,
+        subject_aliases: dict[str, str] | None = None,
+    ) -> None:
+        aliases = subject_aliases or {}
         for idx, q in enumerate(questions):
+            sid = aliases.get(q["subject_id"], q["subject_id"])
             # A family may have removed a subject; its questions would have nowhere to show.
             await self.conn.execute(
                 """
@@ -426,7 +464,7 @@ class Database:
                 """,
                 (
                     f"{id_prefix}_{idx + 1:03d}",
-                    q["subject_id"],
+                    sid,
                     q["grade_group"],
                     q["topic"],
                     q["prompt"],
@@ -435,6 +473,6 @@ class Database:
                     q["explain"],
                     q.get("tts_text"),
                     ts,
-                    q["subject_id"],
+                    sid,
                 ),
             )

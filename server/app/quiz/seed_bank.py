@@ -2,6 +2,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.quiz.seed_packs import (
+    GRADE1_V1,
+    GRADE2_V1,
+    GRADE3_V1,
+    GRADE4_V1,
+    GRADE5_V1,
+    GRADE6_V1,
+    GRADE7_V1,
+    GRADE8_V2,
+    GRADE9_V1,
+)
+
 # Seed question bank organized cleanly by exact grade: "Lớp 1" .. "Lớp 9".
 SEED_QUESTIONS: list[dict[str, Any]] = [
     # ==================== LỚP 1 ====================
@@ -214,4 +226,13 @@ SEED_PACKS: dict[str, list[dict[str, Any]]] = {
         {"subject_id": "geo", "grade_group": "Lớp 8", "topic": "Khí hậu Việt Nam", "prompt": "Lượng mưa trung bình năm ở nước ta khoảng bao nhiêu?", "options": ["1 500 – 2 000 mm", "500 – 800 mm", "5 000 – 6 000 mm", "100 – 300 mm"], "answer_index": 0, "explain": "Khí hậu nhiệt đới ẩm nên lượng mưa lớn, độ ẩm trên 80%."},
         {"subject_id": "geo", "grade_group": "Lớp 8", "topic": "Biển đảo Việt Nam", "prompt": "Lãnh hải Việt Nam rộng bao nhiêu tính từ đường cơ sở?", "options": ["24 hải lí", "50 hải lí", "12 hải lí", "200 hải lí"], "answer_index": 2, "explain": "Lãnh hải rộng 12 hải lí; vùng đặc quyền kinh tế rộng 200 hải lí."},
     ],
+    "grade8_v2": GRADE8_V2,
+    "grade9_v1": GRADE9_V1,
+    "grade3_v1": GRADE3_V1,
+    "grade4_v1": GRADE4_V1,
+    "grade1_v1": GRADE1_V1,
+    "grade2_v1": GRADE2_V1,
+    "grade5_v1": GRADE5_V1,
+    "grade6_v1": GRADE6_V1,
+    "grade7_v1": GRADE7_V1,
 }
