@@ -56,7 +56,29 @@ DEFAULT_SUBJECTS: list[tuple[str, str, str, str, str, int, int, int, int]] = [
     ("geo", "Địa lý", "🌍", "#48B158", "#DCFCE7", 0, 0, 0, 2),
     ("hist", "Lịch sử", "🏛️", "#F97316", "#FFEDD5", 0, 0, 0, 3),
     ("lit", "Văn học", "📖", "#8B5CF6", "#EDE9FE", 0, 0, 0, 4),
+    ("sci", "Khoa học tự nhiên", "🔬", "#0D9488", "#CCFBF1", 0, 0, 0, 5),
+    ("phys", "Vật lý", "⚡", "#2563EB", "#DBEAFE", 0, 0, 0, 6),
+    ("chem", "Hóa học", "🧪", "#059669", "#D1FAE5", 0, 0, 0, 7),
+    ("bio", "Sinh học", "🧬", "#16A34A", "#DCFCE7", 0, 0, 0, 8),
+    ("cs", "Tin học", "💻", "#4F46E5", "#E0E7FF", 0, 0, 0, 9),
+    ("tech", "Công nghệ", "⚙️", "#D97706", "#FEF3C7", 0, 0, 0, 10),
+    ("ai", "Trí tuệ nhân tạo", "🤖", "#7C3AED", "#EDE9FE", 0, 0, 0, 11),
+    ("music", "Âm nhạc", "🎵", "#EC4899", "#FCE7F3", 0, 0, 0, 12),
+    ("life", "Kỹ năng sống", "🌱", "#65A30D", "#ECFCCB", 0, 0, 0, 13),
 ]
+
+SUBJECT_NAME_ALIASES: dict[str, tuple[str, ...]] = {
+    "lit": ("văn học", "ngữ văn", "môn văn"),
+    "sci": ("khoa học tự nhiên", "khtn"),
+    "phys": ("vật lý", "vật lí", "môn lý", "môn lí"),
+    "chem": ("hóa học", "hoá học", "môn hóa", "môn hoá"),
+    "bio": ("sinh học", "môn sinh"),
+    "cs": ("tin học", "môn tin"),
+    "tech": ("công nghệ", "môn công nghệ"),
+    "ai": ("trí tuệ nhân tạo", "trí tuệ nhân tạo (ai)", "trí tuệ nhân tạo ai", "ai"),
+    "music": ("âm nhạc", "môn âm nhạc"),
+    "life": ("kỹ năng sống", "kĩ năng sống"),
+}
 
 
 class Database:
@@ -400,34 +422,41 @@ class Database:
                     (tid, emoji, text, order),
                 )
 
-        # Add the default Literature subject once to databases created before it existed.
-        # If a family already created their own "Văn học" / "Ngữ văn" subject, reuse it instead of duplicating.
-        loaded_lit = await self.conn.execute(
-            "INSERT OR IGNORE INTO system_settings (key, value, updated_at) VALUES ('seed_subject_lit', 'true', ?)",
-            (ts,),
-        )
-        if loaded_lit.rowcount > 0:
-            existing_lit = await self.fetch_one(
-                "SELECT id FROM subjects WHERE id = 'lit' OR py_lower(trim(name)) IN ('văn học', 'ngữ văn', 'môn văn') LIMIT 1"
-            )
-            if existing_lit is None:
-                await self.conn.execute(
-                    """
-                    INSERT OR IGNORE INTO subjects
-                    (id, name, icon, color, bg, tts_enabled, is_builtin, has_generator, sort_order, created_at)
-                    VALUES ('lit', 'Văn học', '📖', '#8B5CF6', '#EDE9FE', 0, 0, 0, 4, ?)
-                    """,
-                    (ts,),
-                )
-
+        # Add newly bundled default subjects once to databases created before they existed.
+        # If a family already created a matching custom subject (e.g. "Ngữ văn", "Tin học", "Công nghệ"),
+        # reuse it instead of creating a duplicate.
         subject_aliases: dict[str, str] = {}
-        lit_by_id = await self.fetch_one("SELECT id FROM subjects WHERE id = 'lit'")
-        if lit_by_id is None:
-            lit_custom = await self.fetch_one(
-                "SELECT id FROM subjects WHERE py_lower(trim(name)) IN ('văn học', 'ngữ văn', 'môn văn') LIMIT 1"
+        for sid, name, icon, color, bg, tts, builtin, gen, order in DEFAULT_SUBJECTS:
+            aliases = SUBJECT_NAME_ALIASES.get(sid)
+            if not aliases:
+                continue
+            placeholders = ", ".join("?" for _ in aliases)
+            loaded_sub = await self.conn.execute(
+                "INSERT OR IGNORE INTO system_settings (key, value, updated_at) VALUES (?, 'true', ?)",
+                (f"seed_subject_{sid}", ts),
             )
-            if lit_custom is not None:
-                subject_aliases["lit"] = lit_custom["id"]
+            if loaded_sub.rowcount > 0:
+                existing_sub = await self.fetch_one(
+                    f"SELECT id FROM subjects WHERE id = ? OR py_lower(trim(name)) IN ({placeholders}) LIMIT 1",
+                    (sid, *aliases),
+                )
+                if existing_sub is None:
+                    await self.conn.execute(
+                        """
+                        INSERT OR IGNORE INTO subjects
+                        (id, name, icon, color, bg, tts_enabled, is_builtin, has_generator, sort_order, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (sid, name, icon, color, bg, tts, builtin, gen, order, ts),
+                    )
+            by_id = await self.fetch_one("SELECT id FROM subjects WHERE id = ?", (sid,))
+            if by_id is None:
+                custom = await self.fetch_one(
+                    f"SELECT id FROM subjects WHERE py_lower(trim(name)) IN ({placeholders}) LIMIT 1",
+                    aliases,
+                )
+                if custom is not None:
+                    subject_aliases[sid] = custom["id"]
 
         # Seed questions if no seed questions exist
         q_count = await self.fetch_one("SELECT COUNT(*) AS cnt FROM questions WHERE source = 'seed'")

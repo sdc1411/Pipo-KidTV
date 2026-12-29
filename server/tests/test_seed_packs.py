@@ -303,3 +303,126 @@ def test_existing_custom_literature_subject_is_reused(tmp_path: Path) -> None:
         return ([r["id"] for r in lit_rows], int(custom_cnt["c"]) if custom_cnt else 0, int(lit_cnt["c"]) if lit_cnt else 0)
 
     assert asyncio.run(scenario()) == (["sub_ngu_van_custom"], 450, 0)
+
+
+def test_stem_and_extra_packs_are_well_formed() -> None:
+    stem_counts = {"sci": 50, "phys": 50, "chem": 50, "bio": 50, "cs": 50, "tech": 50, "ai": 50, "music": 50}
+    extra_counts = {"tech": 50, "ai": 50, "music": 50, "life": 50}
+    specs = (
+        ("grade8_stem_v1", "Lớp 8", stem_counts),
+        ("grade9_stem_v1", "Lớp 9", stem_counts),
+        ("grade3_extra_v1", "Lớp 3", extra_counts),
+        ("grade4_extra_v1", "Lớp 4", extra_counts),
+        ("grade5_extra_v1", "Lớp 5", extra_counts),
+    )
+    for pack_name, expected_grade, expected_counts in specs:
+        pack = SEED_PACKS[pack_name]
+        assert Counter(q["subject_id"] for q in pack) == expected_counts
+        for sid in expected_counts:
+            dist = Counter(q["answer_index"] for q in pack if q["subject_id"] == sid)
+            assert dict(sorted(dist.items())) == {0: 13, 1: 13, 2: 12, 3: 12}, (
+                f"Unbalanced answers in {pack_name}/{sid}: {dist}"
+            )
+        for q in pack:
+            assert q["grade_group"] == expected_grade
+            assert q["topic"].strip() and q["explain"].strip()
+            opts = [o.strip().lower() for o in q["options"]]
+            assert len(opts) == 4 and len(set(opts)) == 4, f"Bad options in {pack_name}: {q['prompt']}"
+            assert q["answer_index"] in range(4)
+            assert "tts_text" not in q
+
+
+def test_new_subjects_and_stem_extra_packs_reach_existing_db_once(tmp_path: Path) -> None:
+    new_sids = ("sci", "phys", "chem", "bio", "cs", "tech", "ai", "music", "life")
+    new_packs = ("grade8_stem_v1", "grade9_stem_v1", "grade3_extra_v1", "grade4_extra_v1", "grade5_extra_v1")
+
+    async def scenario() -> tuple[list[tuple[int, tuple[int, ...]]], bool]:
+        settings = _make_settings(tmp_path)
+
+        async def restart(*statements: str) -> tuple[int, tuple[int, ...]]:
+            db = Database(settings)
+            await db.connect()
+            for sql in statements:
+                await db.execute(sql)
+            sid_placeholders = ", ".join(f"'{s}'" for s in new_sids)
+            sub_row = await db.fetch_one(f"SELECT COUNT(*) AS c FROM subjects WHERE id IN ({sid_placeholders})")
+            counts = []
+            for p in new_packs:
+                row = await db.fetch_one(f"SELECT COUNT(*) AS c FROM questions WHERE id LIKE 'seed_{p}_%'")
+                counts.append(int(row["c"]) if row else -1)
+            await db.close()
+            return (int(sub_row["c"]) if sub_row else -1, tuple(counts))
+
+        sid_list = ", ".join(f"'{s}'" for s in new_sids)
+        key_list = ", ".join([*(f"'seed_subject_{s}'" for s in new_sids), *(f"'seed_pack_{p}'" for p in new_packs)])
+        reset_sql = [
+            *(f"DELETE FROM questions WHERE id LIKE 'seed_{p}_%'" for p in new_packs),
+            f"DELETE FROM subjects WHERE id IN ({sid_list})",
+            f"DELETE FROM system_settings WHERE key IN ({key_list})",
+        ]
+        delete_one_sql = [f"DELETE FROM questions WHERE id = 'seed_{p}_001'" for p in new_packs]
+        states = [
+            await restart(),
+            await restart(*reset_sql),
+            await restart(),
+            await restart(*delete_one_sql),
+            await restart(),
+        ]
+        await restart("DELETE FROM subjects WHERE id = 'music'")
+        after_music_delete = await restart()
+        return states, after_music_delete[0] == len(new_sids)
+
+    states, music_still_present = asyncio.run(scenario())
+    assert states == [
+        (9, (400, 400, 200, 200, 200)),
+        (0, (0, 0, 0, 0, 0)),
+        (9, (400, 400, 200, 200, 200)),
+        (9, (399, 399, 199, 199, 199)),
+        (9, (399, 399, 199, 199, 199)),
+    ]
+    assert music_still_present is False
+
+
+def test_existing_custom_cs_and_tech_subjects_are_reused(tmp_path: Path) -> None:
+    target_packs = ("grade8_stem_v1", "grade9_stem_v1", "grade3_extra_v1", "grade4_extra_v1", "grade5_extra_v1")
+
+    async def scenario() -> tuple[list[str], list[str], int, int, int, int]:
+        settings = _make_settings(tmp_path)
+        db = Database(settings)
+        await db.connect()
+        for pack in target_packs:
+            await db.execute(f"DELETE FROM questions WHERE id LIKE 'seed_{pack}_%'")
+        await db.execute("DELETE FROM subjects WHERE id IN ('cs', 'tech')")
+        keys = ", ".join(["'seed_subject_cs'", "'seed_subject_tech'", *(f"'seed_pack_{p}'" for p in target_packs)])
+        await db.execute(f"DELETE FROM system_settings WHERE key IN ({keys})")
+        await db.execute(
+            """
+            INSERT INTO subjects (id, name, icon, color, bg, tts_enabled, is_builtin, has_generator, sort_order, created_at)
+            VALUES
+              ('sub_tin_h_c_72758a', 'Tin học', '💻', '#4F46E5', '#E0E7FF', 0, 0, 0, 10, '2026-01-01T00:00:00+07:00'),
+              ('sub_c_ng_ngh_6332fb', 'Công nghệ', '⚙️', '#D97706', '#FEF3C7', 0, 0, 0, 11, '2026-01-01T00:00:00+07:00')
+            """
+        )
+        await db.close()
+
+        db = Database(settings)
+        await db.connect()
+        cs_rows = await db.fetch_all("SELECT id FROM subjects WHERE id = 'cs' OR py_lower(trim(name)) IN ('tin học', 'môn tin')")
+        tech_rows = await db.fetch_all(
+            "SELECT id FROM subjects WHERE id = 'tech' OR py_lower(trim(name)) IN ('công nghệ', 'môn công nghệ')"
+        )
+        custom_cs = await db.fetch_one("SELECT COUNT(*) AS c FROM questions WHERE subject_id = 'sub_tin_h_c_72758a'")
+        custom_tech = await db.fetch_one("SELECT COUNT(*) AS c FROM questions WHERE subject_id = 'sub_c_ng_ngh_6332fb'")
+        default_cs = await db.fetch_one("SELECT COUNT(*) AS c FROM questions WHERE subject_id = 'cs'")
+        default_tech = await db.fetch_one("SELECT COUNT(*) AS c FROM questions WHERE subject_id = 'tech'")
+        await db.close()
+        return (
+            [r["id"] for r in cs_rows],
+            [r["id"] for r in tech_rows],
+            int(custom_cs["c"]) if custom_cs else 0,
+            int(custom_tech["c"]) if custom_tech else 0,
+            int(default_cs["c"]) if default_cs else 0,
+            int(default_tech["c"]) if default_tech else 0,
+        )
+
+    assert asyncio.run(scenario()) == (["sub_tin_h_c_72758a"], ["sub_c_ng_ngh_6332fb"], 100, 250, 0, 0)

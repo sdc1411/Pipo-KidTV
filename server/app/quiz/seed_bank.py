@@ -5,12 +5,17 @@ from typing import Any
 from app.quiz.seed_packs import (
     GRADE1_V1,
     GRADE2_V1,
+    GRADE3_EXTRA_V1,
     GRADE3_V1,
+    GRADE4_EXTRA_V1,
     GRADE4_V1,
+    GRADE5_EXTRA_V1,
     GRADE5_V1,
     GRADE6_V1,
     GRADE7_V1,
+    GRADE8_STEM_V1,
     GRADE8_V2,
+    GRADE9_STEM_V1,
     GRADE9_V1,
 )
 
@@ -235,4 +240,9 @@ SEED_PACKS: dict[str, list[dict[str, Any]]] = {
     "grade5_v1": GRADE5_V1,
     "grade6_v1": GRADE6_V1,
     "grade7_v1": GRADE7_V1,
+    "grade8_stem_v1": GRADE8_STEM_V1,
+    "grade9_stem_v1": GRADE9_STEM_V1,
+    "grade3_extra_v1": GRADE3_EXTRA_V1,
+    "grade4_extra_v1": GRADE4_EXTRA_V1,
+    "grade5_extra_v1": GRADE5_EXTRA_V1,
 }
