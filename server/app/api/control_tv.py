@@ -781,11 +781,11 @@ async def tv_quiz_complete(body: QuizCompleteBody, request: Request) -> dict:
         notify_parents(
             request.app.state,
             (
-                f"⭐ {result['child_name']} vừa làm bài tích sao (không mở TV): "
+                f"⭐ {result['child_name']} vừa làm bài tích sao: "
                 f"+{result['stars_earned']} ⭐ ({result['correct_count']}/{result['total_count']} câu đúng)."
             ),
             "Pipo KidTV",
-            f"{result['child_name']} tích +{result['stars_earned']} ⭐ (không mở TV)",
+            f"{result['child_name']} tích +{result['stars_earned']} ⭐",
         )
         return result
     if result["granted_seconds"] <= 0:

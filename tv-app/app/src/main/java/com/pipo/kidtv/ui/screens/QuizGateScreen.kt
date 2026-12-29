@@ -797,7 +797,7 @@ fun QuizGateScreen(
                 } else {
                     Text(
                         if (studyOnly) {
-                            "Đúng +5⭐ · Sai −1⭐ · Câu bù +2⭐ • Không mở TV"
+                            "Đúng +5⭐ · Sai −1⭐ · Câu bù +2⭐"
                         } else {
                             "Đúng $baseGoal câu mở ${profile.sessionDurationMin}p • Đúng +5⭐ · Sai −1⭐ · Bù +2⭐"
                         },

@@ -281,7 +281,7 @@ fun LockHomeScreen(
                         color = if (online) Color(0x2448B158) else Color(0x24F97316)
                     ) {
                         Text(
-                            if (online) "● Đã kết nối LXC" else "● Chế độ offline",
+                            if (online) "● Online" else "● Offline",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (online) Color(0xFF2E7D32) else Color(0xFFC2410C),
@@ -558,11 +558,10 @@ fun LockHomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    "🛡️ Chế độ bảo vệ đang bật • Cài đặt & CH Play đã khóa",
+                    "🛡️ Làm bài tập để xem TV • Tích sao đổi quà tặng",
                     fontSize = 14.sp,
                     color = PipoTextMuted
-                )
-                Text("Chọn tên con → chọn ‘Làm bài tích sao’ nếu chỉ muốn học kiếm sao, không xem TV", fontSize = 13.sp, color = PipoTextMuted)
+                )        
             }
         }
 
@@ -634,7 +633,7 @@ fun LockHomeScreen(
                                     Text("Xem TV", fontSize = 18.sp, fontWeight = FontWeight.Black, color = PipoTextMain)
                                     Spacer(Modifier.height(4.dp))
                                     Text(
-                                        "Mở TV theo luật hiện tại",
+                                        "Làm bài tập để xem TV",
                                         fontSize = 12.sp,
                                         color = PipoTextMuted,
                                         textAlign = TextAlign.Center
@@ -655,16 +654,7 @@ fun LockHomeScreen(
                                 Column(
                                     modifier = Modifier.fillMaxWidth().padding(18.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Surface(shape = CircleShape, color = PipoOrange) {
-                                        Text(
-                                            "Không mở TV",
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Black,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                        )
-                                    }
+                                ) {                                
                                     Spacer(Modifier.height(4.dp))
                                     Text("📝", fontSize = 34.sp)
                                     Spacer(Modifier.height(4.dp))
