@@ -7,6 +7,8 @@ enum class TvMode {
     SETUP,
     LOCK,
     QUIZ,
+    QUIZ_SUMMARY,
+    REWARD_STORE,
     WATCH,
     TIMEOUT,
     BEDTIME,
@@ -45,6 +47,7 @@ data class TvProfile(
     val gradeGroup: String,
     val quizGrades: List<String> = emptyList(),
     val avatar: String,
+    val avatarUrl: String = "",
     val colorHex: String,
     val bgSoftHex: String,
     val stars: Int,
@@ -61,6 +64,11 @@ data class TvProfile(
     val allowEarnByQuiz: Boolean,
     val childPinEnabled: Boolean,
     val childPin: String,
+    val childPinHash: String = "",
+    val childPinLength: Int = 0,
+    val childPinSet: Boolean = false,
+    val starRewardTarget: Int = 50,
+    val starRewardMin: Int = 15,
     val pinnedExamPacks: List<String> = emptyList(),
     val todayUsedMin: Int,
     val todayLimitMin: Int,
@@ -88,8 +96,104 @@ data class QuizResultItem(
     val questionId: String,
     val subjectId: String,
     val topic: String,
-    val isCorrect: Boolean
+    val isCorrect: Boolean,
+    val isMakeup: Boolean = false
 )
+
+data class RewardItem(
+    val id: String,
+    val title: String,
+    val icon: String,
+    val description: String,
+    val starCost: Int,
+    val rewardType: String, // physical | tv_minutes
+    val minutesValue: Int,
+    val childId: String,
+    val enabled: Boolean = true,
+    val sortOrder: Int = 0
+)
+
+data class RewardRedemption(
+    val id: String,
+    val childId: String,
+    val rewardId: String,
+    val rewardTitle: String,
+    val rewardIcon: String,
+    val rewardType: String,
+    val starCost: Int,
+    val minutesValue: Int,
+    val status: String, // pending | fulfilled | rejected
+    val createdAt: String
+)
+
+data class QuizStarScore(
+    val primaryCorrect: Int,
+    val makeupCorrect: Int,
+    val creditedMakeup: Int,
+    val wrongCount: Int,
+    val rawStars: Int,
+    val starsEarned: Int
+)
+
+data class QuizSummaryData(
+    val childId: String,
+    val baseGoal: Int,
+    val primaryCorrect: Int,
+    val makeupCorrect: Int,
+    val wrongCount: Int,
+    val starsEarned: Int,
+    val totalStars: Int,
+    val studyOnly: Boolean = true
+)
+
+object StarScoring {
+    /** New anti-farming star rule: +5 primary correct, -1 wrong, +2 makeup correct (capped by wrongs). */
+    fun compute(results: List<QuizResultItem>, baseGoal: Int): QuizStarScore {
+        val goal = baseGoal.coerceAtLeast(1)
+        val wrongCount = results.count { !it.isCorrect }
+        val explicitMakeup = results.count { it.isCorrect && it.isMakeup }
+        val explicitPrimary = results.count { it.isCorrect && !it.isMakeup }
+
+        val primaryCorrect: Int
+        val makeupCorrect: Int
+        val creditedMakeup: Int
+
+        if (wrongCount > 0) {
+            if (explicitMakeup > 0) {
+                val maxPrimary = (goal - wrongCount).coerceAtLeast(0)
+                if (explicitPrimary > maxPrimary && explicitPrimary + explicitMakeup > goal) {
+                    val overflow = explicitPrimary - maxPrimary
+                    primaryCorrect = maxPrimary
+                    makeupCorrect = explicitMakeup + overflow
+                } else {
+                    primaryCorrect = explicitPrimary
+                    makeupCorrect = explicitMakeup
+                }
+            } else if (explicitPrimary > goal) {
+                primaryCorrect = (goal - wrongCount).coerceAtLeast(0)
+                makeupCorrect = explicitPrimary - primaryCorrect
+            } else {
+                primaryCorrect = explicitPrimary
+                makeupCorrect = 0
+            }
+            creditedMakeup = makeupCorrect.coerceAtMost(wrongCount)
+        } else {
+            primaryCorrect = explicitPrimary + explicitMakeup
+            makeupCorrect = 0
+            creditedMakeup = 0
+        }
+
+        val raw = primaryCorrect * 5 + creditedMakeup * 2 - wrongCount
+        return QuizStarScore(
+            primaryCorrect = primaryCorrect,
+            makeupCorrect = makeupCorrect,
+            creditedMakeup = creditedMakeup,
+            wrongCount = wrongCount,
+            rawStars = raw,
+            starsEarned = raw.coerceAtLeast(0)
+        )
+    }
+}
 
 data class TvSettings(
     val warn1Min: Int = 5,
@@ -98,6 +202,7 @@ data class TvSettings(
     val ttsWarning: Boolean = true,
     val sfxEnabled: Boolean = true,
     val ttsReadQuestions: Boolean = true,
+    val ttsReadExplain: Boolean = true,
     val standbySec: Int = 60,
     val hdmiCecEnabled: Boolean = true,
     val adultAutoLock: String = "120",
@@ -110,7 +215,9 @@ data class BootstrapData(
     val subjects: List<TvSubject>,
     val settings: TvSettings,
     val offlineQuestions: Map<String, List<QuizQuestion>>,
-    val serverDate: String = ""
+    val serverDate: String = "",
+    val rewards: List<RewardItem> = emptyList(),
+    val redemptions: List<RewardRedemption> = emptyList()
 )
 
 data class IncomingTvMessage(
@@ -120,6 +227,15 @@ data class IncomingTvMessage(
     val displayType: String,
     val tts: Boolean,
     val durationSec: Int
+)
+
+data class AppUpdateInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val apkAvailable: Boolean,
+    val downloadUrl: String,
+    val apkSizeBytes: Long = 0L,
+    val apkSha256: String = ""
 )
 
 data class OvertimeStatus(
@@ -164,6 +280,7 @@ object JsonParsers {
             ttsWarning = sObj.optBoolean("tts_warning", true),
             sfxEnabled = sObj.optBoolean("sfx_enabled", true),
             ttsReadQuestions = sObj.optBoolean("tts_read_questions", true),
+            ttsReadExplain = sObj.optBoolean("tts_read_explain", true),
             standbySec = sObj.optInt("standby_sec", 60),
             hdmiCecEnabled = sObj.optBoolean("hdmi_cec_enabled", true),
             adultAutoLock = sObj.optString("adult_auto_lock", "120"),
@@ -177,7 +294,57 @@ object JsonParsers {
             val k = keys.next()
             offMap[k] = parseQuestionList(offObj.optJSONArray(k) ?: JSONArray())
         }
-        return BootstrapData(profiles, subjects, settings, offMap, root.optString("server_time").take(10))
+        val rewards = parseRewardList(root.optJSONArray("rewards") ?: JSONArray())
+        val redemptions = parseRedemptionList(root.optJSONArray("recent_redemptions") ?: JSONArray())
+        return BootstrapData(
+            profiles = profiles,
+            subjects = subjects,
+            settings = settings,
+            offlineQuestions = offMap,
+            serverDate = root.optString("server_time").take(10),
+            rewards = rewards,
+            redemptions = redemptions
+        )
+    }
+
+    fun parseRewardList(arr: JSONArray): List<RewardItem> = buildList {
+        for (i in 0 until arr.length()) {
+            val r = arr.getJSONObject(i)
+            add(
+                RewardItem(
+                    id = r.optString("id", ""),
+                    title = r.optString("title", ""),
+                    icon = r.optString("icon", "🎁"),
+                    description = r.optString("description", ""),
+                    starCost = r.optInt("star_cost", 50),
+                    rewardType = r.optString("reward_type", "physical"),
+                    minutesValue = r.optInt("minutes_value", 0),
+                    childId = r.optString("child_id", ""),
+                    enabled = r.optBoolean("enabled", true),
+                    sortOrder = r.optInt("sort_order", i)
+                )
+            )
+        }
+    }
+
+    fun parseRedemptionList(arr: JSONArray): List<RewardRedemption> = buildList {
+        for (i in 0 until arr.length()) {
+            val r = arr.getJSONObject(i)
+            add(
+                RewardRedemption(
+                    id = r.optString("id", ""),
+                    childId = r.optString("child_id", ""),
+                    rewardId = r.optString("reward_id", ""),
+                    rewardTitle = r.optString("reward_title", ""),
+                    rewardIcon = r.optString("reward_icon", "🎁"),
+                    rewardType = r.optString("reward_type", "physical"),
+                    starCost = r.optInt("star_cost", 0),
+                    minutesValue = r.optInt("minutes_value", 0),
+                    status = r.optString("status", "pending"),
+                    createdAt = r.optString("created_at", "")
+                )
+            )
+        }
     }
 
     private fun parseProfile(o: JSONObject): TvProfile {
@@ -232,6 +399,7 @@ object JsonParsers {
             gradeGroup = o.optString("grade_group", "Lớp 4"),
             quizGrades = quizGrades,
             avatar = o.optString("avatar", "👧"),
+            avatarUrl = o.optString("avatar_url", ""),
             colorHex = o.optString("color", "#E41E66"),
             bgSoftHex = o.optString("bg_soft", "#FCE7F3"),
             stars = o.optInt("stars", 0),
@@ -248,6 +416,13 @@ object JsonParsers {
             allowEarnByQuiz = o.optBoolean("allow_earn_by_quiz", true),
             childPinEnabled = o.optBoolean("child_pin_enabled", false),
             childPin = o.optString("child_pin", ""),
+            childPinHash = o.optString("child_pin_hash", ""),
+            childPinLength = o.optInt("child_pin_length", 0),
+            childPinSet = o.optBoolean("child_pin_set", false) ||
+                o.optString("child_pin_hash", "").isNotEmpty() ||
+                o.optString("child_pin", "").isNotEmpty(),
+            starRewardTarget = o.optInt("star_reward_target", 50),
+            starRewardMin = o.optInt("star_reward_min", 15),
             pinnedExamPacks = pinnedExamPacks,
             todayUsedMin = o.optInt("today_used_min", 0),
             todayLimitMin = o.optInt("today_limit_min", 60),
@@ -296,6 +471,18 @@ object JsonParsers {
             displayType = o.optString("display_type", "banner"),
             tts = o.optBoolean("tts", true),
             durationSec = o.optInt("duration_sec", 20)
+        )
+    }
+
+    fun parseAppVersion(raw: String): AppUpdateInfo {
+        val o = JSONObject(raw)
+        return AppUpdateInfo(
+            versionCode = o.optInt("version_code", 1),
+            versionName = o.optString("version_name", "1.0.0"),
+            apkAvailable = o.optBoolean("apk_available", false),
+            downloadUrl = o.optString("download_url", "/api/tv/app-apk"),
+            apkSizeBytes = o.optLong("apk_size_bytes", 0L),
+            apkSha256 = o.optString("apk_sha256", "")
         )
     }
 }

@@ -136,7 +136,7 @@ def test_questions_are_paged_with_a_real_total(auth_client: TestClient) -> None:
         assert page["total"] == 230
         seen += [q["prompt"] for q in page["questions"]]
     assert seen == [f"Đảo số {i:03d}?" for i in range(230)]
-    assert auth_client.get("/api/questions", params={"search": "100%"}).json()["total"] == 0
+    assert auth_client.get("/api/questions", params={"search": "đảo%"}).json()["total"] == 0
 
 
 def test_exam_pack_name_with_slash_can_be_deleted(auth_client: TestClient) -> None:

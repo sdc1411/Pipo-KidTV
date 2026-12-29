@@ -1,0 +1,2241 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PIPO KidTV — Mockup App Điện Thoại Cho Bé</title>
+    <style>
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Regular.woff2") format("woff2");
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Medium.woff2") format("woff2");
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-SemiBold.woff2") format("woff2");
+        font-weight: 600;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Bold.woff2") format("woff2");
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-XBold.woff2") format("woff2");
+        font-weight: 800;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Black.woff2") format("woff2");
+        font-weight: 900;
+        font-style: normal;
+        font-display: swap;
+      }
+
+      :root {
+        --pipo-pink: #E41E66;
+        --primary-hover: #D81B60;
+        --pipo-pink-soft: rgba(228, 30, 102, 0.1);
+        --pipo-green: #48B158;
+        --pipo-green-soft: rgba(72, 177, 88, 0.14);
+        --pipo-orange: #F97316;
+        --pipo-orange-soft: rgba(249, 115, 22, 0.14);
+        --pipo-blue: #0284C7;
+        --pipo-blue-soft: rgba(2, 132, 199, 0.12);
+        --pipo-amber: #D97706;
+        --pipo-amber-soft: #FEF3C7;
+        --pipo-rose: #BE123C;
+        --pipo-rose-soft: #FFF1F2;
+        --background: #F8FAFC;
+        --surface: #FFFFFF;
+        --text-strong: #0F172A;
+        --text-main: #334155;
+        --text-muted: #64748B;
+        --border: #E2E8F0;
+        --divider: #F1F5F9;
+        --readonly-bg: #F1F5F9;
+        --shadow-std: 0 20px 50px rgba(15, 23, 42, 0.06);
+        --shadow-lg: 0 20px 60px rgba(15, 23, 42, 0.09);
+        --kid-bg: linear-gradient(160deg, #FFFDF7 0%, #F0F9FF 50%, #FFF5F8 100%);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body,
+      button,
+      input,
+      select,
+      textarea {
+        font-family: "SVN-Gilroy", system-ui, -apple-system, sans-serif;
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background: #EEF2F7;
+        color: var(--text-main);
+        -webkit-font-smoothing: antialiased;
+        min-height: 100vh;
+      }
+
+      button {
+        cursor: pointer;
+        border: none;
+        background: none;
+        color: inherit;
+      }
+
+      .pink-dot {
+        width: 11px;
+        height: 11px;
+        border-radius: 999px;
+        background: var(--pipo-pink);
+        box-shadow: 0 4px 12px rgba(228, 30, 102, 0.35);
+        display: inline-block;
+        flex-shrink: 0;
+      }
+
+      .brand-title {
+        font-weight: 900;
+        letter-spacing: -0.02em;
+        color: var(--text-strong);
+      }
+
+      .brand-title span {
+        color: var(--pipo-pink);
+      }
+
+      /* ===== Top Studio Bar ===== */
+      .studio-bar {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(14px);
+        border-bottom: 1px solid var(--border);
+        padding: 12px 20px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+      }
+
+      .studio-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .studio-badge {
+        font-size: 0.7rem;
+        font-weight: 800;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--pipo-pink-soft);
+        color: var(--pipo-pink);
+      }
+
+      .studio-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .seg-group {
+        display: inline-flex;
+        flex-wrap: wrap;
+        background: var(--readonly-bg);
+        padding: 4px;
+        border-radius: 14px;
+        gap: 3px;
+      }
+
+      .seg-btn {
+        padding: 7px 12px;
+        border-radius: 10px;
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: var(--text-muted);
+        transition: all 0.15s ease;
+        white-space: nowrap;
+      }
+
+      .seg-btn.active {
+        background: var(--surface);
+        color: var(--pipo-pink);
+        box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+      }
+
+      .profile-switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: var(--surface);
+        border: 1.5px solid var(--border);
+        border-radius: 14px;
+        padding: 4px 6px;
+      }
+
+      .profile-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 10px;
+        border-radius: 10px;
+        font-size: 0.75rem;
+        font-weight: 700;
+        color: var(--text-muted);
+      }
+
+      .profile-chip.active {
+        background: var(--pipo-pink-soft);
+        color: var(--pipo-pink);
+      }
+
+      .reset-btn {
+        font-size: 0.74rem;
+        font-weight: 700;
+        padding: 7px 12px;
+        border-radius: 12px;
+        background: var(--surface);
+        border: 1.5px solid var(--border);
+        color: var(--text-main);
+      }
+
+      .reset-btn:hover {
+        border-color: var(--pipo-pink);
+        color: var(--pipo-pink);
+      }
+
+      /* ===== Main Layout ===== */
+      .stage {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 24px 20px 36px;
+        display: grid;
+        grid-template-columns: 412px minmax(0, 1fr);
+        gap: 28px;
+        align-items: start;
+        justify-content: center;
+      }
+
+      @media (max-width: 900px) {
+        .stage {
+          grid-template-columns: minmax(0, 1fr);
+          justify-items: center;
+        }
+        .explain-col {
+          width: 100%;
+          max-width: 460px;
+        }
+      }
+
+      /* ===== Android Phone Bezel ===== */
+      .phone-bezel {
+        width: 100%;
+        max-width: 412px;
+        background: #0F172A;
+        padding: 11px;
+        border-radius: 42px;
+        box-shadow: 0 30px 70px rgba(15, 23, 42, 0.28);
+        position: relative;
+      }
+
+      .phone-notch {
+        position: absolute;
+        top: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 78px;
+        height: 18px;
+        border-radius: 999px;
+        background: #0F172A;
+        z-index: 22;
+      }
+
+      .phone-screen {
+        position: relative;
+        background: var(--kid-bg);
+        border-radius: 32px;
+        overflow: hidden;
+        height: 790px;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .phone-statusbar {
+        height: 30px;
+        padding: 8px 20px 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 0.68rem;
+        font-weight: 800;
+        color: var(--text-strong);
+        flex-shrink: 0;
+      }
+
+      .app-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 16px 10px;
+        flex-shrink: 0;
+      }
+
+      .header-brand {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .conn-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: var(--pipo-green-soft);
+        color: #166534;
+        padding: 4px 9px;
+        border-radius: 999px;
+        font-size: 0.64rem;
+        font-weight: 800;
+        white-space: nowrap;
+      }
+
+      .mini-child-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: #FFFFFF;
+        border: 1.5px solid var(--border);
+        border-radius: 999px;
+        padding: 3px 9px 3px 4px;
+        font-size: 0.7rem;
+        font-weight: 800;
+        color: var(--text-strong);
+        box-shadow: 0 4px 10px rgba(15, 23, 42, 0.05);
+      }
+
+      .mini-child-btn .av {
+        width: 22px;
+        height: 22px;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+        font-size: 0.85rem;
+      }
+
+      .app-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 6px 15px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-height: 0;
+      }
+
+      /* ===== Cards inside Kid Phone App ===== */
+      .hero-wallet {
+        border-radius: 26px;
+        padding: 16px;
+        background: linear-gradient(135deg, #E41E66 0%, #F97316 100%);
+        color: #FFFFFF;
+        box-shadow: 0 16px 34px rgba(228, 30, 102, 0.25);
+        position: relative;
+        overflow: hidden;
+      }
+
+      .hero-wallet::after {
+        content: "⭐";
+        position: absolute;
+        right: -6px;
+        top: -12px;
+        font-size: 5.5rem;
+        opacity: 0.14;
+        pointer-events: none;
+      }
+
+      .hero-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .hero-label {
+        font-size: 0.72rem;
+        font-weight: 700;
+        opacity: 0.92;
+      }
+
+      .hero-stars {
+        font-size: 2.1rem;
+        font-weight: 900;
+        line-height: 1.05;
+        letter-spacing: -0.02em;
+        margin-top: 2px;
+      }
+
+      .streak-pill {
+        background: rgba(255, 255, 255, 0.22);
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        border-radius: 999px;
+        padding: 5px 10px;
+        font-size: 0.7rem;
+        font-weight: 800;
+        white-space: nowrap;
+        backdrop-filter: blur(4px);
+      }
+
+      .hero-goal {
+        margin-top: 13px;
+        background: rgba(255, 255, 255, 0.18);
+        border-radius: 14px;
+        padding: 9px 11px;
+      }
+
+      .hero-goal-top {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 0.7rem;
+        font-weight: 800;
+        margin-bottom: 6px;
+      }
+
+      .hero-bar {
+        width: 100%;
+        height: 8px;
+        background: rgba(255, 255, 255, 0.32);
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .hero-bar > span {
+        display: block;
+        height: 100%;
+        background: #FEF08A;
+        border-radius: 999px;
+        transition: width 0.25s ease;
+      }
+
+      .kid-card {
+        background: var(--surface);
+        border-radius: 22px;
+        padding: 15px;
+        box-shadow: 0 12px 28px rgba(15, 23, 42, 0.06);
+        border: 1px solid rgba(226, 232, 240, 0.75);
+      }
+
+      .quota-card {
+        background: #F0FDF4;
+        border: 1.5px solid #BBF7D0;
+        border-radius: 20px;
+        padding: 12px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .quota-title {
+        font-size: 0.72rem;
+        font-weight: 800;
+        color: #166534;
+      }
+
+      .quota-val {
+        font-size: 0.96rem;
+        font-weight: 900;
+        color: #14532D;
+        margin-top: 2px;
+      }
+
+      .btn-green-sm {
+        background: var(--pipo-green);
+        color: #FFFFFF;
+        padding: 8px 12px;
+        border-radius: 12px;
+        font-size: 0.72rem;
+        font-weight: 800;
+        white-space: nowrap;
+        box-shadow: 0 6px 14px rgba(72, 177, 88, 0.25);
+      }
+
+      .rule-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 9px;
+      }
+
+      .rule-pill {
+        font-size: 0.68rem;
+        font-weight: 800;
+        padding: 4px 9px;
+        border-radius: 999px;
+      }
+
+      .rule-pill.ok {
+        background: var(--pipo-green-soft);
+        color: #166534;
+      }
+
+      .rule-pill.bad {
+        background: var(--pipo-rose-soft);
+        color: var(--pipo-rose);
+      }
+
+      .rule-pill.makeup {
+        background: var(--pipo-orange-soft);
+        color: #C2410C;
+      }
+
+      .subject-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 11px;
+      }
+
+      .sub-chip {
+        padding: 6px 10px;
+        border-radius: 11px;
+        font-size: 0.72rem;
+        font-weight: 800;
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        color: var(--text-main);
+        transition: all 0.14s ease;
+      }
+
+      .sub-chip.active {
+        background: var(--pipo-blue-soft);
+        border-color: var(--pipo-blue);
+        color: #0369A1;
+      }
+
+      .cta-primary {
+        width: 100%;
+        margin-top: 13px;
+        padding: 14px 16px;
+        border-radius: 18px;
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        font-size: 0.94rem;
+        font-weight: 900;
+        box-shadow: 0 10px 22px rgba(228, 30, 102, 0.28);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        transition: transform 0.12s ease, background 0.14s ease;
+      }
+
+      .cta-primary:hover {
+        background: var(--primary-hover);
+      }
+
+      .cta-primary:active {
+        transform: scale(0.98);
+      }
+
+      .cta-secondary {
+        width: 100%;
+        padding: 12px 14px;
+        border-radius: 16px;
+        background: #FFFFFF;
+        border: 1.5px solid var(--border);
+        color: var(--text-strong);
+        font-size: 0.84rem;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+      }
+
+      .store-teaser {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        width: 100%;
+        text-align: left;
+      }
+
+      .store-teaser-left {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        min-width: 0;
+      }
+
+      .teaser-ico {
+        width: 44px;
+        height: 44px;
+        border-radius: 14px;
+        background: var(--pipo-amber-soft);
+        display: grid;
+        place-items: center;
+        font-size: 1.5rem;
+        flex-shrink: 0;
+      }
+
+      /* ===== Quiz Screen ===== */
+      .quiz-top-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .quiz-slot-pill {
+        font-size: 0.72rem;
+        font-weight: 800;
+        color: var(--text-strong);
+        background: #FFFFFF;
+        border: 1px solid var(--border);
+        padding: 5px 10px;
+        border-radius: 999px;
+      }
+
+      .quiz-star-pill {
+        font-size: 0.74rem;
+        font-weight: 900;
+        color: #92400E;
+        background: var(--pipo-amber-soft);
+        border: 1px solid #FCD34D;
+        padding: 5px 10px;
+        border-radius: 999px;
+      }
+
+      .quiz-prog-track {
+        width: 100%;
+        height: 9px;
+        background: #FFFFFF;
+        border-radius: 999px;
+        overflow: hidden;
+        box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.08);
+      }
+
+      .quiz-prog-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #E41E66, #F97316, #48B158);
+        border-radius: 999px;
+        transition: width 0.25s ease;
+      }
+
+      .q-card {
+        background: #FFFFFF;
+        border-radius: 24px;
+        padding: 16px;
+        box-shadow: 0 14px 32px rgba(15, 23, 42, 0.07);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .q-badges {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .q-sub-badge {
+        font-size: 0.68rem;
+        font-weight: 800;
+        padding: 4px 9px;
+        border-radius: 999px;
+        background: var(--pipo-blue-soft);
+        color: #0369A1;
+      }
+
+      .q-value-badge {
+        font-size: 0.68rem;
+        font-weight: 900;
+        padding: 4px 9px;
+        border-radius: 999px;
+      }
+
+      .q-value-badge.normal {
+        background: var(--pipo-green-soft);
+        color: #166534;
+      }
+
+      .q-value-badge.makeup {
+        background: var(--pipo-orange-soft);
+        color: #C2410C;
+        border: 1px solid #FDBA74;
+      }
+
+      .q-prompt {
+        font-size: 1.12rem;
+        font-weight: 900;
+        color: var(--text-strong);
+        line-height: 1.32;
+        margin: 2px 0;
+      }
+
+      .q-tts-row {
+        display: flex;
+        gap: 7px;
+      }
+
+      .tts-btn {
+        font-size: 0.7rem;
+        font-weight: 800;
+        padding: 6px 11px;
+        border-radius: 999px;
+        background: #E0F2FE;
+        color: #0369A1;
+        border: 1px solid #7DD3FC;
+      }
+
+      .tts-btn.slow {
+        background: #F0FDF4;
+        color: #166534;
+        border-color: #86EFAC;
+      }
+
+      .options-stack {
+        display: grid;
+        gap: 9px;
+      }
+
+      .options-stack.two-col {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .opt-btn {
+        width: 100%;
+        min-width: 0;
+        background: #FFFFFF;
+        border: 2px solid var(--border);
+        border-radius: 17px;
+        padding: 12px 13px;
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        text-align: left;
+        font-size: 0.88rem;
+        font-weight: 800;
+        color: var(--text-strong);
+        box-shadow: 0 5px 14px rgba(15, 23, 42, 0.04);
+        transition: all 0.13s ease;
+      }
+
+      .opt-btn:hover:not(:disabled) {
+        border-color: var(--pipo-pink);
+        transform: translateY(-1px);
+      }
+
+      .opt-btn.correct {
+        background: #DCFCE7;
+        border-color: var(--pipo-green);
+        color: #14532D;
+      }
+
+      .opt-btn.wrong {
+        background: #FEE2E2;
+        border-color: var(--pipo-pink);
+        color: #881337;
+      }
+
+      .opt-letter {
+        width: 30px;
+        height: 30px;
+        border-radius: 10px;
+        color: #FFFFFF;
+        display: grid;
+        place-items: center;
+        font-size: 0.8rem;
+        font-weight: 900;
+        flex-shrink: 0;
+      }
+
+      .feedback-box {
+        border-radius: 18px;
+        padding: 12px 13px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        line-height: 1.38;
+      }
+
+      .feedback-box.ok {
+        background: #DCFCE7;
+        color: #166534;
+        border: 1.5px solid #86EFAC;
+      }
+
+      .feedback-box.bad {
+        background: #FFF1F2;
+        color: var(--pipo-rose);
+        border: 1.5px solid #FECDD3;
+      }
+
+      /* ===== Summary Screen ===== */
+      .summary-hero {
+        text-align: center;
+        background: #FFFFFF;
+        border-radius: 26px;
+        padding: 20px 16px;
+        box-shadow: 0 16px 38px rgba(15, 23, 42, 0.08);
+      }
+
+      .summary-total-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 8px;
+        background: linear-gradient(135deg, #FEF3C7, #FDE68A);
+        border: 2px solid #F59E0B;
+        color: #92400E;
+        padding: 8px 18px;
+        border-radius: 999px;
+        font-size: 1.3rem;
+        font-weight: 900;
+      }
+
+      .breakdown-table {
+        margin-top: 14px;
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        border-radius: 16px;
+        padding: 10px 12px;
+        text-align: left;
+      }
+
+      .bd-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 0;
+        border-bottom: 1px solid var(--border);
+        font-size: 0.78rem;
+        font-weight: 700;
+      }
+
+      .bd-row:last-child {
+        border-bottom: none;
+        padding-top: 9px;
+        font-size: 0.86rem;
+        font-weight: 900;
+        color: var(--text-strong);
+      }
+
+      /* ===== Portrait Store Screen ===== */
+      .store-subtabs {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 4px;
+        background: var(--readonly-bg);
+        border: 1px solid var(--border);
+        padding: 4px;
+        border-radius: 14px;
+      }
+
+      .store-subtab {
+        padding: 8px;
+        border-radius: 10px;
+        font-size: 0.74rem;
+        font-weight: 800;
+        color: var(--text-muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+      }
+
+      .store-subtab.active {
+        background: #FFFFFF;
+        color: var(--pipo-pink);
+        box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+      }
+
+      .mini-badge {
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        font-size: 0.6rem;
+        font-weight: 900;
+        min-width: 16px;
+        height: 16px;
+        border-radius: 999px;
+        display: inline-grid;
+        place-items: center;
+        padding: 0 4px;
+      }
+
+      .gift-grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .gift-tile {
+        background: #FFFFFF;
+        border: 2px solid transparent;
+        border-radius: 20px;
+        padding: 12px;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        text-align: left;
+        min-width: 0;
+        gap: 8px;
+        transition: all 0.14s ease;
+      }
+
+      .gift-tile:hover {
+        border-color: var(--pipo-pink);
+        transform: translateY(-2px);
+      }
+
+      .gift-tile-ico {
+        width: 42px;
+        height: 42px;
+        border-radius: 13px;
+        display: grid;
+        place-items: center;
+        font-size: 1.5rem;
+      }
+
+      .gift-tile-tag {
+        font-size: 0.58rem;
+        font-weight: 800;
+        padding: 3px 6px;
+        border-radius: 999px;
+        align-self: flex-start;
+      }
+
+      .gift-tile-tag.digital {
+        background: var(--pipo-green-soft);
+        color: #166534;
+      }
+
+      .gift-tile-tag.physical {
+        background: var(--pipo-blue-soft);
+        color: #0369A1;
+      }
+
+      .gift-tile-title {
+        font-size: 0.8rem;
+        font-weight: 900;
+        color: var(--text-strong);
+        line-height: 1.2;
+      }
+
+      .gift-tile-cost {
+        font-size: 0.8rem;
+        font-weight: 900;
+        color: #B45309;
+      }
+
+      .gift-tile-btn {
+        width: 100%;
+        padding: 7px 8px;
+        border-radius: 11px;
+        font-size: 0.7rem;
+        font-weight: 800;
+        text-align: center;
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+      }
+
+      .gift-tile-btn.earn {
+        background: var(--pipo-orange-soft);
+        color: #C2410C;
+      }
+
+      .mini-prog {
+        width: 100%;
+        height: 6px;
+        background: var(--readonly-bg);
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .mini-prog > span {
+        display: block;
+        height: 100%;
+        background: linear-gradient(90deg, #F59E0B, #F97316);
+        border-radius: 999px;
+      }
+
+      .my-gift-row {
+        background: #FFFFFF;
+        border-radius: 18px;
+        padding: 11px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 9px;
+        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.05);
+      }
+
+      .status-chip {
+        font-size: 0.64rem;
+        font-weight: 800;
+        padding: 4px 8px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+      .status-chip.pending {
+        background: var(--pipo-amber-soft);
+        color: #B45309;
+      }
+      .status-chip.fulfilled {
+        background: var(--pipo-green-soft);
+        color: #166534;
+      }
+
+      /* ===== Kid Bottom Nav (3 Big Touch Tabs) ===== */
+      .kid-bottom-nav {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+        background: rgba(255, 255, 255, 0.96);
+        border-top: 1px solid var(--border);
+        padding: 8px 12px 14px;
+        flex-shrink: 0;
+      }
+
+      .kid-nav-btn {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        padding: 7px 4px;
+        border-radius: 14px;
+        font-size: 0.68rem;
+        font-weight: 800;
+        color: var(--text-muted);
+        position: relative;
+      }
+
+      .kid-nav-btn .ico {
+        font-size: 1.15rem;
+      }
+
+      .kid-nav-btn.active {
+        background: var(--pipo-pink-soft);
+        color: var(--pipo-pink);
+      }
+
+      /* ===== Modal & Toast ===== */
+      .phone-modal-overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.54);
+        backdrop-filter: blur(4px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 18px;
+        z-index: 30;
+      }
+
+      .phone-modal-card {
+        width: 100%;
+        background: #FFFFFF;
+        border-radius: 26px;
+        padding: 20px 18px;
+        text-align: center;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+        position: relative;
+      }
+
+      .modal-x {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        width: 30px;
+        height: 30px;
+        border-radius: 999px;
+        background: var(--readonly-bg);
+        font-weight: 900;
+      }
+
+      .phone-toast {
+        position: absolute;
+        left: 50%;
+        bottom: 82px;
+        transform: translateX(-50%) translateY(10px);
+        background: #0F172A;
+        color: #FFFFFF;
+        padding: 8px 14px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 800;
+        opacity: 0;
+        pointer-events: none;
+        transition: all 0.2s ease;
+        white-space: nowrap;
+        z-index: 25;
+      }
+
+      .phone-toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+
+      /* ===== Right Explanation Panel ===== */
+      .explain-col {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .explain-card {
+        background: var(--surface);
+        border-radius: 28px;
+        padding: 20px 22px;
+        box-shadow: var(--shadow-std);
+        border: 1px solid rgba(226, 232, 240, 0.8);
+      }
+
+      .explain-card h3 {
+        margin: 0 0 10px;
+        font-size: 1rem;
+        font-weight: 900;
+        color: var(--text-strong);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .formula-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 10px;
+      }
+
+      .formula-box {
+        border-radius: 16px;
+        padding: 12px 10px;
+        text-align: center;
+        border: 1.5px solid var(--border);
+      }
+
+      .formula-box.plus5 {
+        background: #F0FDF4;
+        border-color: #BBF7D0;
+        color: #166534;
+      }
+      .formula-box.minus1 {
+        background: #FFF1F2;
+        border-color: #FECDD3;
+        color: var(--pipo-rose);
+      }
+      .formula-box.makeup2 {
+        background: #FFF7ED;
+        border-color: #FED7AA;
+        color: #C2410C;
+      }
+
+      .formula-num {
+        font-size: 1.45rem;
+        font-weight: 900;
+      }
+
+      .formula-lbl {
+        font-size: 0.72rem;
+        font-weight: 800;
+        margin-top: 2px;
+      }
+
+      .compare-table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 12px;
+        font-size: 0.8rem;
+      }
+
+      .compare-table th,
+      .compare-table td {
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--divider);
+        text-align: left;
+      }
+
+      .compare-table th {
+        font-size: 0.72rem;
+        font-weight: 800;
+        color: var(--text-muted);
+      }
+
+      .compare-table tr:last-child td {
+        border-bottom: none;
+      }
+
+      .live-meter {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .meter-box {
+        background: var(--background);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 10px 8px;
+        text-align: center;
+      }
+
+      .meter-val {
+        font-size: 1.15rem;
+        font-weight: 900;
+        color: var(--text-strong);
+      }
+
+      .meter-lbl {
+        font-size: 0.65rem;
+        font-weight: 700;
+        color: var(--text-muted);
+        margin-top: 2px;
+      }
+
+      .mode-bullets {
+        margin: 8px 0 0;
+        padding-left: 18px;
+        font-size: 0.83rem;
+        line-height: 1.55;
+        color: var(--text-main);
+      }
+
+      .onboard-hint {
+        font-size: 0.75rem;
+        font-style: italic;
+        color: var(--text-muted);
+        margin-top: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Top Studio Toolbar -->
+    <header class="studio-bar">
+      <div class="studio-brand">
+        <span class="pink-dot" aria-hidden="true"></span>
+        <div class="brand-title">PIPO <span>KidTV</span></div>
+        <span class="studio-badge">Mockup · App Điện Thoại Cho Bé</span>
+      </div>
+
+      <div class="studio-controls">
+        <div class="seg-group" role="tablist" aria-label="Chế độ thiết bị điện thoại">
+          <button type="button" class="seg-btn active" data-phone-mode="study_only">
+            📚 Chỉ học &amp; tích sao (Không khóa máy)
+          </button>
+          <button type="button" class="seg-btn" data-phone-mode="locked_device">
+            🔒 Máy riêng của bé (Có khóa app giải trí)
+          </button>
+        </div>
+
+        <div class="profile-switch" id="profileSwitch"></div>
+        <button type="button" class="reset-btn" id="resetBtn">↺ Đặt lại</button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <!-- ===== ANDROID PHONE FRAME ===== -->
+      <div class="phone-bezel">
+        <div class="phone-notch" aria-hidden="true"></div>
+        <div class="phone-screen" id="phoneRoot">
+          <div class="phone-statusbar">
+            <span id="statusClock">16:56</span>
+            <span>Wi-Fi · 86%</span>
+          </div>
+
+          <div class="app-header">
+            <div class="header-brand">
+              <span class="pink-dot"></span>
+              <span class="brand-title" style="font-size: 0.94rem;">PIPO <span>KidTV</span></span>
+            </div>
+            <div class="header-right">
+              <span class="conn-pill">● Đã kết nối LXC</span>
+              <button type="button" class="mini-child-btn" id="quickChildToggle" title="Đổi bé"></button>
+            </div>
+          </div>
+
+          <div class="app-body" id="appBody"></div>
+
+          <nav class="kid-bottom-nav" aria-label="Điều hướng ứng dụng cho bé">
+            <button type="button" class="kid-nav-btn active" data-nav="home">
+              <span class="ico">🏠</span><span>Trang chủ</span>
+            </button>
+            <button type="button" class="kid-nav-btn" data-nav="quiz">
+              <span class="ico">📝</span><span>Học ngay</span>
+            </button>
+            <button type="button" class="kid-nav-btn" data-nav="store">
+              <span class="ico">🎁</span><span>Đổi quà</span>
+              <span class="mini-badge" id="navPendingBadge" style="position:absolute; top:4px; right:20px; display:none;">0</span>
+            </button>
+          </nav>
+
+          <div class="phone-toast" id="phoneToast"></div>
+          <div id="phoneModalHost"></div>
+        </div>
+      </div>
+
+      <!-- ===== RIGHT EXPLANATION & LIVE FORMULA PANEL ===== -->
+      <aside class="explain-col">
+        <section class="explain-card">
+          <h3>⭐ Cơ chế tính sao mới (chống bấm bừa)</h3>
+          <div class="formula-grid">
+            <div class="formula-box plus5">
+              <div class="formula-num">+5 ⭐</div>
+              <div class="formula-lbl">Trả lời đúng ngay</div>
+            </div>
+            <div class="formula-box minus1">
+              <div class="formula-num">−1 ⭐</div>
+              <div class="formula-lbl">Trả lời sai</div>
+            </div>
+            <div class="formula-box makeup2">
+              <div class="formula-num">+2 ⭐</div>
+              <div class="formula-lbl">Câu bù làm đúng</div>
+            </div>
+          </div>
+
+          <table class="compare-table" aria-label="Ví dụ tính sao lượt 5 câu">
+            <thead>
+              <tr>
+                <th>Tình huống (lượt 5 câu)</th>
+                <th>Phép tính</th>
+                <th>Sao nhận</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Làm đúng cả 5 câu ngay</td>
+                <td>5 × (+5)</td>
+                <td><b style="color:var(--pipo-green);">+25 ⭐</b></td>
+              </tr>
+              <tr>
+                <td>Sai 1 câu, làm câu bù đúng</td>
+                <td>4×(+5) − 1 + 2</td>
+                <td><b style="color:#B45309;">+21 ⭐</b></td>
+              </tr>
+              <tr>
+                <td>Sai 2 câu, làm 2 câu bù đúng</td>
+                <td>3×(+5) − 2 + 4</td>
+                <td><b style="color:#B45309;">+17 ⭐</b></td>
+              </tr>
+              <tr>
+                <td>Sai liên tục 10 lần rồi bù đúng</td>
+                <td>max(0, 5×(+2) − 10)</td>
+                <td><b style="color:var(--text-muted);">0 ⭐ (không âm)</b></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="onboard-hint">
+            Mỗi câu trả lời sai vừa trừ 1 ⭐ vừa chuyển suất câu đó thành “Câu bù (+2 ⭐)” — bé không thể cố tình sai để cày thêm sao.
+          </div>
+        </section>
+
+        <section class="explain-card">
+          <h3>📊 Bộ đếm trực tiếp lượt làm bài</h3>
+          <div class="live-meter" id="liveMeter"></div>
+          <div class="onboard-hint" id="liveMeterHint">
+            Bấm “Học ngay” bên khung điện thoại, thử chọn cả đáp án đúng lẫn sai để xem công thức +5 / −1 / +2 chạy trực tiếp!
+          </div>
+        </section>
+
+        <section class="explain-card">
+          <h3 id="modeExplainTitle">📚 Chế độ: Chỉ học &amp; tích sao (Không khóa máy)</h3>
+          <ul class="mode-bullets" id="modeExplainList"></ul>
+        </section>
+      </aside>
+    </main>
+
+    <script>
+      (function () {
+        "use strict";
+
+        const QUESTION_BANK = [
+          {
+            id: "q1",
+            subject: "math",
+            subjectLabel: "🔢 Toán",
+            prompt: "Kết quả của phép tính 24 + 18 là bao nhiêu?",
+            options: ["40", "42", "44", "38"],
+            answer: 1,
+            explain: "24 + 18 = (24 + 16) + 2 = 42.",
+          },
+          {
+            id: "q2",
+            subject: "english",
+            subjectLabel: "🇬🇧 Tiếng Anh",
+            tts: "Good morning",
+            prompt: "Từ “Good morning” có nghĩa là gì?",
+            options: ["Chào buổi sáng", "Chào buổi tối", "Tạm biệt", "Chúc ngủ ngon"],
+            answer: 0,
+            explain: "“Good morning” nghĩa là Chào buổi sáng.",
+          },
+          {
+            id: "q3",
+            subject: "vietnamese",
+            subjectLabel: "📖 Tiếng Việt",
+            prompt: "Đúng hay Sai: Từ “chăm chỉ” là từ chỉ đặc điểm?",
+            options: ["Đúng", "Sai"],
+            answer: 0,
+            explain: "Chính xác! “chăm chỉ” là tính từ / từ chỉ đặc điểm tính cách.",
+          },
+          {
+            id: "q4",
+            subject: "it",
+            subjectLabel: "💻 Tin học",
+            prompt: "Bộ phận nào của máy tính dùng để nhập chữ và số?",
+            options: ["Màn hình", "Loa", "Bàn phím", "Chuột"],
+            answer: 2,
+            explain: "Bàn phím dùng để gõ chữ cái, số và ký tự vào máy tính.",
+          },
+          {
+            id: "q5",
+            subject: "math",
+            subjectLabel: "🔢 Toán",
+            prompt: "Một tuần lễ có 7 ngày. Hỏi 4 tuần lễ có tất cả bao nhiêu ngày?",
+            options: ["21 ngày", "24 ngày", "28 ngày", "32 ngày"],
+            answer: 2,
+            explain: "4 tuần × 7 ngày = 28 ngày.",
+          },
+          {
+            id: "q6",
+            subject: "english",
+            subjectLabel: "🇬🇧 Tiếng Anh",
+            tts: "Elephant",
+            prompt: "Con vật nào trong tiếng Anh gọi là “Elephant”?",
+            options: ["Con sư tử", "Con voi", "Con hươu", "Con mèo"],
+            answer: 1,
+            explain: "“Elephant” là con voi.",
+          },
+          {
+            id: "q7",
+            subject: "vietnamese",
+            subjectLabel: "📖 Tiếng Việt",
+            prompt: "Trong câu “Bé Bông đọc sách rất hay”, từ nào chỉ hoạt động?",
+            options: ["Bé Bông", "đọc", "sách", "rất hay"],
+            answer: 1,
+            explain: "Từ “đọc” chỉ hoạt động.",
+          },
+          {
+            id: "q8",
+            subject: "math",
+            subjectLabel: "🔢 Toán",
+            prompt: "Số lớn nhất có hai chữ số là số nào?",
+            options: ["90", "98", "99", "100"],
+            answer: 2,
+            explain: "Số lớn nhất có 2 chữ số là 99 (100 là số có 3 chữ số).",
+          },
+          {
+            id: "q9",
+            subject: "it",
+            subjectLabel: "💻 Tin học",
+            prompt: "Đúng hay Sai: Khi thấy đường link lạ trên mạng, bé nên tự bấm vào xem thử.",
+            options: ["Đúng", "Sai"],
+            answer: 1,
+            explain: "Sai! Bé cần hỏi Bố Mẹ trước khi bấm vào đường link lạ.",
+          },
+        ];
+
+        function createInitialState() {
+          return {
+            phoneMode: "study_only", // study_only | locked_device
+            activeChildId: "bong",
+            screen: "home", // home | quiz | summary | store
+            selectedSubject: "all",
+            storeTab: "catalog", // catalog | my_gifts
+            modalGiftId: null,
+            children: [
+              { id: "bong", name: "Bé Bông", avatar: "🐰", grade: "Lớp 3", accent: "#E41E66", bgSoft: "#FCE7F3", stars: 125, streak: 5, remainingMin: 45, limitMin: 60 },
+              { id: "bap", name: "Bé Bắp", avatar: "🐻", grade: "Lớp 1", accent: "#0284C7", bgSoft: "#E0F2FE", stars: 45, streak: 3, remainingMin: 30, limitMin: 45 },
+            ],
+            gifts: [
+              { id: "g_tv15", icon: "⏱️", title: "+15 phút xem TV", cost: 50, type: "digital", minutes: 15, bg: "#DCFCE7" },
+              { id: "g_cream", icon: "🍦", title: "1 cây kem mát lạnh", cost: 40, type: "physical", minutes: 0, bg: "#FEF3C7" },
+              { id: "g_book", icon: "📖", title: "1 cuốn truyện tranh", cost: 80, type: "physical", minutes: 0, bg: "#DBEAFE" },
+              { id: "g_park", icon: "🎡", title: "Đi công viên cuối tuần", cost: 120, type: "physical", minutes: 0, bg: "#FCE7F3" },
+              { id: "g_lego", icon: "🧱", title: "Bộ Lego mini", cost: 200, type: "physical", minutes: 0, bg: "#FFEDD5" },
+              { id: "g_cinema", icon: "🎬", title: "Chọn phim rạp gia đình", cost: 180, type: "physical", minutes: 0, bg: "#EDE9FE" },
+            ],
+            redemptions: [
+              { id: "rd_1", childId: "bong", icon: "📖", title: "1 cuốn truyện tranh", cost: 80, status: "fulfilled", time: "Hôm qua" },
+            ],
+            quiz: null,
+            lastSummary: null,
+          };
+        }
+
+        let state = createInitialState();
+        let toastTimer = null;
+        let waitTimer = null;
+        let nextId = 50;
+
+        function esc(str) {
+          return String(str == null ? "" : str)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+        }
+
+        function nowHHMM() {
+          const d = new Date();
+          return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+        }
+
+        function getChild(id) {
+          return state.children.find((c) => c.id === id) || state.children[0];
+        }
+
+        function getGoalGift(child) {
+          const higher = state.gifts.filter((g) => g.cost > child.stars).sort((a, b) => a.cost - b.cost);
+          return higher[0] || state.gifts[state.gifts.length - 1];
+        }
+
+        function showToast(msg) {
+          const el = document.getElementById("phoneToast");
+          el.textContent = msg;
+          el.classList.add("show");
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+        }
+
+        function calcRoundStars(qState) {
+          const raw = qState.primaryCorrect * 5 + qState.makeupCorrect * 2 - qState.wrongCount * 1;
+          return { raw, final: Math.max(0, raw) };
+        }
+
+        function startQuizRound() {
+          clearInterval(waitTimer);
+          const filtered =
+            state.selectedSubject === "all"
+              ? QUESTION_BANK.slice()
+              : QUESTION_BANK.filter((q) => q.subject === state.selectedSubject).concat(
+                  QUESTION_BANK.filter((q) => q.subject !== state.selectedSubject)
+                );
+          const pool = filtered.slice();
+          const baseGoal = 5;
+          const first = pool.shift();
+          state.quiz = {
+            baseGoal,
+            primaryCorrect: 0,
+            makeupCorrect: 0,
+            wrongCount: 0,
+            pendingMakeup: 0,
+            deck: pool,
+            makeupQueue: [],
+            current: first,
+            currentIsMakeup: false,
+            selectedIdx: null,
+            lastDeltaMsg: "",
+            waitSec: 0,
+          };
+          state.screen = "quiz";
+          renderAll();
+        }
+
+        function advanceQuiz() {
+          const qz = state.quiz;
+          if (!qz) return;
+          const done = qz.primaryCorrect + qz.makeupCorrect;
+          if (done >= qz.baseGoal) {
+            const calc = calcRoundStars(qz);
+            const child = getChild(state.activeChildId);
+            child.stars += calc.final;
+            state.lastSummary = {
+              baseGoal: qz.baseGoal,
+              primaryCorrect: qz.primaryCorrect,
+              makeupCorrect: qz.makeupCorrect,
+              wrongCount: qz.wrongCount,
+              rawStars: calc.raw,
+              earnedStars: calc.final,
+            };
+            state.quiz = null;
+            state.screen = "summary";
+            renderAll();
+            showToast("🎉 +" + calc.final + " ⭐ đã cộng vào ví của " + child.name);
+            return;
+          }
+
+          if (qz.deck.length > 0) {
+            qz.current = qz.deck.shift();
+            qz.currentIsMakeup = false;
+          } else if (qz.makeupQueue.length > 0) {
+            qz.current = qz.makeupQueue.shift();
+            qz.currentIsMakeup = true;
+          } else {
+            qz.current = QUESTION_BANK[Math.floor(Math.random() * QUESTION_BANK.length)];
+            qz.currentIsMakeup = qz.pendingMakeup > 0;
+          }
+          // If all non-makeup slots are filled, force makeup mode for the remaining slot(s)
+          if (!qz.currentIsMakeup && qz.primaryCorrect >= qz.baseGoal - qz.pendingMakeup && qz.pendingMakeup > 0) {
+            if (qz.makeupQueue.length > 0) {
+              qz.current = qz.makeupQueue.shift();
+            }
+            qz.currentIsMakeup = true;
+          }
+          qz.selectedIdx = null;
+          qz.lastDeltaMsg = "";
+          qz.waitSec = 0;
+          renderAll();
+        }
+
+        function renderStudioBar() {
+          document.getElementById("statusClock").textContent = nowHHMM();
+
+          document.querySelectorAll(".seg-btn[data-phone-mode]").forEach((btn) => {
+            btn.classList.toggle("active", btn.getAttribute("data-phone-mode") === state.phoneMode);
+          });
+
+          const sw = document.getElementById("profileSwitch");
+          sw.innerHTML = state.children
+            .map(
+              (c) => `
+              <button type="button" class="profile-chip ${c.id === state.activeChildId ? "active" : ""}" data-pick-child="${c.id}">
+                ${c.avatar} ${esc(c.name)} (${c.stars}⭐)
+              </button>
+            `
+            )
+            .join("");
+
+          sw.querySelectorAll("[data-pick-child]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.activeChildId = btn.getAttribute("data-pick-child");
+              state.modalGiftId = null;
+              renderAll();
+            });
+          });
+
+          const child = getChild(state.activeChildId);
+          document.getElementById("quickChildToggle").innerHTML = `
+            <span class="av" style="background:${child.bgSoft};">${child.avatar}</span>
+            <span>${esc(child.name)}</span>
+          `;
+        }
+
+        function renderExplainPanel() {
+          const meter = document.getElementById("liveMeter");
+          const hint = document.getElementById("liveMeterHint");
+
+          const src = state.quiz || state.lastSummary || { primaryCorrect: 0, makeupCorrect: 0, wrongCount: 0, baseGoal: 5 };
+          const calc = calcRoundStars(src);
+          meter.innerHTML = `
+            <div class="meter-box">
+              <div class="meter-val" style="color:var(--pipo-green);">${src.primaryCorrect}</div>
+              <div class="meter-lbl">Đúng ngay (+5⭐)</div>
+            </div>
+            <div class="meter-box">
+              <div class="meter-val" style="color:var(--pipo-orange);">${src.makeupCorrect}</div>
+              <div class="meter-lbl">Câu bù đúng (+2⭐)</div>
+            </div>
+            <div class="meter-box">
+              <div class="meter-val" style="color:var(--pipo-rose);">${src.wrongCount}</div>
+              <div class="meter-lbl">Trả lời sai (−1⭐)</div>
+            </div>
+            <div class="meter-box">
+              <div class="meter-val" style="color:#B45309;">+${calc.final} ⭐</div>
+              <div class="meter-lbl">Sao lượt này</div>
+            </div>
+          `;
+          if (state.quiz) {
+            hint.textContent = `Đang tính: ${src.primaryCorrect}×5 + ${src.makeupCorrect}×2 − ${src.wrongCount}×1 = ${calc.raw} → thực nhận +${calc.final} ⭐.`;
+          } else if (state.lastSummary) {
+            hint.textContent = `Vừa hoàn thành lượt gần nhất: ${src.primaryCorrect}×5 + ${src.makeupCorrect}×2 − ${src.wrongCount}×1 = +${calc.final} ⭐ đã cộng vào ví.`;
+          } else {
+            hint.textContent = "Bấm “Bắt đầu làm bài” hoặc tab “Học ngay” trong khung điện thoại, thử chọn cả đáp án đúng lẫn sai để xem công thức chạy thật!";
+          }
+
+          const title = document.getElementById("modeExplainTitle");
+          const list = document.getElementById("modeExplainList");
+          if (state.phoneMode === "study_only") {
+            title.textContent = "📚 Chế độ: Chỉ học & tích sao (Không khóa máy)";
+            list.innerHTML = `
+              <li><b>Phù hợp nhất:</b> Điện thoại của Bố Mẹ cho bé mượn học, hoặc máy phụ không cần khóa ứng dụng.</li>
+              <li>Bé mở app chỉ thấy 3 việc rõ ràng: <b>Xem ví sao</b> → <b>Làm bài tích sao</b> → <b>Đổi quà</b>.</li>
+              <li>Số sao đồng bộ tức thì lên LXC và TV ở nhà (bố mẹ vẫn quản lý quà trong tab <b>Live → Quà tặng &amp; Sao</b> trên PWA).</li>
+              <li>Không cần cấp quyền Trợ năng / Vẽ đè màn hình.</li>
+            `;
+          } else {
+            title.textContent = "🔒 Chế độ: Máy riêng của bé (Có khóa app giải trí)";
+            list.innerHTML = `
+              <li><b>Phù hợp nhất:</b> Điện thoại hoặc máy tính bảng Android giao riêng cho bé dùng.</li>
+              <li>Dùng <b>chung 1 quỹ thời gian/ngày</b> với TV (tính năng Đợt 5A vừa hoàn thành).</li>
+              <li>Hiển thị thêm thẻ quỹ giờ còn lại &amp; nút <b>Mở app giải trí</b> (YouTube Kids, game...).</li>
+              <li>Bé vẫn có thể làm bài tích sao không mở app giải trí bất cứ lúc nào!</li>
+            `;
+          }
+        }
+
+        function renderHome(body) {
+          const child = getChild(state.activeChildId);
+          const goal = getGoalGift(child);
+          const pct = Math.min(100, Math.round((child.stars / goal.cost) * 100));
+          const remain = Math.max(0, goal.cost - child.stars);
+
+          const subjects = [
+            { id: "all", label: "Tất cả môn" },
+            { id: "math", label: "🔢 Toán" },
+            { id: "english", label: "🇬🇧 Tiếng Anh" },
+            { id: "vietnamese", label: "📖 Tiếng Việt" },
+            { id: "it", label: "💻 Tin học" },
+          ];
+
+          body.innerHTML = `
+            <section class="hero-wallet">
+              <div class="hero-top">
+                <div>
+                  <div class="hero-label">Ví sao của ${esc(child.name)} (${esc(child.grade)})</div>
+                  <div class="hero-stars">⭐ ${child.stars}</div>
+                </div>
+                <span class="streak-pill">🔥 ${child.streak} ngày</span>
+              </div>
+              <div class="hero-goal">
+                <div class="hero-goal-top">
+                  <span>Mục tiêu: ${esc(goal.icon)} ${esc(goal.title)}</span>
+                  <span>${child.stars}/${goal.cost} ⭐</span>
+                </div>
+                <div class="hero-bar"><span style="width:${pct}%;"></span></div>
+                <div style="font-size:0.65rem; font-weight:700; margin-top:4px; opacity:0.95;">
+                  ${remain > 0 ? "Còn thiếu " + remain + " ⭐ nữa là đổi được rồi!" : "Đủ sao rồi! Bấm Đổi quà ngay thôi 🎉"}
+                </div>
+              </div>
+            </section>
+
+            ${
+              state.phoneMode === "locked_device"
+                ? `
+                  <section class="quota-card">
+                    <div>
+                      <div class="quota-title">⏱️ QUỸ GIẢI TRÍ CHUNG (TV + ĐT)</div>
+                      <div class="quota-val">Còn ${child.remainingMin}/${child.limitMin} phút hôm nay</div>
+                    </div>
+                    <button type="button" class="btn-green-sm" id="openAppsBtn">▶ Mở app</button>
+                  </section>
+                `
+                : ""
+            }
+
+            <section class="kid-card">
+              <div style="font-size:0.96rem; font-weight:900; color:var(--text-strong);">📝 Làm bài tập tích sao</div>
+              <div style="font-size:0.74rem; font-weight:600; color:var(--text-muted); margin-top:3px;">
+                Hoàn thành lượt 5 câu để cộng sao ngay vào ví &amp; đồng bộ lên TV.
+              </div>
+              <div class="rule-pills">
+                <span class="rule-pill ok">Đúng +5 ⭐</span>
+                <span class="rule-pill bad">Sai −1 ⭐</span>
+                <span class="rule-pill makeup">Câu bù +2 ⭐</span>
+              </div>
+              <div class="subject-chips">
+                ${subjects
+                  .map(
+                    (s) => `
+                    <button type="button" class="sub-chip ${state.selectedSubject === s.id ? "active" : ""}" data-sub="${s.id}">
+                      ${s.label}
+                    </button>
+                  `
+                  )
+                  .join("")}
+              </div>
+              <button type="button" class="cta-primary" id="startQuizBtn">▶ Bắt đầu làm 5 câu</button>
+            </section>
+
+            <section class="kid-card">
+              <button type="button" class="store-teaser" id="goStoreCard">
+                <div class="store-teaser-left">
+                  <div class="teaser-ico">🎁</div>
+                  <div style="min-width:0;">
+                    <div style="font-size:0.9rem; font-weight:900; color:var(--text-strong);">Cửa hàng đổi quà (${state.gifts.length} món)</div>
+                    <div style="font-size:0.7rem; font-weight:600; color:var(--text-muted);">Đổi kem, truyện tranh, Lego hoặc +15 phút xem TV</div>
+                  </div>
+                </div>
+                <span style="font-size:1.1rem; font-weight:900; color:var(--pipo-pink);">→</span>
+              </button>
+            </section>
+          `;
+
+          const appsBtn = body.querySelector("#openAppsBtn");
+          if (appsBtn) {
+            appsBtn.addEventListener("click", () => {
+              showToast("🔒 Mô phỏng: Mở danh sách app giải trí được phép");
+            });
+          }
+
+          body.querySelectorAll("[data-sub]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.selectedSubject = btn.getAttribute("data-sub");
+              renderHome(body);
+            });
+          });
+
+          body.querySelector("#startQuizBtn").addEventListener("click", startQuizRound);
+          body.querySelector("#goStoreCard").addEventListener("click", () => {
+            state.screen = "store";
+            renderAll();
+          });
+        }
+
+        function renderQuiz(body) {
+          if (!state.quiz) {
+            startQuizRound();
+            return;
+          }
+          const qz = state.quiz;
+          const q = qz.current;
+          const done = qz.primaryCorrect + qz.makeupCorrect;
+          const pct = Math.min(100, Math.round((done / qz.baseGoal) * 100));
+          const liveStars = calcRoundStars(qz).final;
+          const letters = ["A", "B", "C", "D"];
+          const badgeColors = ["#E41E66", "#0284C7", "#48B158", "#F97316"];
+          const isTwo = q.options.length === 2;
+
+          body.innerHTML = `
+            <div class="quiz-top-meta">
+              <span class="quiz-slot-pill">Hoàn thành ${done}/${qz.baseGoal} câu</span>
+              <span class="quiz-star-pill">Lượt này: +${liveStars} ⭐</span>
+            </div>
+
+            <div class="quiz-prog-track"><div class="quiz-prog-fill" style="width:${pct}%;"></div></div>
+
+            <section class="q-card">
+              <div class="q-badges">
+                <span class="q-sub-badge">${esc(q.subjectLabel)}</span>
+                <span class="q-value-badge ${qz.currentIsMakeup ? "makeup" : "normal"}">
+                  ${qz.currentIsMakeup ? "🔄 Câu bù (+2 ⭐)" : "✨ Câu chính (+5 ⭐)"}
+                </span>
+              </div>
+              <div class="q-prompt">${esc(q.prompt)}</div>
+              <div class="q-tts-row">
+                <button type="button" class="tts-btn" id="ttsReadBtn">${q.tts ? "🔊 Nghe phát âm" : "🔊 Đọc câu hỏi"}</button>
+                ${q.tts ? `<button type="button" class="tts-btn slow" id="ttsSlowBtn">🐢 Nghe chậm</button>` : ""}
+              </div>
+            </section>
+
+            <div class="options-stack ${isTwo ? "two-col" : ""}">
+              ${q.options
+                .map((opt, idx) => {
+                  let cls = "opt-btn";
+                  if (qz.selectedIdx !== null) {
+                    if (idx === q.answer) cls += " correct";
+                    else if (idx === qz.selectedIdx) cls += " wrong";
+                  }
+                  return `
+                    <button type="button" class="${cls}" data-opt="${idx}" ${qz.selectedIdx !== null ? "disabled" : ""}>
+                      <span class="opt-letter" style="background:${qz.selectedIdx !== null && idx === q.answer ? "#48B158" : badgeColors[idx]};">${letters[idx]}</span>
+                      <span style="min-width:0;">${esc(opt)}</span>
+                    </button>
+                  `;
+                })
+                .join("")}
+            </div>
+
+            ${
+              qz.selectedIdx !== null
+                ? `
+                  <div class="feedback-box ${qz.selectedIdx === q.answer ? "ok" : "bad"}">
+                    ${esc(qz.lastDeltaMsg)}<br />
+                    <span style="font-weight:600;">💡 ${esc(q.explain)}</span>
+                  </div>
+                  <button type="button" class="cta-primary" id="quizNextBtn" ${qz.waitSec > 0 ? "disabled style='background:#CBD5E1; box-shadow:none;'" : ""}>
+                    ${
+                      qz.waitSec > 0
+                        ? "Đọc giải thích... (" + qz.waitSec + "s)"
+                        : done >= qz.baseGoal
+                          ? "🎉 Xem tổng kết sao!"
+                          : "Câu tiếp theo →"
+                    }
+                  </button>
+                `
+                : `
+                  <div style="text-align:center; font-size:0.72rem; font-weight:700; color:var(--text-muted); margin-top:4px;">
+                    Thử bấm cả đáp án <b>đúng</b> và <b>sai</b> để trải nghiệm công thức +5 / −1 / +2!
+                  </div>
+                `
+            }
+          `;
+
+          body.querySelector("#ttsReadBtn").addEventListener("click", () => showToast("🔊 Mô phỏng đọc câu hỏi bằng TTS"));
+          const slowBtn = body.querySelector("#ttsSlowBtn");
+          if (slowBtn) {
+            slowBtn.addEventListener("click", () => showToast("🐢 Mô phỏng đọc chậm 0.65x"));
+          }
+
+          body.querySelectorAll("[data-opt]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              if (qz.selectedIdx !== null) return;
+              const idx = Number(btn.getAttribute("data-opt"));
+              qz.selectedIdx = idx;
+              const ok = idx === q.answer;
+              if (ok) {
+                if (qz.currentIsMakeup) {
+                  qz.makeupCorrect += 1;
+                  qz.pendingMakeup = Math.max(0, qz.pendingMakeup - 1);
+                  qz.lastDeltaMsg = "🔄 Làm đúng câu bù! +2 ⭐";
+                } else {
+                  qz.primaryCorrect += 1;
+                  qz.lastDeltaMsg = "🎉 Chính xác! +5 ⭐";
+                }
+                qz.waitSec = 0;
+                renderAll();
+              } else {
+                qz.wrongCount += 1;
+                if (!qz.currentIsMakeup) {
+                  qz.pendingMakeup += 1;
+                  qz.makeupQueue.push(q);
+                  qz.lastDeltaMsg = "Chưa đúng rồi (−1 ⭐) • Đã chuyển thành câu bù (+2 ⭐)";
+                } else {
+                  qz.makeupQueue.push(q);
+                  qz.lastDeltaMsg = "Vẫn chưa đúng câu bù (−1 ⭐) • Sẽ hỏi lại nhé!";
+                }
+                qz.waitSec = 2;
+                renderAll();
+                clearInterval(waitTimer);
+                waitTimer = setInterval(() => {
+                  if (!state.quiz) {
+                    clearInterval(waitTimer);
+                    return;
+                  }
+                  state.quiz.waitSec = Math.max(0, state.quiz.waitSec - 1);
+                  if (state.quiz.waitSec === 0) clearInterval(waitTimer);
+                  if (state.screen === "quiz") renderQuiz(document.getElementById("appBody"));
+                }, 1000);
+              }
+            });
+          });
+
+          const nextBtn = body.querySelector("#quizNextBtn");
+          if (nextBtn) {
+            nextBtn.addEventListener("click", () => {
+              if (qz.waitSec > 0) return;
+              advanceQuiz();
+            });
+          }
+        }
+
+        function renderSummary(body) {
+          const s = state.lastSummary || { baseGoal: 5, primaryCorrect: 5, makeupCorrect: 0, wrongCount: 0, rawStars: 25, earnedStars: 25 };
+          const child = getChild(state.activeChildId);
+          const goal = getGoalGift(child);
+          const pct = Math.min(100, Math.round((child.stars / goal.cost) * 100));
+
+          body.innerHTML = `
+            <section class="summary-hero">
+              <div style="font-size:3rem; line-height:1;">${s.wrongCount === 0 ? "🏆" : "🎉"}</div>
+              <div style="font-size:1.3rem; font-weight:900; color:var(--text-strong); margin-top:6px;">
+                ${s.wrongCount === 0 ? "Xuất sắc! Không sai câu nào!" : "Hoàn thành lượt học!"}
+              </div>
+              <div class="summary-total-badge">+${s.earnedStars} ⭐</div>
+              <div style="font-size:0.72rem; font-weight:700; color:var(--text-muted); margin-top:6px;">
+                Ví sao của ${esc(child.name)} hiện có: <b style="color:#B45309;">⭐ ${child.stars} sao</b>
+              </div>
+
+              <div class="breakdown-table">
+                <div class="bd-row">
+                  <span>✨ Câu đúng ngay (${s.primaryCorrect} × +5)</span>
+                  <span style="color:var(--pipo-green);">+${s.primaryCorrect * 5} ⭐</span>
+                </div>
+                <div class="bd-row">
+                  <span>🔄 Câu bù đúng (${s.makeupCorrect} × +2)</span>
+                  <span style="color:var(--pipo-orange);">+${s.makeupCorrect * 2} ⭐</span>
+                </div>
+                <div class="bd-row">
+                  <span>❌ Trả lời sai (${s.wrongCount} × −1)</span>
+                  <span style="color:var(--pipo-rose);">−${s.wrongCount} ⭐</span>
+                </div>
+                <div class="bd-row">
+                  <span>Tổng cộng vào ví (tối thiểu 0)</span>
+                  <span style="color:#B45309;">+${s.earnedStars} ⭐</span>
+                </div>
+              </div>
+            </section>
+
+            <section class="kid-card">
+              <div style="display:flex; justify-content:space-between; font-size:0.74rem; font-weight:800; margin-bottom:6px;">
+                <span>${esc(goal.icon)} ${esc(goal.title)}</span>
+                <span>${child.stars}/${goal.cost} ⭐</span>
+              </div>
+              <div class="mini-prog" style="height:8px;"><span style="width:${pct}%;"></span></div>
+              <button type="button" class="cta-primary" id="sumGoStoreBtn">🎁 Vào Cửa hàng đổi quà</button>
+              <button type="button" class="cta-secondary" id="sumRetryBtn" style="margin-top:9px;">📝 Làm thêm lượt mới</button>
+            </section>
+          `;
+
+          body.querySelector("#sumGoStoreBtn").addEventListener("click", () => {
+            state.screen = "store";
+            renderAll();
+          });
+          body.querySelector("#sumRetryBtn").addEventListener("click", startQuizRound);
+        }
+
+        function renderStore(body) {
+          const child = getChild(state.activeChildId);
+          const myRedemptions = state.redemptions.filter((r) => r.childId === child.id);
+          const myPending = myRedemptions.filter((r) => r.status === "pending").length;
+
+          body.innerHTML = `
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+              <div>
+                <div style="font-size:1rem; font-weight:900; color:var(--text-strong);">🎁 Cửa hàng đổi quà</div>
+                <div style="font-size:0.7rem; font-weight:600; color:var(--text-muted);">Đồng bộ trực tiếp với TV &amp; PWA</div>
+              </div>
+              <span class="quiz-star-pill" style="font-size:0.84rem;">⭐ ${child.stars}</span>
+            </div>
+
+            <div class="store-subtabs">
+              <button type="button" class="store-subtab ${state.storeTab === "catalog" ? "active" : ""}" data-stab="catalog">
+                🛍️ Đổi quà (${state.gifts.length})
+              </button>
+              <button type="button" class="store-subtab ${state.storeTab === "my_gifts" ? "active" : ""}" data-stab="my_gifts">
+                🎟️ Quà của con ${myPending > 0 ? `<span class="mini-badge">${myPending}</span>` : ""}
+              </button>
+            </div>
+
+            ${
+              state.storeTab === "catalog"
+                ? `
+                  <div class="gift-grid-2">
+                    ${state.gifts
+                      .map((g) => {
+                        const can = child.stars >= g.cost;
+                        const pct = Math.min(100, Math.round((child.stars / g.cost) * 100));
+                        return `
+                          <button type="button" class="gift-tile" data-gift="${g.id}">
+                            <div style="display:flex; flex-direction:column; gap:6px;">
+                              <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:4px;">
+                                <div class="gift-tile-ico" style="background:${g.bg};">${esc(g.icon)}</div>
+                                <span class="gift-tile-tag ${g.type === "digital" ? "digital" : "physical"}">
+                                  ${g.type === "digital" ? "Cộng ngay" : "Bố Mẹ trao"}
+                                </span>
+                              </div>
+                              <div class="gift-tile-title">${esc(g.title)}</div>
+                            </div>
+                            <div style="display:flex; flex-direction:column; gap:5px;">
+                              <div class="gift-tile-cost">${can ? "⭐ " + g.cost + " sao" : "⭐ " + child.stars + "/" + g.cost}</div>
+                              ${can ? "" : `<div class="mini-prog"><span style="width:${pct}%;"></span></div>`}
+                              <div class="gift-tile-btn ${can ? "" : "earn"}">${can ? "Đổi ngay" : "Học kiếm thêm"}</div>
+                            </div>
+                          </button>
+                        `;
+                      })
+                      .join("")}
+                  </div>
+                `
+                : `
+                  <div style="display:flex; flex-direction:column; gap:9px;">
+                    ${
+                      myRedemptions.length === 0
+                        ? `<div class="kid-card" style="text-align:center; font-size:0.78rem; color:var(--text-muted);">Chưa đổi món quà nào.</div>`
+                        : myRedemptions
+                            .map(
+                              (r) => `
+                              <div class="my-gift-row">
+                                <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+                                  <span style="width:36px; height:36px; border-radius:11px; background:var(--background); display:grid; place-items:center; font-size:1.25rem; flex-shrink:0;">${esc(r.icon)}</span>
+                                  <div style="min-width:0;">
+                                    <div style="font-size:0.8rem; font-weight:900; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(r.title)}</div>
+                                    <div style="font-size:0.66rem; font-weight:600; color:var(--text-muted);">${r.cost} ⭐ · ${esc(r.time)}</div>
+                                  </div>
+                                </div>
+                                <span class="status-chip ${r.status}">${r.status === "pending" ? "⏳ Chờ trao" : "✅ Đã nhận"}</span>
+                              </div>
+                            `
+                            )
+                            .join("")
+                    }
+                  </div>
+                `
+            }
+          `;
+
+          body.querySelectorAll("[data-stab]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.storeTab = btn.getAttribute("data-stab");
+              renderStore(body);
+            });
+          });
+
+          body.querySelectorAll("[data-gift]").forEach((tile) => {
+            tile.addEventListener("click", () => {
+              const g = state.gifts.find((x) => x.id === tile.getAttribute("data-gift"));
+              if (!g) return;
+              if (child.stars >= g.cost) {
+                state.modalGiftId = g.id;
+                renderModal();
+              } else {
+                startQuizRound();
+                showToast("📝 Làm thêm 5 câu để kiếm sao đổi " + g.title + "!");
+              }
+            });
+          });
+        }
+
+        function renderModal() {
+          const host = document.getElementById("phoneModalHost");
+          const g = state.gifts.find((x) => x.id === state.modalGiftId);
+          if (!g) {
+            host.innerHTML = "";
+            return;
+          }
+          const child = getChild(state.activeChildId);
+          const after = child.stars - g.cost;
+          // Modal Safety: overlay click does NOT close modal
+          host.innerHTML = `
+            <div class="phone-modal-overlay" role="dialog" aria-modal="true" aria-label="Xác nhận đổi quà">
+              <div class="phone-modal-card">
+                <button type="button" class="modal-x" id="pmCloseX" aria-label="Đóng">✕</button>
+                <div style="font-size:2.6rem;">${esc(g.icon)}</div>
+                <div style="font-size:1.05rem; font-weight:900; color:var(--text-strong); margin-top:6px;">
+                  Đổi “${esc(g.title)}”?
+                </div>
+                <div style="margin:10px 0; padding:10px; background:var(--background); border-radius:14px; font-size:0.86rem; font-weight:900;">
+                  <span style="color:#B45309;">⭐ ${child.stars}</span>
+                  <span style="color:var(--text-muted);"> − ${g.cost} → </span>
+                  <span style="color:var(--pipo-green);">còn ${after} ⭐</span>
+                </div>
+                <div style="font-size:0.72rem; font-weight:600; color:var(--text-muted); margin-bottom:13px;">
+                  ${g.type === "digital" ? "Quà tự động cộng +" + g.minutes + " phút vào quỹ xem TV hôm nay." : "Sẽ gửi thông báo để Bố Mẹ trao quà ngoài đời."}
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1.25fr; gap:8px;">
+                  <button type="button" class="cta-secondary" id="pmCancel">Hủy bỏ</button>
+                  <button type="button" class="cta-primary" id="pmConfirm" style="margin-top:0; padding:11px;">✓ Đổi ngay</button>
+                </div>
+              </div>
+            </div>
+          `;
+          const close = () => {
+            state.modalGiftId = null;
+            renderModal();
+          };
+          host.querySelector("#pmCloseX").addEventListener("click", close);
+          host.querySelector("#pmCancel").addEventListener("click", close);
+          host.querySelector("#pmConfirm").addEventListener("click", () => {
+            if (child.stars < g.cost) {
+              close();
+              return;
+            }
+            child.stars -= g.cost;
+            if (g.type === "digital") {
+              child.remainingMin += g.minutes;
+              child.limitMin += g.minutes;
+            }
+            state.redemptions.unshift({
+              id: "rd_" + ++nextId,
+              childId: child.id,
+              icon: g.icon,
+              title: g.title,
+              cost: g.cost,
+              status: g.type === "digital" ? "fulfilled" : "pending",
+              time: nowHHMM(),
+            });
+            state.modalGiftId = null;
+            state.storeTab = "my_gifts";
+            renderAll();
+            showToast(g.type === "digital" ? "🎉 Đã cộng +" + g.minutes + " phút xem TV!" : "📩 Đã gửi yêu cầu tới Bố Mẹ!");
+          });
+        }
+
+        function renderBottomNav() {
+          const child = getChild(state.activeChildId);
+          const pending = state.redemptions.filter((r) => r.childId === child.id && r.status === "pending").length;
+          const badge = document.getElementById("navPendingBadge");
+          badge.textContent = String(pending);
+          badge.style.display = pending > 0 ? "inline-grid" : "none";
+
+          const activeKey = state.screen === "summary" ? "quiz" : state.screen;
+          document.querySelectorAll(".kid-nav-btn[data-nav]").forEach((btn) => {
+            btn.classList.toggle("active", btn.getAttribute("data-nav") === activeKey);
+          });
+        }
+
+        function renderAll() {
+          renderStudioBar();
+          renderExplainPanel();
+          const body = document.getElementById("appBody");
+          if (state.screen === "home") renderHome(body);
+          else if (state.screen === "quiz") renderQuiz(body);
+          else if (state.screen === "summary") renderSummary(body);
+          else renderStore(body);
+          renderBottomNav();
+          renderModal();
+        }
+
+        /* ===== Global Handlers ===== */
+        document.querySelectorAll(".seg-btn[data-phone-mode]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.phoneMode = btn.getAttribute("data-phone-mode");
+            renderAll();
+          });
+        });
+
+        document.querySelectorAll(".kid-nav-btn[data-nav]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const target = btn.getAttribute("data-nav");
+            if (target === "quiz") {
+              if (!state.quiz) startQuizRound();
+              else {
+                state.screen = "quiz";
+                renderAll();
+              }
+            } else {
+              state.screen = target;
+              renderAll();
+            }
+          });
+        });
+
+        document.getElementById("quickChildToggle").addEventListener("click", () => {
+          const idx = state.children.findIndex((c) => c.id === state.activeChildId);
+          state.activeChildId = state.children[(idx + 1) % state.children.length].id;
+          state.modalGiftId = null;
+          renderAll();
+        });
+
+        document.getElementById("resetBtn").addEventListener("click", () => {
+          clearInterval(waitTimer);
+          state = createInitialState();
+          renderAll();
+          showToast("↺ Đã đặt lại dữ liệu mẫu");
+        });
+
+        renderAll();
+      })();
+    </script>
+  </body>
+</html>

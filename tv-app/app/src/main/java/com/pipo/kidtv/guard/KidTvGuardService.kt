@@ -1,20 +1,27 @@
 package com.pipo.kidtv.guard
 
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.UiModeManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Process
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import com.pipo.kidtv.BuildConfig
@@ -24,6 +31,8 @@ import com.pipo.kidtv.data.JsonParsers
 import com.pipo.kidtv.data.KidTvApi
 import com.pipo.kidtv.data.LocalStore
 import com.pipo.kidtv.data.OvertimeStatus
+import com.pipo.kidtv.data.PendingQuizQueue
+import com.pipo.kidtv.data.PendingQuizSubmission
 import com.pipo.kidtv.data.BlockedSchedule
 import com.pipo.kidtv.data.TvMode
 import com.pipo.kidtv.data.TvProfile
@@ -36,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.WebSocket
 import org.json.JSONObject
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -95,6 +105,11 @@ class KidTvGuardService : Service() {
     private var ledgerLoaded = false
     private var savedLedger = ""
     private var flushingUsage = false
+    private var flushingQuizzes = false
+    private var updatingApk = false
+    private var usageFallbackTick = 0
+    private var appWatchDeltaSec = 0
+    private var lastTrackedAppPkg: String? = null
     private val handledOvertimeIds = mutableSetOf<String>()
 
     @Volatile
@@ -180,7 +195,16 @@ class KidTvGuardService : Service() {
     private suspend fun initFromStoreAndConnect() {
         val url = store.getServerUrl()
         val token = store.getTvToken()
-        GuardStateHolder.update { it.copy(serverUrl = url, tvToken = token) }
+        val isTv = detectDeviceType() == "tv"
+        val studyOnly = if (isTv) false else store.getPhoneStudyOnlyMode()
+        GuardStateHolder.update {
+            it.copy(
+                serverUrl = url,
+                tvToken = token,
+                isTvDevice = isTv,
+                phoneStudyOnlyMode = studyOnly
+            )
+        }
 
         if (token.isBlank()) {
             GuardStateHolder.update { it.copy(mode = TvMode.SETUP, online = false) }
@@ -202,6 +226,8 @@ class KidTvGuardService : Service() {
                     st.copy(
                         profiles = parsed.profiles,
                         subjects = parsed.subjects,
+                        rewards = parsed.rewards,
+                        redemptions = parsed.redemptions,
                         settings = parsed.settings,
                         mode = if (st.mode == TvMode.SETUP) TvMode.LOCK else st.mode
                     )
@@ -209,7 +235,36 @@ class KidTvGuardService : Service() {
             }
         }
 
+        // Restore an in-progress WATCH session across service restart
+        val savedChild = store.getActiveChildId()
+        val savedRem = store.getSessionRemainingSec()
+        val savedAt = store.getSessionSavedAtMs()
+        if (GuardStateHolder.current.mode == TvMode.LOCK && savedChild != null) {
+            val restoredSec = SessionRules.restoreWatchRemainingSec(
+                savedChildId = savedChild,
+                savedRemainingSec = savedRem,
+                savedAtMs = savedAt,
+                nowMs = System.currentTimeMillis()
+            )
+            val profile = GuardStateHolder.current.profiles.firstOrNull { it.id == savedChild }
+            if (restoredSec > 0 && profile != null && currentBlock(profile) == null) {
+                warn1Fired = restoredSec <= GuardStateHolder.current.settings.warn1Min * 60
+                warn2Fired = restoredSec <= GuardStateHolder.current.settings.warn2Min * 60
+                GuardStateHolder.update {
+                    it.copy(
+                        mode = TvMode.WATCH,
+                        activeChildId = savedChild,
+                        sessionRemainingSec = restoredSec,
+                        adultMode = false
+                    )
+                }
+            } else {
+                store.saveSessionState(null, 0, 0L)
+            }
+        }
+
         refreshBootstrapFromServer()
+        runCatching { checkAppUpdate() }
         connectWebSocket()
         syncInstalledApps()
     }
@@ -229,6 +284,8 @@ class KidTvGuardService : Service() {
                     online = true,
                     profiles = parsed.profiles,
                     subjects = parsed.subjects,
+                    rewards = parsed.rewards,
+                    redemptions = parsed.redemptions,
                     settings = parsed.settings,
                     mode = if (st.mode == TvMode.SETUP) TvMode.LOCK else st.mode,
                     statusBanner = null
@@ -237,6 +294,68 @@ class KidTvGuardService : Service() {
         }.onFailure {
             GuardStateHolder.update { st ->
                 st.copy(online = false, mode = if (st.mode == TvMode.SETUP) TvMode.LOCK else st.mode)
+            }
+        }
+    }
+
+    suspend fun checkAppUpdate() {
+        if (GuardStateHolder.current.tvToken.isBlank()) return
+        runCatching {
+            val info = api.fetchAppVersion()
+            val offer = if (OtaUpdater.shouldOfferUpdate(BuildConfig.VERSION_CODE, info)) info else null
+            GuardStateHolder.update { it.copy(availableUpdate = offer) }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        if (updatingApk) return
+        updatingApk = true
+        scope.launch {
+            try {
+                if (GuardStateHolder.current.availableUpdate == null) {
+                    checkAppUpdate()
+                }
+                val info = GuardStateHolder.current.availableUpdate
+                if (info == null) {
+                    overlay.showBanner("✅ Ứng dụng đã ở bản mới nhất (v${BuildConfig.VERSION_NAME})", "#48B158", 6)
+                    return@launch
+                }
+                GuardStateHolder.update {
+                    it.copy(updateProgress = "Đang tải v${info.versionName}...")
+                }
+                val apkFile = File(cacheDir, "ota/pipo-kidtv-tv.apk")
+                val url = OtaUpdater.resolveDownloadUrl(GuardStateHolder.current.serverUrl, info.downloadUrl)
+                var lastBucket = -1
+                api.downloadApk(
+                    downloadUrl = url,
+                    destFile = apkFile,
+                    expectedSha256 = info.apkSha256,
+                    onProgress = { pct ->
+                        val bucket = pct / 10
+                        if (bucket != lastBucket) {
+                            lastBucket = bucket
+                            GuardStateHolder.update {
+                                it.copy(updateProgress = "Đang tải v${info.versionName} (${pct}%)...")
+                            }
+                        }
+                    }
+                )
+                GuardStateHolder.update { it.copy(updateProgress = null) }
+                // Temporarily enter Adult Mode so KidTvAccessibilityService does not block packageinstaller
+                enterAdultMode(durationMin = 5)
+                val started = OtaUpdater.launchApkInstaller(this@KidTvGuardService, apkFile)
+                if (!started) {
+                    overlay.showBanner("⚠️ Không mở được trình cài đặt APK.", "#F97316", 8)
+                }
+            } catch (exc: Exception) {
+                GuardStateHolder.update { it.copy(updateProgress = null) }
+                overlay.showBanner(
+                    "⚠️ Lỗi cập nhật APK: ${exc.message ?: "không rõ"}",
+                    "#E41E66",
+                    8
+                )
+            } finally {
+                updatingApk = false
             }
         }
     }
@@ -257,9 +376,12 @@ class KidTvGuardService : Service() {
                 if (missedEvents) {
                     missedEvents = false
                     scope.launch {
+                        flushPendingQuizzes()
                         refreshBootstrapFromServer()
                         checkWaitingOvertime()
                     }
+                } else {
+                    scope.launch { flushPendingQuizzes() }
                 }
             },
             onClosed = onClosed@{
@@ -304,6 +426,19 @@ class KidTvGuardService : Service() {
                     }
                 }
                 "overtime_decided" -> onOvertimeDecided(payload)
+                "reward_decided" -> {
+                    val statusVal = payload.optString("status")
+                    val title = payload.optString("reward_title", "quà")
+                    val refunded = payload.optInt("refunded_stars", 0)
+                    refreshBootstrapFromServer()
+                    if (statusVal == "fulfilled") {
+                        sfx.playUnlock()
+                        overlay.showBanner("🎁 Bố Mẹ đã trao quà: $title!", "#48B158", 7)
+                    } else if (statusVal == "rejected") {
+                        overlay.showBanner("↩ Đã hủy đổi “$title” và hoàn +$refunded ⭐", "#F97316", 7)
+                    }
+                }
+                "reward_redeemed" -> refreshBootstrapFromServer()
                 "control_command" -> {
                     when (payload.optString("command")) {
                         "lock" -> lockNow()
@@ -323,6 +458,13 @@ class KidTvGuardService : Service() {
                             }
                         }
                         "standby" -> triggerStandby()
+                        "check_update" -> scope.launch {
+                            checkAppUpdate()
+                            GuardStateHolder.current.availableUpdate?.let { info ->
+                                overlay.showBanner("⬇ Đã có bản cập nhật v${info.versionName}!", "#0284C7", 8)
+                            }
+                        }
+                        "install_update" -> downloadAndInstallUpdate()
                     }
                 }
                 "config_updated" -> refreshBootstrapFromServer()
@@ -344,7 +486,17 @@ class KidTvGuardService : Service() {
                 delay(15000)
                 val st = GuardStateHolder.current
                 if (st.tvToken.isNotBlank() && st.mode != TvMode.SETUP) {
+                    if (st.mode == TvMode.WATCH && st.activeChildId != null) {
+                        runCatching {
+                            store.saveSessionState(
+                                st.activeChildId,
+                                st.sessionRemainingSec,
+                                System.currentTimeMillis()
+                            )
+                        }
+                    }
                     runCatching { flushUsage() }
+                    runCatching { flushPendingQuizzes() }
                     checkWaitingOvertime()
                     sendHeartbeat()
                 }
@@ -354,6 +506,12 @@ class KidTvGuardService : Service() {
 
     private fun tickOneSecond() {
         val st = GuardStateHolder.current
+        if (!st.adultMode && st.mode != TvMode.SETUP && (st.isTvDevice || !st.phoneStudyOnlyMode)) {
+            usageFallbackTick += 1
+            if (usageFallbackTick % 2 == 0 && !isAccessibilityActive() && isUsageStatsActive()) {
+                enforceForegroundViaUsageStats(st)
+            }
+        }
         if (st.adultMode) {
             overlay.updateMiniTimer(false, "", false)
             if (st.adultExpiresAtMs > 0 && System.currentTimeMillis() >= st.adultExpiresAtMs) {
@@ -370,6 +528,7 @@ class KidTvGuardService : Service() {
                     pauseBackgroundMedia()
                     overlay.updateMiniTimer(false, "", false)
                     GuardStateHolder.update { SessionRules.toBedtime(it, blocked.label) }
+                    scope.launch { store.saveSessionState(null, 0, 0L) }
                     bringMainToFront()
                     onWatchEnded()
                     return
@@ -378,6 +537,15 @@ class KidTvGuardService : Service() {
 
             val nextSec = (st.sessionRemainingSec - 1).coerceAtLeast(0)
             st.activeChildId?.let { ledger.addUsed(todayStr(), it) }
+            val curPkg = st.activeAppPackage
+            if (!curPkg.isNullOrBlank() && curPkg != packageName && curPkg != "com.android.systemui") {
+                if (lastTrackedAppPkg == curPkg) {
+                    appWatchDeltaSec = (appWatchDeltaSec + 1).coerceAtMost(300)
+                } else {
+                    lastTrackedAppPkg = curPkg
+                    appWatchDeltaSec = 1
+                }
+            }
             GuardStateHolder.update { it.copy(sessionRemainingSec = nextSec) }
 
             val warn1Sec = st.settings.warn1Min * 60
@@ -422,6 +590,7 @@ class KidTvGuardService : Service() {
                 }
                 overlay.updateMiniTimer(false, "", false)
                 GuardStateHolder.update { SessionRules.toTimeout(it) }
+                scope.launch { store.saveSessionState(null, 0, 0L) }
                 bringMainToFront()
                 onWatchEnded()
             }
@@ -502,8 +671,131 @@ class KidTvGuardService : Service() {
         }
     }
 
+    private fun isAccessibilityActive(): Boolean {
+        if (KidTvAccessibilityService.instance != null) return true
+        val enabled = runCatching {
+            Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+        }.getOrNull().orEmpty()
+        return enabled.contains("$packageName/")
+    }
+
+    private fun isOverlayActive(): Boolean = Settings.canDrawOverlays(this)
+
+    private fun isUsageStatsActive(): Boolean = runCatching {
+        val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+        }
+        mode == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    private fun pollForegroundPackageViaUsageStats(): String? = runCatching {
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val now = System.currentTimeMillis()
+        val events = usm.queryEvents(now - 6_000L, now)
+        val ev = UsageEvents.Event()
+        var lastPkg: String? = null
+        while (events.hasNextEvent()) {
+            events.getNextEvent(ev)
+            if (ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
+                lastPkg = ev.packageName
+            }
+        }
+        lastPkg
+    }.getOrNull()
+
+    private fun enforceForegroundViaUsageStats(st: GuardUiState) {
+        val pkg = pollForegroundPackageViaUsageStats() ?: return
+        if (pkg == "com.android.systemui" || pkg == packageName) return
+        val label = runCatching {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(ai).toString()
+        }.getOrDefault(pkg)
+        GuardStateHolder.update { it.copy(activeAppPackage = pkg, activeAppLabel = label) }
+        when (st.mode) {
+            TvMode.LOCK, TvMode.QUIZ, TvMode.TIMEOUT, TvMode.BEDTIME -> {
+                if (st.isTvDevice || !st.phoneStudyOnlyMode) bringMainToFront()
+            }
+            TvMode.QUIZ_SUMMARY, TvMode.REWARD_STORE -> Unit
+            TvMode.WATCH -> {
+                if ((st.isTvDevice || !st.phoneStudyOnlyMode) &&
+                    ScheduleEvaluator.isPackageBlocked(pkg, st.activeProfile, st.adultMode, packageName)
+                ) {
+                    openHomeLauncher()
+                    overlay.showBanner("🛡️ Ứng dụng \"$label\" đang bị bố mẹ khóa.", "#F97316", 6)
+                }
+            }
+            TvMode.SETUP, TvMode.ADULT -> Unit
+        }
+    }
+
+    fun enqueueOfflineQuiz(submission: PendingQuizSubmission) {
+        scope.launch {
+            val current = PendingQuizQueue.parse(store.getPendingQuizzesJson())
+            val next = PendingQuizQueue.enqueue(current, submission)
+            store.savePendingQuizzesJson(PendingQuizQueue.encode(next))
+        }
+    }
+
+    private suspend fun flushPendingQuizzes() {
+        if (flushingQuizzes || GuardStateHolder.current.tvToken.isBlank()) return
+        flushingQuizzes = true
+        try {
+            var queue = PendingQuizQueue.parse(store.getPendingQuizzesJson())
+            if (queue.isEmpty()) return
+            var syncedAny = false
+            for (item in queue.toList()) {
+                val ok = runCatching {
+                    api.completeQuiz(
+                        childId = item.childId,
+                        results = item.results,
+                        earnBonus = item.earnBonus,
+                        grantSession = false,
+                        baseGoal = item.baseGoal,
+                        submissionId = item.submissionId
+                    )
+                }.isSuccess
+                if (ok) {
+                    queue = PendingQuizQueue.removeById(queue, item.submissionId)
+                    syncedAny = true
+                } else {
+                    break
+                }
+            }
+            if (syncedAny) {
+                store.savePendingQuizzesJson(PendingQuizQueue.encode(queue))
+                refreshBootstrapFromServer()
+            }
+        } finally {
+            flushingQuizzes = false
+        }
+    }
+
+    fun setPhoneStudyOnlyMode(studyOnly: Boolean) {
+        scope.launch {
+            store.setPhoneStudyOnlyMode(studyOnly)
+            GuardStateHolder.update { it.copy(phoneStudyOnlyMode = studyOnly) }
+        }
+    }
+
+    private fun detectDeviceType(): String = runCatching {
+        val uiMode = getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
+        if (uiMode.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION) {
+            "tv"
+        } else if (resources.configuration.smallestScreenWidthDp >= 600) {
+            "tablet"
+        } else {
+            "phone"
+        }
+    }.getOrDefault("tv")
+
     private suspend fun sendHeartbeat() {
         val st = GuardStateHolder.current
+        val deltaToSend = appWatchDeltaSec
+        appWatchDeltaSec = 0
         api.sendHeartbeat(
             mode = st.mode.name.lowercase(),
             activeChildId = st.activeChildId,
@@ -511,7 +803,12 @@ class KidTvGuardService : Service() {
             activeAppLabel = st.activeAppLabel,
             sessionRemainingSec = st.sessionRemainingSec,
             adultMode = st.adultMode,
-            apkVersion = BuildConfig.VERSION_NAME
+            apkVersion = BuildConfig.VERSION_NAME,
+            accessibilityEnabled = isAccessibilityActive(),
+            overlayEnabled = isOverlayActive(),
+            usageStatsEnabled = isUsageStatsActive(),
+            appDeltaSec = deltaToSend,
+            deviceType = detectDeviceType()
         )
     }
 
@@ -598,6 +895,7 @@ class KidTvGuardService : Service() {
         GuardStateHolder.update {
             SessionRules.toLock(it).copy(adultMode = false, adultExpiresAtMs = 0L)
         }
+        scope.launch { store.saveSessionState(null, 0, 0L) }
         bringMainToFront()
         if (wasWatching) onWatchEnded()
     }
@@ -609,6 +907,7 @@ class KidTvGuardService : Service() {
         GuardStateHolder.update {
             it.copy(mode = TvMode.ADULT, adultMode = true, adultExpiresAtMs = expMs)
         }
+        scope.launch { store.saveSessionState(null, 0, 0L) }
         openHomeLauncher()
     }
 
@@ -628,7 +927,7 @@ class KidTvGuardService : Service() {
         openHomeLauncher()
     }
 
-    fun speakEnglish(text: String) = tts.speakEnglish(text)
+    fun speakEnglish(text: String, slow: Boolean = false) = tts.speakEnglish(text, slow)
     fun speakVietnamese(text: String) = tts.speakVietnamese(text)
     fun stopSpeaking() = tts.stop()
 
@@ -676,9 +975,15 @@ class KidTvGuardService : Service() {
     private suspend fun syncInstalledApps() {
         runCatching {
             val pm = packageManager
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
-            val leanback = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
-            val apps = leanback
+            val leanback = pm.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER),
+                PackageManager.MATCH_ALL
+            )
+            val launcher = pm.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+                PackageManager.MATCH_ALL
+            )
+            val apps = (leanback + launcher)
                 .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
                 .distinctBy { it.first }
                 .filter { it.first != packageName }

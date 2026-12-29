@@ -3,16 +3,17 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.db.database import is_allowed_by_default
 from app.quiz.engine import compute_daily_limit_min, get_or_create_daily_usage
 from app.quiz.grades import normalize_grade, sanitize_quiz_grades
-from app.security import ParentDep
-from app.services import grant_bonus_minutes
+from app.security import ParentDep, hash_secret
+from app.services import redeem_child_stars
 from app.timeutil import now_iso, parse_hhmm, today_str
 
 router = APIRouter(prefix="/api/profiles", tags=["profiles"], dependencies=[ParentDep])
@@ -85,7 +86,7 @@ def _infer_grade_group(grade: str) -> str:
     return normalize_grade(grade)
 
 
-async def serialize_profile(db: Any, row: dict[str, Any]) -> dict[str, Any]:
+async def serialize_profile(db: Any, row: dict[str, Any], *, include_pin_hash: bool = False) -> dict[str, Any]:
     schedules = await db.fetch_all(
         "SELECT * FROM blocked_schedules WHERE child_id = ? ORDER BY start_hhmm",
         (row["id"],),
@@ -124,6 +125,7 @@ async def serialize_profile(db: Any, row: dict[str, Any]) -> dict[str, Any]:
         "grade_group": primary_grade,
         "quiz_grades": quiz_grades,
         "avatar": row["avatar"],
+        "avatar_url": row.get("avatar_url") or "",
         "color": row["color"],
         "bg_soft": row["bg_soft"],
         "stars": int(row["stars"]),
@@ -140,7 +142,10 @@ async def serialize_profile(db: Any, row: dict[str, Any]) -> dict[str, Any]:
         "max_overtime_per_day": int(row["max_overtime_per_day"]),
         "allow_earn_by_quiz": bool(row["allow_earn_by_quiz"]),
         "child_pin_enabled": bool(row["child_pin_enabled"]),
-        "child_pin": row["child_pin"] or "",
+        "child_pin": "",
+        "child_pin_set": bool(row.get("child_pin")),
+        "child_pin_length": int(row.get("child_pin_length") or 0),
+        **({"child_pin_hash": row.get("child_pin") or ""} if include_pin_hash else {}),
         "notify_on_unlock": bool(row["notify_on_unlock"]),
         "star_reward_target": int(row["star_reward_target"]),
         "star_reward_min": int(row["star_reward_min"]),
@@ -299,16 +304,22 @@ async def update_profile(profile_id: str, body: ProfilePatch, request: Request) 
             cur_qg = []
         merged = sanitize_quiz_grades([*cur_qg, data["grade_group"]], data["grade_group"])
         updates["quiz_grades_json"] = json.dumps(merged, ensure_ascii=False)
-    if "child_pin" in data or data.get("child_pin_enabled"):
-        pin = str(data.get("child_pin", existing["child_pin"]) or "").strip()
+    if "child_pin" in data:
+        raw_pin = str(data.pop("child_pin") or "").strip()
         pin_enabled = data.get("child_pin_enabled")
         if pin_enabled is None:
             pin_enabled = bool(existing["child_pin_enabled"])
-        if pin and not re.fullmatch(r"[0-9]{4,6}", pin):
-            if pin_enabled:
-                raise HTTPException(status_code=400, detail="Mã PIN riêng của bé phải gồm 4–6 chữ số.")
-            pin = ""  # PIN is off: drop the unusable value instead of blocking the save
-        data["child_pin"] = pin
+        if raw_pin:
+            if not re.fullmatch(r"[0-9]{4,6}", raw_pin):
+                if pin_enabled:
+                    raise HTTPException(
+                        status_code=400, detail="Mã PIN riêng của bé phải gồm 4–6 chữ số."
+                    )
+                updates["child_pin"] = ""
+                updates["child_pin_length"] = 0
+            else:
+                updates["child_pin"] = hash_secret(raw_pin)
+                updates["child_pin_length"] = len(raw_pin)
     bool_fields = {"require_quiz_to_unlock", "allow_earn_by_quiz", "child_pin_enabled", "notify_on_unlock"}
     for k, v in data.items():
         if k in bool_fields:
@@ -432,21 +443,96 @@ async def update_app_rule(
 
 @router.post("/{profile_id}/redeem-stars")
 async def redeem_stars(profile_id: str, request: Request) -> dict:
+    try:
+        res = await redeem_child_stars(request.app.state, profile_id, notify_tv=True)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'\"")) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await _notify_config_changed(request)
+    return res
+
+
+MAX_AVATAR_BYTES = 5 * 1024 * 1024
+
+
+def _detect_image_ext(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif"
+    return None
+
+
+def _remove_old_avatar_file(media_dir: Path, avatar_url: str) -> None:
+    if not avatar_url or not avatar_url.startswith("/api/media/avatar_"):
+        return
+    fname = avatar_url.split("/api/media/", 1)[-1].strip()
+    if not fname or "/" in fname or "\\" in fname or ".." in fname:
+        return
+    root = media_dir.resolve()
+    target = (root / fname).resolve()
+    if root in target.parents and target.is_file():
+        target.unlink(missing_ok=True)
+
+
+@router.post("/{profile_id}/avatar")
+async def upload_profile_avatar(
+    profile_id: str, request: Request, file: UploadFile = File(...)
+) -> dict:
     db = request.app.state.db
-    profile = await db.fetch_one(
+    existing = await db.fetch_one(
         "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,)
     )
-    if not profile:
+    if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
-    target = int(profile["star_reward_target"])
-    reward_min = int(profile["star_reward_min"])
-    if int(profile["stars"]) < target:
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="File ảnh trống.")
+    if len(data) > MAX_AVATAR_BYTES:
+        raise HTTPException(status_code=400, detail="Ảnh đại diện vượt quá giới hạn 5 MB.")
+    ext = _detect_image_ext(data)
+    if not ext:
         raise HTTPException(
             status_code=400,
-            detail=f"Bé cần ít nhất {target} sao để đổi +{reward_min} phút thưởng.",
+            detail="Chỉ hỗ trợ file ảnh PNG, JPG, WebP hoặc GIF hợp lệ.",
         )
-    new_stars = int(profile["stars"]) - target
-    await db.execute("UPDATE child_profiles SET stars = ? WHERE id = ?", (new_stars, profile_id))
-    bonus = await grant_bonus_minutes(request.app.state, profile_id, reward_min)
+
+    media_dir: Path = request.app.state.settings.media_dir
+    media_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"avatar_{profile_id}_{uuid.uuid4().hex[:8]}{ext}"
+    (media_dir / filename).write_bytes(data)
+
+    _remove_old_avatar_file(media_dir, str(existing.get("avatar_url") or ""))
+    avatar_url = f"/api/media/{filename}"
+    await db.execute(
+        "UPDATE child_profiles SET avatar_url = ? WHERE id = ?",
+        (avatar_url, profile_id),
+    )
     await _notify_config_changed(request)
-    return {"ok": True, "remaining_stars": new_stars, **bonus}
+    updated = await db.fetch_one("SELECT * FROM child_profiles WHERE id = ?", (profile_id,))
+    assert updated is not None
+    return await serialize_profile(db, updated)
+
+
+@router.delete("/{profile_id}/avatar")
+async def delete_profile_avatar(profile_id: str, request: Request) -> dict:
+    db = request.app.state.db
+    existing = await db.fetch_one(
+        "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,)
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
+
+    media_dir: Path = request.app.state.settings.media_dir
+    _remove_old_avatar_file(media_dir, str(existing.get("avatar_url") or ""))
+    await db.execute("UPDATE child_profiles SET avatar_url = '' WHERE id = ?", (profile_id,))
+    await _notify_config_changed(request)
+    updated = await db.fetch_one("SELECT * FROM child_profiles WHERE id = ?", (profile_id,))
+    assert updated is not None
+    return await serialize_profile(db, updated)

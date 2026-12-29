@@ -23,6 +23,7 @@ class SendMessageBody(BaseModel):
     tts: bool = True
     duration_sec: int = Field(default=20, ge=0, le=120)
     sender: str = Field(default="Bố Mẹ", max_length=40)
+    device_id: str | None = None
 
 
 class TemplateCreateBody(BaseModel):
@@ -40,9 +41,11 @@ async def list_overtime_requests(
     if status_filter == "pending":
         rows = await db.fetch_all(
             """
-            SELECT r.*, p.name AS child_name, p.grade AS child_grade
+            SELECT r.*, p.name AS child_name, p.grade AS child_grade,
+                   d.name AS device_name, d.device_type AS device_type
             FROM overtime_requests r
             LEFT JOIN child_profiles p ON p.id = r.child_id
+            LEFT JOIN devices d ON d.id = r.device_id
             WHERE r.status = 'pending'
             ORDER BY r.created_at DESC LIMIT ?
             """,
@@ -51,9 +54,11 @@ async def list_overtime_requests(
     else:
         rows = await db.fetch_all(
             """
-            SELECT r.*, p.name AS child_name, p.grade AS child_grade
+            SELECT r.*, p.name AS child_name, p.grade AS child_grade,
+                   d.name AS device_name, d.device_type AS device_type
             FROM overtime_requests r
             LEFT JOIN child_profiles p ON p.id = r.child_id
+            LEFT JOIN devices d ON d.id = r.device_id
             ORDER BY r.created_at DESC LIMIT ?
             """,
             (limit,),
@@ -98,6 +103,7 @@ async def send_message(body: SendMessageBody, request: Request) -> dict:
         tts=body.tts,
         duration_sec=body.duration_sec,
         sender=body.sender,
+        device_id=body.device_id,
     )
 
 

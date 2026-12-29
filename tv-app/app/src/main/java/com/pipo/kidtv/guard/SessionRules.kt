@@ -56,4 +56,17 @@ object SessionRules {
     /** Session length when the server cannot be reached; never more than today's remaining quota. */
     fun offlineGrantSec(unlockMode: String, sessionDurationMin: Int, remainingTodaySec: Int): Int =
         if (unlockMode == "daily") remainingTodaySec else minOf(sessionDurationMin * 60, remainingTodaySec)
+
+    /** Compute remaining seconds of a persisted watching session across a service restart. */
+    fun restoreWatchRemainingSec(
+        savedChildId: String?,
+        savedRemainingSec: Int,
+        savedAtMs: Long,
+        nowMs: Long
+    ): Int {
+        if (savedChildId.isNullOrBlank() || savedRemainingSec <= 0 || savedAtMs <= 0L) return 0
+        val elapsedMs = nowMs - savedAtMs
+        if (elapsedMs < 0L || elapsedMs > 12L * 3600L * 1000L) return 0
+        return (savedRemainingSec - (elapsedMs / 1000L).toInt()).coerceAtLeast(0)
+    }
 }

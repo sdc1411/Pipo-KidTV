@@ -23,6 +23,7 @@ export interface ChildProfile {
   grade_group: string;
   quiz_grades: string[];
   avatar: string;
+  avatar_url?: string;
   color: string;
   bg_soft: string;
   stars: number;
@@ -40,6 +41,8 @@ export interface ChildProfile {
   allow_earn_by_quiz: boolean;
   child_pin_enabled: boolean;
   child_pin: string;
+  child_pin_set?: boolean;
+  child_pin_length?: number;
   notify_on_unlock: boolean;
   star_reward_target: number;
   star_reward_min: number;
@@ -177,11 +180,40 @@ export interface SmartImportAnalyzeResponse {
   ai_usage?: AiUsageSummary | null;
 }
 
+export type DeviceType = "tv" | "phone" | "tablet";
+
+export interface ManagedDevice {
+  id: string;
+  name: string;
+  device_type: DeviceType;
+  ip_address: string;
+  is_default: boolean;
+  online: boolean;
+  mode: string;
+  active_child_id: string | null;
+  active_child_name: string | null;
+  active_app_package: string | null;
+  active_app_label: string;
+  session_remaining_sec: number;
+  adult_mode: boolean;
+  adult_expires_at: string | null;
+  apk_version: string | null;
+  accessibility_enabled?: boolean | null;
+  overlay_enabled?: boolean | null;
+  usage_stats_enabled?: boolean | null;
+  last_heartbeat_at: string | null;
+  last_seen_at?: string | null;
+  created_at?: string;
+}
+
 export interface OvertimeRequest {
   id: string;
   child_id: string;
   child_name?: string;
   child_grade?: string;
+  device_id?: string;
+  device_name?: string;
+  device_type?: DeviceType;
   requested_minutes: number;
   approved_minutes: number | null;
   reason: string;
@@ -194,6 +226,7 @@ export interface OvertimeRequest {
 export interface TvMessage {
   id: string;
   sender: string;
+  device_id?: string;
   text: string;
   display_type: "banner" | "popup";
   tts: boolean;
@@ -222,18 +255,33 @@ export interface LiveState {
   adult_mode: boolean;
   adult_expires_at: string | null;
   apk_version: string | null;
+  accessibility_enabled?: boolean | null;
+  overlay_enabled?: boolean | null;
+  usage_stats_enabled?: boolean | null;
   last_heartbeat_at: string | null;
   pending_overtime_count?: number;
+  devices?: ManagedDevice[];
+  online_devices_count?: number;
+}
+
+export interface AppUsageItem {
+  package_name: string;
+  app_label: string;
+  used_seconds: number;
+  used_minutes: number;
 }
 
 export interface AnalyticsSummary {
   days: number;
+  child_id?: string | null;
   profiles: Array<{ id: string; name: string; grade: string; color: string; stars: number; streak: number }>;
   daily_series: Array<{ date: string; by_child: Record<string, number> }>;
   total_attempts: number;
   total_correct: number;
   accuracy_pct: number;
   by_subject: Array<{ subject_id: string; total: number; correct: number; accuracy_pct: number }>;
+  by_child_quiz?: Array<{ child_id: string; total: number; correct: number; accuracy_pct: number }>;
+  app_usage?: AppUsageItem[];
   weakest_topics: Array<{ subject_id: string; topic: string; wrong: number; total: number }>;
 }
 
@@ -244,6 +292,9 @@ export interface SystemSettings {
   tts_warning: boolean;
   sfx_enabled: boolean;
   tts_read_questions: boolean;
+  tts_read_explain?: boolean;
+  daily_report_enabled?: boolean;
+  daily_report_time?: string;
   standby_sec: number;
   hdmi_cec_enabled: boolean;
   adult_auto_lock: string;
@@ -256,6 +307,7 @@ export interface SystemSettings {
   zalo_token_masked: string;
   zalo_chat_ids: string;
   web_push_enabled: boolean;
+  web_push_supported?: boolean;
   web_push_subscribers: number;
   ai_provider: AiProvider;
   ai_model: string;
@@ -264,7 +316,92 @@ export interface SystemSettings {
   ai_connections_count?: number;
   tv_apk_version_code: number;
   tv_apk_version_name: string;
+  tv_apk_available?: boolean;
   tv_device_ip: string;
+}
+
+export type RewardType = "physical" | "tv_minutes";
+
+export interface RewardItem {
+  id: string;
+  title: string;
+  icon: string;
+  description: string;
+  star_cost: number;
+  reward_type: RewardType;
+  minutes_value: number;
+  child_id: string;
+  enabled: boolean;
+  sort_order: number;
+  created_at?: string;
+}
+
+export interface RewardRedemption {
+  id: string;
+  child_id: string;
+  child_name?: string;
+  child_avatar?: string;
+  child_avatar_url?: string;
+  reward_id: string;
+  device_id?: string;
+  device_name?: string;
+  reward_title: string;
+  reward_icon: string;
+  reward_type: RewardType;
+  star_cost: number;
+  minutes_value: number;
+  status: "pending" | "fulfilled" | "rejected";
+  decided_by?: string | null;
+  created_at: string;
+  decided_at?: string | null;
+}
+
+export interface ChildBadge {
+  id: string;
+  title: string;
+  icon: string;
+  description: string;
+  unlocked: boolean;
+  progress: number;
+  target: number;
+}
+
+export interface ChildStarStat {
+  child_id: string;
+  name: string;
+  avatar: string;
+  avatar_url?: string;
+  grade: string;
+  color: string;
+  bg_soft: string;
+  stars: number;
+  streak: number;
+  total_earned: number;
+  total_spent: number;
+  pending_count: number;
+  badges?: ChildBadge[];
+  badges_unlocked?: number;
+}
+
+export interface StarTransaction {
+  id: string;
+  child_id: string;
+  child_name?: string;
+  child_avatar?: string;
+  child_avatar_url?: string;
+  delta: number;
+  balance_after: number;
+  source: string;
+  reason: string;
+  ref_id: string;
+  created_at: string;
+}
+
+export interface RewardsOverview {
+  items: RewardItem[];
+  redemptions: RewardRedemption[];
+  star_stats: ChildStarStat[];
+  transactions: StarTransaction[];
 }
 
 export type TabKey = "live" | "msg" | "profile" | "bank" | "sys";

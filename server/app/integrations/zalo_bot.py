@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 ZALO_API_BASE = "https://bot-api.zaloplatforms.com"
 
 _CMD_PATTERN = re.compile(
-    r"(?:^|\s)(/(?:help|huongdan|status|trangthai|msg|nhan|popup|lock|khoa|adult|nguoilon|standby|approve|duyet|deny|tuchoi|add|them)(?:@\S+)?(?:\s+[\s\S]*)?)$",
+    r"(?:^|\s)(/(?:help|huongdan|status|trangthai|report|baocao|msg|nhan|popup|lock|khoa|adult|nguoilon|standby|approve|duyet|deny|tuchoi|trao|fulfill|huyqua|refund|add|them)(?:@\S+)?(?:\s+[\s\S]*)?)$",
     re.IGNORECASE,
 )
 
@@ -116,7 +116,7 @@ class ZaloBotWorker:
                             "chat_id": cid,
                             "text": (
                                 "✅ Kết nối Pipo KidTV Zalo Bot thành công!\n"
-                                "Các lệnh nhanh: /status, /duyet <mã> [phút], /tuchoi <mã>, /nhan <nội dung>, /popup <nội dung>, /khoa, /them <tên bé> <phút>\n"
+                                "Các lệnh nhanh: /status, /duyet <mã> [phút], /tuchoi <mã>, /trao <mã_quà>, /huyqua <mã_quà>, /nhan <nội dung>, /popup <nội dung>, /khoa, /them <tên bé> <phút>\n"
                                 "💡 Trong nhóm chung, hãy @tag Bot trước lệnh (VD: @Bot /status)."
                             ),
                         },
@@ -231,9 +231,11 @@ class ZaloBotWorker:
         req_min = int(req["requested_minutes"])
         req_id = req["id"]
         custom_alt = 5 if req_min > 5 else 10
+        dev_line = f"• Thiết bị: {req['device_name']}\n" if req.get("device_name") else ""
         text = (
             f"🙏 YÊU CẦU XIN THÊM GIỜ\n"
             f"• Bé: {req.get('child_name', req['child_id'])}\n"
+            f"{dev_line}"
             f"• Xin thêm: +{req_min} phút\n"
             f"• Lý do: {req.get('reason') or '(không ghi)'}\n"
             f"• Mã: {req_id}\n"
@@ -242,6 +244,26 @@ class ZaloBotWorker:
             f"• /duyet {req_id} {custom_alt}\n"
             f"• /tuchoi {req_id}\n"
             f"💡 Trong nhóm chung nhớ @tag Bot trước lệnh (VD: @Bot /duyet {req_id} {req_min})"
+        )
+        await self.send_message(text)
+
+    async def notify_reward_redemption(self, rd: dict[str, Any]) -> None:
+        rd_id = rd["id"]
+        icon = rd.get("reward_icon") or "🎁"
+        title = rd.get("reward_title") or "Quà tặng"
+        cost = int(rd.get("star_cost") or 0)
+        rem = rd.get("remaining_stars")
+        rem_line = f" (còn {rem} ⭐)" if rem is not None else ""
+        text = (
+            f"🎁 YÊU CẦU ĐỔI QUÀ CHỜ TRAO\n"
+            f"• Bé: {rd.get('child_name', rd.get('child_id', ''))}\n"
+            f"• Quà: {icon} {title}\n"
+            f"• Số sao trừ: -{cost} ⭐{rem_line}\n"
+            f"• Mã: {rd_id}\n"
+            f"Xử lý nhanh:\n"
+            f"• /trao {rd_id}\n"
+            f"• /huyqua {rd_id}\n"
+            f"💡 Trong nhóm chung nhớ @tag Bot trước lệnh (VD: @Bot /trao {rd_id})"
         )
         await self.send_message(text)
 
@@ -287,7 +309,16 @@ class ZaloBotWorker:
         client: httpx.AsyncClient,
         token: str,
     ) -> None:
-        from app.services import decide_overtime_request, grant_bonus_minutes, send_tv_message
+        from app.services import (
+            build_daily_report_text,
+            decide_overtime_request,
+            decide_reward_redemption,
+            grant_bonus_minutes,
+            send_adult_mode_command,
+            send_lock_command,
+            send_standby_command,
+            send_tv_message,
+        )
 
         msg = upd.get("message") or {}
         if not isinstance(msg, dict):
@@ -334,8 +365,11 @@ class ZaloBotWorker:
                 chat_id,
                 "📺 Lệnh Pipo KidTV qua Zalo:\n"
                 "• /status — xem trạng thái TV\n"
+                "• /baocao — xem báo cáo tổng kết hôm nay\n"
                 "• /duyet <mã> [phút] — duyệt xin thêm giờ\n"
                 "• /tuchoi <mã> — từ chối xin thêm giờ\n"
+                "• /trao <mã_quà> — xác nhận đã trao quà\n"
+                "• /huyqua <mã_quà> — hủy đổi quà & hoàn sao\n"
                 "• /nhan <nội dung> — gửi banner + TTS lên TV\n"
                 "• /popup <nội dung> — gửi popup bắt bé bấm OK\n"
                 "• /them <tên bé> <phút> — cộng thêm phút\n"
@@ -346,16 +380,34 @@ class ZaloBotWorker:
             )
             return
 
+        if cmd in ("/report", "/baocao"):
+            report_text = await build_daily_report_text(self.app_state.db)
+            await self._reply(client, token, chat_id, report_text)
+            return
+
         if cmd in ("/status", "/trangthai"):
-            s = self.app_state.hub.tv_live_state
-            reply = (
-                f"📺 Trạng thái TV FPT Play 650\n"
-                f"• Kết nối: {'Online' if s['online'] else 'Offline'}\n"
-                f"• Chế độ: {s['mode']}\n"
-                f"• Bé: {s.get('active_child_name') or '—'}\n"
-                f"• Ứng dụng: {s.get('active_app_label') or '—'}\n"
-                f"• Còn lại: {int(s.get('session_remaining_sec', 0)) // 60} phút"
-            )
+            devs = self.app_state.hub.list_device_states()
+            if len(devs) > 1:
+                lines = ["📺 Trạng thái các thiết bị Pipo KidTV"]
+                for d in devs:
+                    icon = "📱" if d.get("device_type") in ("phone", "tablet") else "📺"
+                    status_lbl = "Online" if d.get("online") else "Offline"
+                    lines.append(
+                        f"• {icon} {d.get('device_name')}: {status_lbl} ({d.get('mode')}) · "
+                        f"Bé: {d.get('active_child_name') or '—'} · "
+                        f"Còn: {int(d.get('session_remaining_sec', 0)) // 60}p"
+                    )
+                reply = "\n".join(lines)
+            else:
+                s = self.app_state.hub.tv_live_state
+                reply = (
+                    f"📺 Trạng thái TV FPT Play 650\n"
+                    f"• Kết nối: {'Online' if s['online'] else 'Offline'}\n"
+                    f"• Chế độ: {s['mode']}\n"
+                    f"• Bé: {s.get('active_child_name') or '—'}\n"
+                    f"• Ứng dụng: {s.get('active_app_label') or '—'}\n"
+                    f"• Còn lại: {int(s.get('session_remaining_sec', 0)) // 60} phút"
+                )
             await self._reply(client, token, chat_id, reply)
         elif cmd in ("/msg", "/nhan") and arg:
             await send_tv_message(
@@ -378,19 +430,31 @@ class ZaloBotWorker:
             )
             await self._reply(client, token, chat_id, f"📢 {done_label} gửi popup bắt OK lên TV: {arg}")
         elif cmd in ("/lock", "/khoa"):
-            await self.app_state.hub.broadcast_to_tv("control_command", {"command": "lock"})
+            await send_lock_command(self.app_state)
             await self._reply(client, token, chat_id, f"🔒 {done_label} gửi lệnh khóa TV!")
         elif cmd in ("/adult", "/nguoilon"):
-            await self.app_state.hub.broadcast_to_tv(
-                "control_command", {"command": "adult_mode", "enabled": True, "duration_min": 120}
-            )
+            await send_adult_mode_command(self.app_state, True, 120)
             await self._reply(client, token, chat_id, f"👨‍👩‍👧 {done_label} bật Chế độ Người lớn (120 phút)!")
         elif cmd == "/standby":
-            await self.app_state.hub.broadcast_to_tv("control_command", {"command": "standby"})
+            await send_standby_command(self.app_state)
             await self._reply(client, token, chat_id, f"⏻ {done_label} gửi lệnh Standby (HDMI-CEC)!")
         elif cmd in ("/approve", "/duyet"):
             toks = arg.split()
-            if len(toks) == 1 or (len(toks) == 2 and toks[1].isdigit()):
+            if len(toks) == 1 and toks[0].startswith("rd_"):
+                rd_id = toks[0]
+                try:
+                    res = await decide_reward_redemption(
+                        self.app_state, rd_id, "fulfill", decided_by=decided_by
+                    )
+                    await self._reply(
+                        client,
+                        token,
+                        chat_id,
+                        f"✅ {done_label} trao {res['reward_icon']} {res['reward_title']} cho {res['child_name']}!",
+                    )
+                except Exception as exc:
+                    await self._reply(client, token, chat_id, f"❌ Không duyệt được: {exc}")
+            elif len(toks) == 1 or (len(toks) == 2 and toks[1].isdigit()):
                 req_id = toks[0]
                 mins = int(toks[1]) if len(toks) == 2 else None
                 try:
@@ -409,12 +473,54 @@ class ZaloBotWorker:
                 await self._reply(client, token, chat_id, "Cú pháp: /duyet <mã_yêu_cầu> [số_phút]")
         elif cmd in ("/deny", "/tuchoi") and arg:
             req_id = arg.split()[0]
+            if req_id.startswith("rd_"):
+                try:
+                    res = await decide_reward_redemption(
+                        self.app_state, req_id, "reject", decided_by=decided_by
+                    )
+                    await self._reply(
+                        client,
+                        token,
+                        chat_id,
+                        f"↩️ {done_label} hủy đổi {res['reward_title']} và hoàn {res['refunded_stars']} ⭐ cho {res['child_name']}.",
+                    )
+                except Exception as exc:
+                    await self._reply(client, token, chat_id, f"❌ Lỗi: {exc}")
+            else:
+                try:
+                    res = await decide_overtime_request(
+                        self.app_state, req_id, "deny", None, decided_by=decided_by
+                    )
+                    await self._reply(
+                        client, token, chat_id, f"❌ {done_label} từ chối yêu cầu của {res.get('child_name', '')}."
+                    )
+                except Exception as exc:
+                    await self._reply(client, token, chat_id, f"❌ Lỗi: {exc}")
+        elif cmd in ("/trao", "/fulfill") and arg:
+            rd_id = arg.split()[0]
             try:
-                res = await decide_overtime_request(
-                    self.app_state, req_id, "deny", None, decided_by=decided_by
+                res = await decide_reward_redemption(
+                    self.app_state, rd_id, "fulfill", decided_by=decided_by
                 )
                 await self._reply(
-                    client, token, chat_id, f"❌ {done_label} từ chối yêu cầu của {res.get('child_name', '')}."
+                    client,
+                    token,
+                    chat_id,
+                    f"✅ {done_label} trao {res['reward_icon']} {res['reward_title']} cho {res['child_name']}!",
+                )
+            except Exception as exc:
+                await self._reply(client, token, chat_id, f"❌ Không xác nhận được: {exc}")
+        elif cmd in ("/huyqua", "/refund") and arg:
+            rd_id = arg.split()[0]
+            try:
+                res = await decide_reward_redemption(
+                    self.app_state, rd_id, "reject", decided_by=decided_by
+                )
+                await self._reply(
+                    client,
+                    token,
+                    chat_id,
+                    f"↩️ {done_label} hủy đổi {res['reward_title']} và hoàn {res['refunded_stars']} ⭐ cho {res['child_name']}.",
                 )
             except Exception as exc:
                 await self._reply(client, token, chat_id, f"❌ Lỗi: {exc}")
@@ -444,6 +550,7 @@ class ZaloBotWorker:
                     await self._reply(client, token, chat_id, f"Không tìm thấy hồ sơ bé '{' '.join(toks[:-1])}'.")
                     return
                 await grant_bonus_minutes(self.app_state, matched["id"], mins)
+                await self.app_state.hub.broadcast_to_parents("config_updated", {"scope": "usage"})
                 await self._reply(client, token, chat_id, f"🎁 {done_label} cộng +{mins} phút cho {matched['name']}!")
             else:
                 await self._reply(client, token, chat_id, 'Cú pháp: /them "Tên bé" <số_phút>')

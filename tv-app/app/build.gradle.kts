@@ -21,8 +21,8 @@ android {
         applicationId = "com.pipo.kidtv"
         minSdk = 28
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.0.9"
+        versionCode = 14
+        versionName = "1.4.0"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }
@@ -86,4 +86,5 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

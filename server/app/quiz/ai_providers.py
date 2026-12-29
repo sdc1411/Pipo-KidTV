@@ -562,6 +562,12 @@ async def _call_claude(
 
 async def resolve_ai_connections(db: Any, connection_id: str | None = None) -> list[dict[str, Any]]:
     """Return ordered list of usable AI connections (with decrypted/plain api_key for server-side call)."""
+    def _decrypt(row: dict[str, Any]) -> dict[str, Any]:
+        out = dict(row)
+        if hasattr(db, "decrypt_value"):
+            out["api_key"] = db.decrypt_value(str(out.get("api_key") or ""))
+        return out
+
     if connection_id and connection_id.strip():
         row = await db.fetch_one(
             "SELECT * FROM ai_connections WHERE id = ?", (connection_id.strip(),)
@@ -570,13 +576,13 @@ async def resolve_ai_connections(db: Any, connection_id: str | None = None) -> l
             raise ValueError("Không tìm thấy kết nối AI đã chọn.")
         if not row["enabled"]:
             raise ValueError("Kết nối AI này đang bị tắt trong mục Hệ thống.")
-        return [dict(row)]
+        return [_decrypt(row)]
 
     rows = await db.fetch_all(
         "SELECT * FROM ai_connections WHERE enabled = 1 ORDER BY priority ASC, created_at ASC"
     )
     if rows:
-        return [dict(r) for r in rows]
+        return [_decrypt(r) for r in rows]
 
     # Backward-compatibility fallback to legacy system_settings
     legacy_key = (await db.get_setting("ai_api_key", "")).strip()

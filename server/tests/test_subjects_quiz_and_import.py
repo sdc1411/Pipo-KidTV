@@ -99,7 +99,7 @@ def test_import_csv_json_and_analytics(auth_client: TestClient, tv_headers: dict
         },
     )
     assert done.status_code == 200
-    assert done.json()["stars_earned"] == 5
+    assert done.json()["stars_earned"] == 3
     assert done.json()["streak"] == 1
 
     summary = auth_client.get("/api/analytics/summary?days=7").json()
@@ -107,3 +107,149 @@ def test_import_csv_json_and_analytics(auth_client: TestClient, tv_headers: dict
     assert summary["total_correct"] == 1
     assert summary["weakest_topics"][0]["topic"] == "Thứ tự phép tính"
     assert summary["weakest_topics"][0]["wrong"] == 2
+
+
+def test_questions_bulk_actions_and_export(auth_client: TestClient) -> None:
+    # Empty ids rejected by schema validation
+    assert auth_client.post("/api/questions/bulk", json={"ids": [], "action": "delete"}).status_code == 422
+
+    created_ids = []
+    for i in range(3):
+        r = auth_client.post(
+            "/api/questions",
+            json={
+                "subject_id": "geo",
+                "grade_group": "Lớp 4",
+                "topic": "Xuất nhập thử",
+                "prompt": f"Câu hỏi kiểm thử xuất CSV số {i}?",
+                "options": ["Đáp án 1", "Đáp án 2", "Đáp án 3", "Đáp án 4"],
+                "answer_index": i % 4,
+                "explain": f"Giải thích số {i}",
+                "exam_pack": "Gói xuất thử",
+            },
+        )
+        assert r.status_code == 201
+        created_ids.append(r.json()["id"])
+
+    # Bulk disable -> enable
+    dis = auth_client.post(
+        "/api/questions/bulk", json={"ids": created_ids[:2], "action": "disable"}
+    )
+    assert dis.status_code == 200
+    assert dis.json() == {"ok": True, "action": "disable", "affected": 2}
+    disabled_list = auth_client.get(
+        "/api/questions", params={"exam_pack": "Gói xuất thử", "enabled": "false"}
+    ).json()
+    assert disabled_list["total"] == 2
+
+    ena = auth_client.post(
+        "/api/questions/bulk", json={"ids": created_ids[:2], "action": "enable"}
+    )
+    assert ena.status_code == 200
+    assert ena.json()["affected"] == 2
+
+    # Export CSV (UTF-8 BOM, filtered, re-importable)
+    exp_csv = auth_client.get(
+        "/api/questions/export",
+        params={"format": "csv", "subject_id": "geo", "grade_group": "Lớp 4", "exam_pack": "Gói xuất thử"},
+    )
+    assert exp_csv.status_code == 200
+    assert "attachment;" in exp_csv.headers.get("content-disposition", "")
+    assert exp_csv.content.startswith(b"\xef\xbb\xbf")
+    csv_text = exp_csv.content.decode("utf-8")
+    assert "Câu hỏi kiểm thử xuất CSV số 0?" in csv_text
+    assert ",A,Giải thích số 0" in csv_text
+    assert ",B,Giải thích số 1" in csv_text
+
+    # Re-import CSV cleanly
+    reimp = auth_client.post("/api/questions/import", json={"content": csv_text, "format": "csv"})
+    assert reimp.status_code == 200
+    assert reimp.json()["inserted"] == 3
+
+    # Export JSON
+    exp_json = auth_client.get(
+        "/api/questions/export",
+        params={"format": "json", "exam_pack": "Gói xuất thử"},
+    )
+    assert exp_json.status_code == 200
+    jdata = exp_json.json()
+    assert jdata["count"] == 3
+    assert len(jdata["questions"]) == 3
+
+    # Bulk delete original 3
+    dele = auth_client.post(
+        "/api/questions/bulk", json={"ids": created_ids, "action": "delete"}
+    )
+    assert dele.status_code == 200
+    assert dele.json() == {"ok": True, "action": "delete", "affected": 3}
+    assert auth_client.get("/api/questions", params={"exam_pack": "Gói xuất thử"}).json()["total"] == 0
+
+
+def test_reclassify_exam_pack_and_bulk_questions(auth_client: TestClient) -> None:
+    q1 = auth_client.post(
+        "/api/questions",
+        json={
+            "subject_id": "math",
+            "grade_group": "Lớp 4",
+            "topic": "Hình học",
+            "prompt": "Câu đề lớp 3 bị xếp nhầm lớp 4 số 1?",
+            "options": ["A1", "B1", "C1", "D1"],
+            "answer_index": 0,
+            "explain": "Giải thích",
+            "exam_pack": "Đề toán lớp 3 nhầm",
+        },
+    ).json()
+    q2 = auth_client.post(
+        "/api/questions",
+        json={
+            "subject_id": "math",
+            "grade_group": "Lớp 4",
+            "topic": "Hình học",
+            "prompt": "Câu đề lớp 3 bị xếp nhầm lớp 4 số 2?",
+            "options": ["A2", "B2", "C2", "D2"],
+            "answer_index": 1,
+            "explain": "Giải thích",
+            "exam_pack": "Đề toán lớp 3 nhầm",
+        },
+    ).json()
+
+    # Pin the pack on Bé Na to ensure rename keeps pin updated
+    auth_client.patch("/api/profiles/na", json={"pinned_exam_packs": ["Đề toán lớp 3 nhầm"]})
+
+    # Reclassify single question answer & trim options
+    p_single = auth_client.patch(
+        f"/api/questions/{q1['id']}",
+        json={"answer_index": 2, "options": [" A1 ", "B1", "C1", "D1"]},
+    )
+    assert p_single.status_code == 200
+    assert p_single.json()["answer_index"] == 2
+    assert p_single.json()["options"][0] == "A1"
+
+    # Rename + reclassify whole exam pack to Lớp 3 & subject geo
+    p_pack = auth_client.patch(
+        "/api/questions/exam-packs/Đề toán lớp 3 nhầm",
+        json={"grade_group": "Lớp 3", "subject_id": "geo", "new_name": "Đề đã sửa lớp 3"},
+    )
+    assert p_pack.status_code == 200
+    assert p_pack.json() == {"ok": True, "exam_pack": "Đề đã sửa lớp 3", "updated": 2}
+    moved = auth_client.get(
+        "/api/questions", params={"exam_pack": "Đề đã sửa lớp 3", "grade_group": "Lớp 3", "subject_id": "geo"}
+    ).json()
+    assert moved["total"] == 2
+    na_pins = auth_client.get("/api/profiles").json()["profiles"][0]["pinned_exam_packs"]
+    assert "Đề đã sửa lớp 3" in na_pins
+    assert "Đề toán lớp 3 nhầm" not in na_pins
+
+    # Bulk reclassify back to Lớp 5 & math
+    b_reclass = auth_client.post(
+        "/api/questions/bulk",
+        json={"ids": [q1["id"], q2["id"]], "action": "reclassify", "grade_group": "Lớp 5", "subject_id": "math"},
+    )
+    assert b_reclass.status_code == 200
+    assert b_reclass.json() == {"ok": True, "action": "reclassify", "affected": 2}
+    assert (
+        auth_client.get(
+            "/api/questions", params={"exam_pack": "Đề đã sửa lớp 3", "grade_group": "Lớp 5", "subject_id": "math"}
+        ).json()["total"]
+        == 2
+    )

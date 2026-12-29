@@ -33,6 +33,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "Granting overlay, usage stats, and battery whitelist permissions..."
 & $adb -s $Device shell appops set com.pipo.kidtv SYSTEM_ALERT_WINDOW allow | Out-Host
 & $adb -s $Device shell appops set com.pipo.kidtv GET_USAGE_STATS allow | Out-Host
+& $adb -s $Device shell appops set com.pipo.kidtv REQUEST_INSTALL_PACKAGES allow | Out-Host
 & $adb -s $Device shell dumpsys deviceidle whitelist +com.pipo.kidtv | Out-Host
 
 Write-Host "Enabling KidTvAccessibilityService (preserving existing services)..."

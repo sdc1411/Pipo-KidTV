@@ -11,16 +11,18 @@ from fastapi.staticfiles import StaticFiles
 from app import __version__
 from app.api.analytics_system import analytics_router, system_router
 from app.api.auth import router as auth_router
-from app.api.control_tv import control_router, tv_router
+from app.api.control_tv import control_router, devices_router, tv_router
 from app.api.overtime_messages import messages_router, overtime_router
 from app.api.profiles import router as profiles_router
+from app.api.rewards import rewards_router
 from app.api.subjects_questions import questions_router, subjects_router
 from app.api.ws_routes import router as ws_router
 from app.config import Settings
 from app.db.database import Database
+from app.integrations.daily_report import DailyReportWorker
 from app.integrations.telegram_bot import TelegramBotWorker
 from app.integrations.zalo_bot import ZaloBotWorker
-from app.security import LoginRateLimiter
+from app.security import LoginRateLimiter, ParentOrTvDep
 from app.ws.hub import RealtimeHub
 
 
@@ -52,18 +54,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.secret_key = await db.get_setting("secret_key")
         app.state.tv_token = await db.get_setting("tv_token")
         app.state.login_limiter = LoginRateLimiter()
+        app.state.pin_limiter = LoginRateLimiter(max_attempts=5, window_sec=60)
+        app.state.pair_limiter = LoginRateLimiter(max_attempts=8, window_sec=60)
+        app.state.guard_alert_at = 0.0
+        app.state.guard_alert_map = {}
         app.state.background_tasks = set()
         app.state.hub = RealtimeHub(timezone=cfg.timezone)
         app.state.telegram = TelegramBotWorker(app.state)
         app.state.zalo = ZaloBotWorker(app.state)
+        app.state.daily_report = DailyReportWorker(app.state)
 
         if cfg.enable_background_workers:
             app.state.telegram.start()
             app.state.zalo.start()
+            app.state.daily_report.start()
 
         try:
             yield
         finally:
+            await app.state.daily_report.stop()
             await app.state.telegram.stop()
             await app.state.zalo.stop()
             pending = set(app.state.background_tasks)
@@ -94,6 +103,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(overtime_router)
     app.include_router(messages_router)
     app.include_router(control_router)
+    app.include_router(devices_router)
+    app.include_router(rewards_router)
     app.include_router(tv_router)
     app.include_router(analytics_router)
     app.include_router(system_router)
@@ -101,7 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     allowed_media_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
-    @app.get("/api/media/{filename}")
+    @app.get("/api/media/{filename}", dependencies=[ParentOrTvDep])
     async def serve_question_media(filename: str) -> FileResponse:
         if not filename or "/" in filename or "\\" in filename or ".." in filename:
             raise HTTPException(status_code=400, detail="Tên tệp không hợp lệ.")

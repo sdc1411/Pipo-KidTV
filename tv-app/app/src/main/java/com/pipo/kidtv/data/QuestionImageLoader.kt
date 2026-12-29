@@ -27,7 +27,7 @@ object QuestionImageLoader {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
-    suspend fun load(serverBaseUrl: String, imageUrl: String?): Bitmap? {
+    suspend fun load(serverBaseUrl: String, imageUrl: String?, tvToken: String = ""): Bitmap? {
         if (imageUrl.isNullOrBlank()) return null
         val fullUrl = when {
             imageUrl.startsWith("http://") || imageUrl.startsWith("https://") -> imageUrl
@@ -38,8 +38,11 @@ object QuestionImageLoader {
 
         return withContext(Dispatchers.IO) {
             runCatching {
-                val req = Request.Builder().url(fullUrl).get().build()
-                client.newCall(req).execute().use { resp ->
+                val reqBuilder = Request.Builder().url(fullUrl).get()
+                if (tvToken.isNotBlank()) {
+                    reqBuilder.header("X-TV-Token", tvToken)
+                }
+                client.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext null
                     val bytes = resp.body?.bytes() ?: return@withContext null
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

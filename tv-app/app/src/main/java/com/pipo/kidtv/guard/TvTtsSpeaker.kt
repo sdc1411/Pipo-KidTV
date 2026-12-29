@@ -82,10 +82,10 @@ class TvTtsSpeaker(context: Context) : TextToSpeech.OnInitListener {
         tts.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "pipo_vi_${System.currentTimeMillis()}")
     }
 
-    fun speakEnglish(text: String) {
+    fun speakEnglish(text: String, slow: Boolean = false) {
         if (!ready || text.isBlank()) return
         tts.language = Locale.US
-        tts.setSpeechRate(0.88f)
+        tts.setSpeechRate(if (slow) 0.65f else 0.88f)
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pipo_en_${System.currentTimeMillis()}")
     }
 

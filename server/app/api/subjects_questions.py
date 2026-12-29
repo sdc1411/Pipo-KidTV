@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import re
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.quiz.ai_generator import generate_questions_with_ai
@@ -260,17 +263,26 @@ async def delete_subject(subject_id: str, request: Request) -> dict:
     return {"ok": True}
 
 
-@questions_router.get("")
-async def list_questions(
-    request: Request,
-    subject_id: str | None = Query(default=None),
-    grade_group: str | None = Query(default=None),
-    exam_pack: str | None = Query(default=None),
-    enabled: bool | None = Query(default=None),
-    search: str | None = Query(default=None),
-    limit: int = Query(default=200, ge=1, le=1000),
-    offset: int = Query(default=0, ge=0),
-) -> dict:
+class QuestionBulkAction(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+    action: Literal["enable", "disable", "delete", "reclassify"]
+    grade_group: str | None = None
+    subject_id: str | None = None
+
+
+class ExamPackPatch(BaseModel):
+    grade_group: str | None = None
+    subject_id: str | None = None
+    new_name: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+def _build_question_filter(
+    subject_id: str | None = None,
+    grade_group: str | None = None,
+    exam_pack: str | None = None,
+    enabled: bool | None = None,
+    search: str | None = None,
+) -> tuple[str, list[Any]]:
     clauses: list[str] = []
     params: list[Any] = []
     if subject_id:
@@ -290,8 +302,22 @@ async def list_questions(
             "(instr(py_lower(prompt), ?) OR instr(py_lower(topic), ?) OR instr(py_lower(exam_pack), ?))"
         )
         params.extend([search.strip().lower()] * 3)
-
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, params
+
+
+@questions_router.get("")
+async def list_questions(
+    request: Request,
+    subject_id: str | None = Query(default=None),
+    grade_group: str | None = Query(default=None),
+    exam_pack: str | None = Query(default=None),
+    enabled: bool | None = Query(default=None),
+    search: str | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+) -> dict:
+    where, params = _build_question_filter(subject_id, grade_group, exam_pack, enabled, search)
     db = request.app.state.db
     count_row = await db.fetch_one(f"SELECT COUNT(*) AS c FROM questions {where}", tuple(params))
     # Questions of one import share created_at: rowid keeps them in exam order and paging stable.
@@ -303,6 +329,124 @@ async def list_questions(
         "questions": [_serialize_question(r) for r in rows],
         "total": int(count_row["c"]) if count_row else 0,
     }
+
+
+@questions_router.post("/bulk")
+async def bulk_questions_action(body: QuestionBulkAction, request: Request) -> dict:
+    clean_ids = list(dict.fromkeys(str(qid).strip() for qid in body.ids if str(qid).strip()))
+    if not clean_ids:
+        raise HTTPException(status_code=400, detail="Danh sách mã câu hỏi trống.")
+    placeholders = ", ".join("?" for _ in clean_ids)
+    db = request.app.state.db
+    if body.action == "delete":
+        sql = f"DELETE FROM questions WHERE id IN ({placeholders})"
+        params: tuple[Any, ...] = tuple(clean_ids)
+    elif body.action == "reclassify":
+        updates: list[str] = []
+        upd_vals: list[Any] = []
+        if body.subject_id is not None and body.subject_id.strip():
+            sub_id = body.subject_id.strip()
+            if not await db.fetch_one("SELECT id FROM subjects WHERE id = ?", (sub_id,)):
+                raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
+            updates.append("subject_id = ?")
+            upd_vals.append(sub_id)
+        if body.grade_group is not None and body.grade_group.strip():
+            updates.append("grade_group = ?")
+            upd_vals.append(normalize_grade(body.grade_group))
+        if not updates:
+            raise HTTPException(status_code=400, detail="Cần chọn lớp hoặc môn học mới.")
+        sql = f"UPDATE questions SET {', '.join(updates)} WHERE id IN ({placeholders})"
+        params = (*upd_vals, *clean_ids)
+    else:
+        enabled_val = 1 if body.action == "enable" else 0
+        sql = f"UPDATE questions SET enabled = ? WHERE id IN ({placeholders})"
+        params = (enabled_val, *clean_ids)
+    cur = await db.conn.execute(sql, params)
+    affected = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
+    await cur.close()
+    await db.conn.commit()
+    return {"ok": True, "action": body.action, "affected": affected}
+
+
+@questions_router.get("/export")
+async def export_questions(
+    request: Request,
+    fmt: Literal["csv", "json"] = Query(default="csv", alias="format"),
+    subject_id: str | None = Query(default=None),
+    grade_group: str | None = Query(default=None),
+    exam_pack: str | None = Query(default=None),
+    enabled: bool | None = Query(default=None),
+    search: str | None = Query(default=None),
+) -> Response:
+    where, params = _build_question_filter(subject_id, grade_group, exam_pack, enabled, search)
+    db = request.app.state.db
+    rows = await db.fetch_all(
+        f"SELECT * FROM questions {where} ORDER BY created_at DESC, rowid LIMIT 10000",
+        tuple(params),
+    )
+    items = [_serialize_question(r) for r in rows]
+
+    if fmt == "json":
+        payload = {
+            "exported_at": now_iso(db.settings.timezone),
+            "count": len(items),
+            "questions": items,
+        }
+        return Response(
+            content=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="pipo-kidtv-questions.json"'},
+        )
+
+    letters = ("A", "B", "C", "D")
+    buf = io.StringIO()
+    buf.write("\ufeff")
+    writer = csv.writer(buf)
+    writer.writerow(
+        [
+            "subject_id",
+            "grade_group",
+            "topic",
+            "prompt",
+            "option_a",
+            "option_b",
+            "option_c",
+            "option_d",
+            "answer",
+            "explain",
+            "tts_text",
+            "exam_pack",
+            "enabled",
+        ]
+    )
+    for q in items:
+        opts = list(q.get("options") or [])
+        while len(opts) < 4:
+            opts.append("")
+        ans_idx = int(q.get("answer_index") or 0)
+        ans_letter = letters[ans_idx] if 0 <= ans_idx < 4 else "A"
+        writer.writerow(
+            [
+                q.get("subject_id", ""),
+                q.get("grade_group", ""),
+                q.get("topic", ""),
+                q.get("prompt", ""),
+                opts[0],
+                opts[1],
+                opts[2],
+                opts[3],
+                ans_letter,
+                q.get("explain", ""),
+                q.get("tts_text") or "",
+                q.get("exam_pack") or "",
+                "1" if q.get("enabled", True) else "0",
+            ]
+        )
+    return Response(
+        content=buf.getvalue().encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="pipo-kidtv-questions.csv"'},
+    )
 
 
 @questions_router.get("/exam-packs")
@@ -340,6 +484,72 @@ async def list_exam_packs(request: Request) -> dict:
 
 
 # ":path" because a pack name may contain "/", e.g. "Đề 1/2".
+@questions_router.patch("/exam-packs/{exam_pack:path}")
+async def update_exam_pack(exam_pack: str, body: ExamPackPatch, request: Request) -> dict:
+    db = request.app.state.db
+    old_name = exam_pack.strip()
+    if not old_name:
+        raise HTTPException(status_code=400, detail="Tên bộ đề không hợp lệ.")
+    existing = await db.fetch_one(
+        "SELECT COUNT(*) AS c FROM questions WHERE exam_pack = ?", (old_name,)
+    )
+    if not existing or int(existing["c"]) == 0:
+        raise HTTPException(status_code=404, detail="Không tìm thấy bộ đề.")
+
+    updates: list[str] = []
+    upd_vals: list[Any] = []
+    if body.subject_id is not None and body.subject_id.strip():
+        sub_id = body.subject_id.strip()
+        if not await db.fetch_one("SELECT id FROM subjects WHERE id = ?", (sub_id,)):
+            raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
+        updates.append("subject_id = ?")
+        upd_vals.append(sub_id)
+    if body.grade_group is not None and body.grade_group.strip():
+        updates.append("grade_group = ?")
+        upd_vals.append(normalize_grade(body.grade_group))
+
+    final_name = old_name
+    renamed = False
+    if body.new_name is not None:
+        clean_new = body.new_name.strip()
+        if not clean_new:
+            raise HTTPException(status_code=400, detail="Tên bộ đề mới không được để trống.")
+        if clean_new != old_name:
+            final_name = clean_new
+            renamed = True
+            updates.append("exam_pack = ?")
+            upd_vals.append(clean_new)
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="Chưa có thông tin cần cập nhật.")
+
+    cur = await db.conn.execute(
+        f"UPDATE questions SET {', '.join(updates)} WHERE exam_pack = ?",
+        (*upd_vals, old_name),
+    )
+    updated = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
+    await cur.close()
+
+    if renamed:
+        profiles = await db.fetch_all("SELECT id, pinned_exam_packs_json FROM child_profiles")
+        for p in profiles:
+            try:
+                pins = json.loads(p.get("pinned_exam_packs_json") or "[]")
+            except json.JSONDecodeError:
+                pins = []
+            if isinstance(pins, list) and old_name in pins:
+                next_pins = list(dict.fromkeys(final_name if x == old_name else x for x in pins))
+                await db.conn.execute(
+                    "UPDATE child_profiles SET pinned_exam_packs_json = ? WHERE id = ?",
+                    (json.dumps(next_pins, ensure_ascii=False), p["id"]),
+                )
+
+    await db.conn.commit()
+    await request.app.state.hub.broadcast_to_tv("config_updated", {"scope": "profiles"})
+    await request.app.state.hub.broadcast_to_parents("config_updated", {"scope": "profiles"})
+    return {"ok": True, "exam_pack": final_name, "updated": updated}
+
+
 @questions_router.delete("/exam-packs/{exam_pack:path}")
 async def delete_exam_pack(exam_pack: str, request: Request) -> dict:
     db = request.app.state.db
@@ -421,8 +631,22 @@ async def update_question(question_id: str, body: QuestionPatch, request: Reques
         raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
     if "grade_group" in data:
         data["grade_group"] = normalize_grade(data["grade_group"])
+    if "topic" in data:
+        data["topic"] = str(data["topic"]).strip()
+    if "prompt" in data:
+        clean_prompt = str(data["prompt"]).strip()
+        if len(clean_prompt) < 3:
+            raise HTTPException(status_code=400, detail="Nội dung câu hỏi quá ngắn.")
+        data["prompt"] = clean_prompt
+    if "explain" in data:
+        data["explain"] = str(data["explain"]).strip()
+    if "exam_pack" in data:
+        data["exam_pack"] = str(data["exam_pack"]).strip()
     if "options" in data:
-        data["options_json"] = json.dumps([o.strip() for o in data.pop("options")], ensure_ascii=False)
+        clean_opts = [str(o).strip() for o in data.pop("options")]
+        if len(clean_opts) != 4 or any(not o for o in clean_opts):
+            raise HTTPException(status_code=400, detail="Cần nhập đủ 4 đáp án A/B/C/D không để trống.")
+        data["options_json"] = json.dumps(clean_opts, ensure_ascii=False)
     if "enabled" in data:
         data["enabled"] = 1 if data["enabled"] else 0
     if data:

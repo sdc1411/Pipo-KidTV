@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
-import { Clock, Edit3, Pin, Plus, Save, ShieldCheck, Star, Trash2, Tv } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Camera, Clock, Edit3, Pin, Plus, Save, ShieldCheck, Trash2, Tv } from "lucide-react";
 import { api } from "../lib/api";
 import { useAlert } from "../contexts/AlertContext";
 import { ALL_GRADES } from "../constants/grades";
 import type { ChildProfile, ExamPackSummary, Subject } from "../types";
+import { ChildAvatar } from "./ChildAvatar";
 import { InfoTipButton } from "./InfoTip";
 import { ConfirmModal, Modal } from "./Modal";
 import { NumberInput } from "./NumberInput";
@@ -39,7 +40,9 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
   const [draft, setDraft] = useState<ChildProfile | null>(profile ?? null);
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [pinInfoOpen, setPinInfoOpen] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   // Modals
   const [editIdentityOpen, setEditIdentityOpen] = useState(false);
@@ -106,7 +109,9 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
         max_overtime_per_day: draft.max_overtime_per_day,
         allow_earn_by_quiz: draft.allow_earn_by_quiz,
         child_pin_enabled: draft.child_pin_enabled,
-        child_pin: draft.child_pin,
+        ...(draft.child_pin.trim() || !draft.child_pin_enabled
+          ? { child_pin: draft.child_pin }
+          : {}),
         notify_on_unlock: draft.notify_on_unlock,
         star_reward_target: draft.star_reward_target,
         star_reward_min: draft.star_reward_min,
@@ -194,13 +199,37 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
     }
   };
 
-  const handleRedeemStars = async () => {
+  const handleAvatarFileChange = async (file: File | null) => {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showAlert("Ảnh đại diện vượt quá 5 MB.", { type: "warning" });
+      return;
+    }
+    setUploadingAvatar(true);
     try {
-      const res = await api.redeemStars(profile.id);
-      showAlert(`Đã đổi sao thưởng lấy +${res.minutes} phút cho ${profile.name}!`, { type: "success" });
+      const updated = await api.uploadProfileAvatar(profile.id, file);
+      setDraft((prev) => (prev ? { ...prev, avatar_url: updated.avatar_url } : prev));
+      showAlert(`Đã cập nhật ảnh đại diện cho ${profile.name}!`, { type: "success" });
       onRefresh();
     } catch (err) {
-      showAlert(err instanceof Error ? err.message : "Chưa đủ sao", { type: "warning" });
+      showAlert(err instanceof Error ? err.message : "Không tải được ảnh đại diện", { type: "error" });
+    } finally {
+      setUploadingAvatar(false);
+      if (avatarInputRef.current) avatarInputRef.current.value = "";
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setUploadingAvatar(true);
+    try {
+      await api.deleteProfileAvatar(profile.id);
+      setDraft((prev) => (prev ? { ...prev, avatar_url: "" } : prev));
+      showAlert(`Đã xóa ảnh đại diện của ${profile.name}.`, { type: "info" });
+      onRefresh();
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Không xóa được ảnh đại diện", { type: "error" });
+    } finally {
+      setUploadingAvatar(false);
     }
   };
 
@@ -233,24 +262,25 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
       </div>
 
       {/* Compact Profile Summary Header */}
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        aria-label="Chọn ảnh đại diện cho bé"
+        style={{ display: "none" }}
+        onChange={(e) => void handleAvatarFileChange(e.target.files?.[0] ?? null)}
+      />
       <div className="pipo-card" style={{ padding: "12px 14px" }}>
         <div className="row-between">
           <div className="row-left">
-            <div
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 14,
-                background: profile.bg_soft || "#FCE7F3",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: "1.5rem",
-                flexShrink: 0,
-              }}
-            >
-              {draft.avatar}
-            </div>
+            <ChildAvatar
+              emoji={draft.avatar}
+              avatarUrl={profile.avatar_url}
+              bg={profile.bg_soft || "#FCE7F3"}
+              size={46}
+              radius={14}
+              alt={draft.name}
+            />
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: "0.92rem", fontWeight: 900, color: "var(--text-strong)" }}>
                 {draft.name}{" "}
@@ -258,31 +288,9 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
                   · {draft.grade}
                 </span>
               </div>
-              <div
-                style={{
-                  fontSize: "0.72rem",
-                  fontWeight: 700,
-                  color: "#B45309",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 4,
-                  marginTop: 2,
-                }}
-              >
-                <Star size={12} fill="currentColor" />
-                {profile.stars}/{draft.star_reward_target} sao → +{draft.star_reward_min}p
-              </div>
             </div>
           </div>
           <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-            <button
-              type="button"
-              className="btn btn-xs btn-ghost"
-              style={{ background: "#FEFCE8", borderColor: "#FDE68A", color: "#92400E" }}
-              onClick={() => void handleRedeemStars()}
-            >
-              Đổi sao
-            </button>
             <button
               type="button"
               className="btn-icon"
@@ -358,7 +366,7 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
                 </button>
               </div>
 
-              <div className="grid-2">
+                      <div className="grid-2">
                 <div className="grid-item">
                   <label className="field-label" htmlFor="prof-q-count">
                     Số câu cần đúng
@@ -442,11 +450,15 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
                 </div>
                 {draft.child_pin_enabled ? (
                   <input
-                    type="text"
+                    type="password"
                     inputMode="numeric"
                     className="pipo-input pipo-input-sm"
                     maxLength={6}
-                    placeholder="Nhập mã PIN riêng (4–6 số)"
+                    placeholder={
+                      draft.child_pin_set
+                        ? "Đã đặt PIN riêng (để trống nếu giữ nguyên)"
+                        : "Nhập mã PIN riêng (4–6 số)"
+                    }
                     value={draft.child_pin}
                     onChange={(e) => patchDraft({ child_pin: e.target.value.replace(/\D/g, "") })}
                   />
@@ -603,7 +615,7 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
             <h2 className="card-title" style={{ marginBottom: 0 }}>
               Hạn mức trong ngày
             </h2>
-            <div className="grid-2">
+                  <div className="grid-2">
               <div className="grid-item">
                 <label className="field-label" htmlFor="prof-weekday">
                   T2 – T6 (phút)
@@ -650,7 +662,12 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
                 />
               </div>
               <div className="row-item">
-                <span className="row-label">Cho làm bài đổi thêm phút</span>
+                <div>
+                  <div className="row-label">Cho làm bài đổi thêm phút</div>
+                  <div className="row-sub">
+                    Khi hết giờ, bé làm thêm bài tập để nhận +{draft.star_reward_min} phút
+                  </div>
+                </div>
                 <button
                   type="button"
                   className={`toggle ${draft.allow_earn_by_quiz ? "on" : ""}`}
@@ -801,6 +818,52 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
           </>
         }
       >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            padding: "10px 12px",
+            background: "var(--background)",
+            border: "1px solid var(--border)",
+            borderRadius: 16,
+            marginBottom: 10,
+          }}
+        >
+          <ChildAvatar
+            emoji={draft.avatar}
+            avatarUrl={profile.avatar_url}
+            bg={profile.bg_soft || "#FCE7F3"}
+            size={56}
+            radius={999}
+            alt={draft.name}
+          />
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+            <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--text-main)" }}>
+              Ảnh đại diện (PNG/JPG/WebP/GIF, tối đa 5 MB)
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn btn-xs btn-pink"
+                disabled={uploadingAvatar}
+                onClick={() => avatarInputRef.current?.click()}
+              >
+                <Camera size={13} /> {uploadingAvatar ? "Đang tải..." : "Tải ảnh đại diện"}
+              </button>
+              {profile.avatar_url ? (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-danger-soft"
+                  disabled={uploadingAvatar}
+                  onClick={() => void handleRemoveAvatar()}
+                >
+                  <Trash2 size={12} /> Xóa ảnh
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
         <div className="grid-2">
           <div className="grid-item">
             <label className="field-label">Tên gọi</label>
@@ -848,36 +911,6 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
               </option>
             ))}
           </select>
-        </div>
-        <div className="grid-2">
-          <div className="grid-item">
-            <label className="field-label" htmlFor="edit-star-target">
-              Mốc sao cần đổi
-            </label>
-            <NumberInput
-              id="edit-star-target"
-              min={10}
-              max={500}
-              fallback={50}
-              className="pipo-input"
-              value={draft.star_reward_target}
-              onChange={(n) => patchDraft({ star_reward_target: n })}
-            />
-          </div>
-          <div className="grid-item">
-            <label className="field-label" htmlFor="edit-star-min">
-              Phút thưởng
-            </label>
-            <NumberInput
-              id="edit-star-min"
-              min={5}
-              max={120}
-              fallback={15}
-              className="pipo-input"
-              value={draft.star_reward_min}
-              onChange={(n) => patchDraft({ star_reward_min: n })}
-            />
-          </div>
         </div>
       </Modal>
 

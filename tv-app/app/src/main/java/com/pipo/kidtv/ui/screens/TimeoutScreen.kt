@@ -52,8 +52,13 @@ fun TimeoutScreen(
     standbyCountdownSec: Int,
     hdmiCecEnabled: Boolean,
     allowEarnByQuiz: Boolean,
+    stars: Int = 0,
+    starRewardTarget: Int = 50,
+    starRewardMin: Int = 15,
     overtimeStatus: OvertimeStatus,
     onEarnMoreByQuiz: () -> Unit,
+    onRedeemStars: () -> Unit = {},
+    onOpenRewardStore: () -> Unit = {},
     onSendOvertimeRequest: (minutes: Int, reason: String) -> Unit,
     onResumeApproved: () -> Unit,
     onBackToLock: () -> Unit
@@ -137,7 +142,7 @@ fun TimeoutScreen(
                         Text("Đang chờ Bố Mẹ duyệt...", fontSize = 26.sp, fontWeight = FontWeight.Black, color = PipoTextMain)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Đã gửi yêu cầu +${overtimeStatus.requestedMinutes} phút (\"${overtimeStatus.reason}\") tới Web PWA & Telegram.",
+                            "Đã gửi yêu cầu +${overtimeStatus.requestedMinutes} phút (\"${overtimeStatus.reason}\") tới Web PWA, Telegram & Zalo.",
                             fontSize = 16.sp,
                             color = PipoTextMuted,
                             textAlign = TextAlign.Center
@@ -306,6 +311,55 @@ fun TimeoutScreen(
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Black,
                                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
+                                    )
+                                }
+                            }
+                            if (stars >= starRewardTarget) {
+                                Spacer(Modifier.height(12.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    DpadFocusableCard(
+                                        onClick = onRedeemStars,
+                                        containerColor = Color(0xFFD97706),
+                                        normalBorderColor = Color(0xFFF59E0B),
+                                        cornerRadius = 18.dp
+                                    ) {
+                                        Text(
+                                            "⭐ Đổi $starRewardTarget sao (+${starRewardMin}p)",
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                                        )
+                                    }
+                                    DpadFocusableCard(
+                                        onClick = onOpenRewardStore,
+                                        containerColor = Color(0xFFFFF5F8),
+                                        normalBorderColor = Color(0xFFF9A8D4),
+                                        cornerRadius = 18.dp
+                                    ) {
+                                        Text(
+                                            "🎁 Cửa hàng quà",
+                                            color = PipoPink,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                                        )
+                                    }
+                                }
+                            } else {
+                                Spacer(Modifier.height(12.dp))
+                                DpadFocusableCard(
+                                    onClick = onOpenRewardStore,
+                                    containerColor = Color(0xFFFFF5F8),
+                                    normalBorderColor = Color(0xFFF9A8D4),
+                                    cornerRadius = 18.dp
+                                ) {
+                                    Text(
+                                        "🎁 Cửa hàng quà",
+                                        color = PipoPink,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                                     )
                                 }
                             }

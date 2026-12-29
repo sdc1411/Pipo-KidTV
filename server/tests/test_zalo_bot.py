@@ -291,3 +291,106 @@ async def test_zalo_bot_group_mention_commands(app_instance, tv_headers: dict[st
             "tok",
         )
         assert "Bố đã gửi lệnh khóa TV!" in replies[-1]
+
+
+@pytest.mark.asyncio
+async def test_zalo_reward_redemption_private_and_group(
+    auth_client: TestClient, tv_headers: dict[str, str]
+) -> None:
+    app_instance = auth_client.app
+    worker = ZaloBotWorker(app_instance.state)
+    replies: list[str] = []
+
+    class DummyClient:
+        async def post(self, url: str, json: dict):
+            replies.append(str(json.get("text", "")))
+            return None
+
+    sent_notices: list[str] = []
+
+    async def fake_send(text: str) -> bool:
+        sent_notices.append(text)
+        return True
+
+    auth_client.post(
+        "/api/rewards/stars/adjust",
+        json={"child_id": "na", "delta": 100, "reason": "Thưởng"},
+    )
+    gift = auth_client.post(
+        "/api/rewards/items",
+        json={
+            "title": "Bút màu xịn",
+            "icon": "🖍️",
+            "star_cost": 40,
+            "reward_type": "physical",
+            "enabled": True,
+        },
+    ).json()
+
+    rd1 = auth_client.post(
+        "/api/tv/rewards/redeem",
+        headers=tv_headers,
+        json={"child_id": "na", "reward_id": gift["id"]},
+    ).json()
+    rd1_id = rd1["id"]
+
+    with patch.object(worker, "send_message", new=fake_send):
+        await worker.notify_reward_redemption(rd1)
+    assert sent_notices
+    assert f"/trao {rd1_id}" in sent_notices[0]
+    assert f"/huyqua {rd1_id}" in sent_notices[0]
+
+    dummy = DummyClient()
+    # Private chat /trao
+    await worker._handle_update(
+        {
+            "message": {
+                "message_id": "rwm1",
+                "chat": {"id": "cid_mom", "chat_type": "PRIVATE"},
+                "from": {"display_name": "Mẹ"},
+                "text": f"/trao {rd1_id}",
+            }
+        },
+        {"cid_mom"},
+        dummy,  # type: ignore[arg-type]
+        "tok",
+    )
+    assert "Đã trao 🖍️ Bút màu xịn" in replies[-1]
+    r1_db = await app_instance.state.db.fetch_one(
+        "SELECT status, decided_by FROM reward_redemptions WHERE id = ?", (rd1_id,)
+    )
+    assert r1_db is not None
+    assert r1_db["status"] == "fulfilled"
+    assert r1_db["decided_by"] == "zalo"
+
+    # Group @mention /huyqua refunds stars & records actor
+    rd2 = auth_client.post(
+        "/api/tv/rewards/redeem",
+        headers=tv_headers,
+        json={"child_id": "na", "reward_id": gift["id"]},
+    ).json()
+    rd2_id = rd2["id"]
+    await worker._handle_update(
+        {
+            "message": {
+                "message_id": "rwm2",
+                "chat": {"id": "grp_parents", "chat_type": "GROUP", "title": "Gia đình Pipo"},
+                "from": {"display_name": "Bố"},
+                "text": f"@PipoBot /huyqua {rd2_id}",
+            }
+        },
+        {"grp_parents"},
+        dummy,  # type: ignore[arg-type]
+        "tok",
+    )
+    assert "Bố đã hủy đổi Bút màu xịn và hoàn 40 ⭐" in replies[-1]
+    r2_db = await app_instance.state.db.fetch_one(
+        "SELECT status, decided_by FROM reward_redemptions WHERE id = ?", (rd2_id,)
+    )
+    assert r2_db is not None
+    assert r2_db["status"] == "rejected"
+    assert r2_db["decided_by"] == "zalo:Bố"
+    na_row = await app_instance.state.db.fetch_one(
+        "SELECT stars FROM child_profiles WHERE id = 'na'"
+    )
+    assert int(na_row["stars"]) == 60

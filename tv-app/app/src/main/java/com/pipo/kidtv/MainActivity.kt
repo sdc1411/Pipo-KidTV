@@ -19,8 +19,13 @@ import com.pipo.kidtv.data.ApiHttpException
 import com.pipo.kidtv.data.KidTvApi
 import com.pipo.kidtv.data.LocalStore
 import com.pipo.kidtv.data.OvertimeStatus
+import com.pipo.kidtv.data.PendingQuizSubmission
+import com.pipo.kidtv.data.PinLockedException
 import com.pipo.kidtv.data.PinVerifier
 import com.pipo.kidtv.data.QuizQuestion
+import com.pipo.kidtv.data.QuizSummaryData
+import com.pipo.kidtv.data.RewardItem
+import com.pipo.kidtv.data.StarScoring
 import com.pipo.kidtv.data.TvMode
 import com.pipo.kidtv.data.TvProfile
 import com.pipo.kidtv.guard.GuardStateHolder
@@ -28,11 +33,15 @@ import com.pipo.kidtv.guard.KidTvGuardService
 import com.pipo.kidtv.guard.ScheduleEvaluator
 import com.pipo.kidtv.guard.SessionRules
 import com.pipo.kidtv.ui.screens.LockHomeScreen
-import java.util.Calendar
+import com.pipo.kidtv.ui.screens.PhoneKidScreen
 import com.pipo.kidtv.ui.screens.QuizGateScreen
+import com.pipo.kidtv.ui.screens.QuizSummaryScreen
+import com.pipo.kidtv.ui.screens.RewardStoreScreen
 import com.pipo.kidtv.ui.screens.SetupScreen
 import com.pipo.kidtv.ui.screens.TimeoutScreen
 import com.pipo.kidtv.ui.screens.WatchingScreen
+import java.util.Calendar
+import java.util.UUID
 import com.pipo.kidtv.ui.theme.PipoKidTvTheme
 import kotlinx.coroutines.launch
 
@@ -59,7 +68,7 @@ class MainActivity : ComponentActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     val m = GuardStateHolder.current.mode
-                    if (m == TvMode.QUIZ) {
+                    if (m == TvMode.QUIZ || m == TvMode.REWARD_STORE || m == TvMode.QUIZ_SUMMARY) {
                         GuardStateHolder.update { it.copy(mode = TvMode.LOCK) }
                     }
                     if (m == TvMode.WATCH) KidTvGuardService.instance?.continueWatching()
@@ -75,8 +84,14 @@ class MainActivity : ComponentActivity() {
             PipoKidTvTheme {
                 val ui by GuardStateHolder.state.collectAsState()
                 var setupError by remember { mutableStateOf<String?>(null) }
+                var pairingBusy by remember { mutableStateOf(false) }
                 var quizQuestions by remember { mutableStateOf<List<QuizQuestion>>(emptyList()) }
                 var quizSessionKey by remember { mutableIntStateOf(0) }
+                var quizEarnBonus by remember { mutableStateOf(false) }
+                var quizStudyOnly by remember { mutableStateOf(false) }
+                var quizSubjectId by remember { mutableStateOf<String?>(null) }
+                var storeNotice by remember { mutableStateOf<String?>(null) }
+                var redeemingStars by remember { mutableStateOf(false) }
 
                 LaunchedEffect(ui.mode) {
                     if (ui.mode != TvMode.SETUP) {
@@ -87,12 +102,45 @@ class MainActivity : ComponentActivity() {
                 fun initialQuizFetchCount(questionsToUnlock: Int): Int =
                     (questionsToUnlock * 3).coerceIn(15, 30)
 
-                suspend fun openQuiz(profile: TvProfile) {
+                suspend fun openQuiz(
+                    profile: TvProfile,
+                    earnBonus: Boolean = false,
+                    studyOnly: Boolean = false,
+                    subjectId: String? = null
+                ) {
+                    quizEarnBonus = earnBonus
+                    quizStudyOnly = studyOnly
+                    quizSubjectId = subjectId
                     quizQuestions = runCatching {
-                        api.startQuiz(profile.id, initialQuizFetchCount(profile.questionsToUnlock))
+                        api.startQuiz(
+                            childId = profile.id,
+                            count = initialQuizFetchCount(profile.questionsToUnlock),
+                            subjectId = subjectId
+                        )
                     }.getOrDefault(GuardStateHolder.offlineQuestionsMap[profile.id].orEmpty())
                     quizSessionKey += 1
-                    GuardStateHolder.update { it.copy(mode = TvMode.QUIZ) }
+                    GuardStateHolder.update { it.copy(activeChildId = profile.id, mode = TvMode.QUIZ) }
+                }
+
+                fun handleRedeemRewardItem(profile: TvProfile, item: RewardItem) {
+                    if (redeemingStars) return
+                    redeemingStars = true
+                    lifecycleScope.launch {
+                        runCatching { api.redeemReward(profile.id, item.id) }
+                            .onSuccess { resp ->
+                                KidTvGuardService.playUnlock()
+                                storeNotice = if (item.rewardType == "tv_minutes") {
+                                    "🎉 Đã cộng +${resp.optInt("minutes_value", item.minutesValue)} phút xem TV!"
+                                } else {
+                                    "📩 Đã gửi yêu cầu đổi “${item.title}” tới Bố Mẹ!"
+                                }
+                                KidTvGuardService.instance?.refreshBootstrapFromServer()
+                            }
+                            .onFailure { err ->
+                                storeNotice = "⚠️ ${err.message ?: "Không đổi được quà."}"
+                            }
+                        redeemingStars = false
+                    }
                 }
 
                 fun watchOrTimeout(profile: TvProfile, grantedSec: Int, timeoutNotice: String = "") {
@@ -108,11 +156,90 @@ class MainActivity : ComponentActivity() {
                 fun offlineGrantSec(profile: TvProfile): Int =
                     KidTvGuardService.instance?.offlineGrantSec(profile) ?: 0
 
+                fun handleWatchFlow(profile: TvProfile) {
+                    GuardStateHolder.update { it.copy(activeChildId = profile.id) }
+                    val cal = Calendar.getInstance()
+                    val mon0 = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
+                    val bedtime = ScheduleEvaluator.isProfileInBedtime(
+                        profile,
+                        cal.get(Calendar.HOUR_OF_DAY),
+                        cal.get(Calendar.MINUTE),
+                        mon0
+                    )
+                    if (bedtime != null) {
+                        KidTvGuardService.playTimeout()
+                        GuardStateHolder.update { SessionRules.toBedtime(it, bedtime.label) }
+                        return
+                    }
+                    lifecycleScope.launch {
+                        if (!profile.requireQuizToUnlock || profile.unlockMode == "daily") {
+                            val direct = runCatching { api.unlockDirect(profile.id) }
+                            val err = direct.exceptionOrNull()
+                            val quizDue = err != null &&
+                                (profile.requireQuizToUnlock || (err as? ApiHttpException)?.code == 400)
+                            if (!quizDue) {
+                                val grantedSec = direct.getOrNull()?.optInt("granted_seconds", 0)
+                                    ?: offlineGrantSec(profile)
+                                if (grantedSec > 0) KidTvGuardService.playUnlock()
+                                watchOrTimeout(profile, grantedSec)
+                                return@launch
+                            }
+                        }
+                        openQuiz(profile, earnBonus = false, studyOnly = false)
+                    }
+                }
+
+                fun verifyParentPinAsync(pin: String, onResult: (ok: Boolean, lockedSec: Int, errorMsg: String?) -> Unit) {
+                    lifecycleScope.launch {
+                        try {
+                            val ok = api.verifyPin(pin)
+                            onResult(ok, 0, null)
+                        } catch (locked: PinLockedException) {
+                            onResult(false, locked.retryAfterSec, locked.message)
+                        } catch (_: Exception) {
+                            val ok = PinVerifier.verifyPbkdf2Sha256(pin, ui.settings.parentPinHash)
+                            onResult(ok, 0, null)
+                        }
+                    }
+                }
+
                 when (ui.mode) {
                     TvMode.SETUP -> SetupScreen(
                         initialUrl = ui.serverUrl,
                         initialToken = ui.tvToken,
                         errorMessage = setupError,
+                        pairing = pairingBusy,
+                        onPairByCode = { url, code ->
+                            if (url.isBlank() || code.filter(Char::isDigit).length != 6) {
+                                setupError = "Vui lòng nhập Server URL và đúng 6 chữ số ghép nối."
+                            } else {
+                                setupError = null
+                                pairingBusy = true
+                                lifecycleScope.launch {
+                                    runCatching { api.pairWithCode(url, code) }
+                                        .onSuccess { resp ->
+                                            val issuedToken = resp.optString("device_token", "").trim()
+                                            if (issuedToken.isBlank()) {
+                                                setupError = "Server không trả về token thiết bị."
+                                            } else {
+                                                store.saveCredentials(url, issuedToken)
+                                                GuardStateHolder.update {
+                                                    it.copy(serverUrl = url, tvToken = issuedToken, mode = TvMode.LOCK)
+                                                }
+                                                startService(
+                                                    Intent(this@MainActivity, KidTvGuardService::class.java).apply {
+                                                        action = KidTvGuardService.ACTION_REFRESH
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        .onFailure { err ->
+                                            setupError = err.message ?: "Không ghép nối được với server."
+                                        }
+                                    pairingBusy = false
+                                }
+                            }
+                        },
                         onConnect = { url, token ->
                             if (url.isBlank() || token.isBlank()) {
                                 setupError = "Vui lòng nhập đủ Server URL và TV Token."
@@ -142,12 +269,16 @@ class MainActivity : ComponentActivity() {
                                 questions = quizQuestions,
                                 sessionKey = quizSessionKey,
                                 serverBaseUrl = ui.serverUrl,
+                                tvToken = ui.tvToken,
                                 autoReadQuestions = ui.settings.ttsReadQuestions,
+                                ttsReadExplain = ui.settings.ttsReadExplain,
+                                studyOnly = quizStudyOnly,
                                 onSpeakEnglish = { text -> KidTvGuardService.instance?.speakEnglish(text) },
+                                onSpeakEnglishSlow = { text -> KidTvGuardService.instance?.speakEnglish(text, slow = true) },
                                 onSpeakVietnamese = { text -> KidTvGuardService.instance?.speakVietnamese(text) },
                                 onNeedMoreQuestions = { excludeIds ->
                                     runCatching {
-                                        api.startQuiz(active.id, 15, excludeIds)
+                                        api.startQuiz(active.id, 15, excludeIds, subjectId = quizSubjectId)
                                     }.getOrDefault(emptyList())
                                 },
                                 onBack = {
@@ -156,15 +287,105 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onComplete = { results ->
                                     lifecycleScope.launch {
-                                        val resp = runCatching { api.completeQuiz(active.id, results) }.getOrNull()
-                                        val stars = resp?.optInt("stars_earned", 0) ?: 0
-                                        val done = if (stars > 0) "Giỏi lắm, con được +$stars ⭐! " else "Giỏi lắm! "
-                                        watchOrTimeout(
-                                            active,
-                                            resp?.optInt("granted_seconds", 0) ?: offlineGrantSec(active),
-                                            timeoutNotice = done + "Nhưng hôm nay con đã xem hết giờ rồi."
-                                        )
+                                        val submissionId = UUID.randomUUID().toString()
+                                        val localScore = StarScoring.compute(results, active.questionsToUnlock)
+                                        val resp = runCatching {
+                                            api.completeQuiz(
+                                                childId = active.id,
+                                                results = results,
+                                                earnBonus = quizEarnBonus,
+                                                grantSession = !quizStudyOnly,
+                                                baseGoal = active.questionsToUnlock,
+                                                submissionId = submissionId
+                                            )
+                                        }.getOrNull()
+                                        if (resp == null) {
+                                            KidTvGuardService.instance?.enqueueOfflineQuiz(
+                                                PendingQuizSubmission(
+                                                    submissionId = submissionId,
+                                                    childId = active.id,
+                                                    results = results,
+                                                    baseGoal = active.questionsToUnlock,
+                                                    earnBonus = quizEarnBonus
+                                                )
+                                            )
+                                        }
+                                        if (quizStudyOnly) {
+                                            val earned = resp?.optInt("stars_earned", localScore.starsEarned) ?: localScore.starsEarned
+                                            val totalStars = resp?.optInt("total_stars", active.stars + earned) ?: (active.stars + earned)
+                                            val summary = QuizSummaryData(
+                                                childId = active.id,
+                                                baseGoal = active.questionsToUnlock,
+                                                primaryCorrect = resp?.optInt("primary_correct", localScore.primaryCorrect) ?: localScore.primaryCorrect,
+                                                makeupCorrect = resp?.optInt("makeup_correct", localScore.makeupCorrect) ?: localScore.makeupCorrect,
+                                                wrongCount = resp?.optInt("wrong_count", localScore.wrongCount) ?: localScore.wrongCount,
+                                                starsEarned = earned,
+                                                totalStars = totalStars,
+                                                studyOnly = true
+                                            )
+                                            GuardStateHolder.update {
+                                                it.copy(lastQuizSummary = summary, mode = TvMode.QUIZ_SUMMARY)
+                                            }
+                                            KidTvGuardService.instance?.refreshBootstrapFromServer()
+                                        } else {
+                                            val stars = resp?.optInt("stars_earned", localScore.starsEarned) ?: localScore.starsEarned
+                                            val done = if (stars > 0) "Giỏi lắm, con được +$stars ⭐! " else "Giỏi lắm! "
+                                            watchOrTimeout(
+                                                active,
+                                                resp?.optInt("granted_seconds", 0) ?: offlineGrantSec(active),
+                                                timeoutNotice = done + "Nhưng hôm nay con đã xem hết giờ rồi."
+                                            )
+                                            KidTvGuardService.instance?.refreshBootstrapFromServer()
+                                        }
                                     }
+                                }
+                            )
+                        }
+                    }
+
+                    TvMode.QUIZ_SUMMARY -> {
+                        val active = ui.activeProfile ?: ui.profiles.firstOrNull()
+                        val summary = ui.lastQuizSummary
+                        if (active != null && summary != null) {
+                            QuizSummaryScreen(
+                                profile = active,
+                                summary = summary,
+                                rewards = ui.rewards,
+                                onOpenStore = {
+                                    storeNotice = null
+                                    GuardStateHolder.update { it.copy(mode = TvMode.REWARD_STORE) }
+                                },
+                                onPracticeAgain = {
+                                    lifecycleScope.launch {
+                                        openQuiz(active, earnBonus = false, studyOnly = true, subjectId = quizSubjectId)
+                                    }
+                                },
+                                onBackHome = {
+                                    GuardStateHolder.update { it.copy(mode = TvMode.LOCK) }
+                                }
+                            )
+                        }
+                    }
+
+                    TvMode.REWARD_STORE -> {
+                        val active = ui.activeProfile ?: ui.profiles.firstOrNull()
+                        if (active != null) {
+                            RewardStoreScreen(
+                                profile = active,
+                                rewards = ui.rewards,
+                                redemptions = ui.redemptions,
+                                serverBaseUrl = ui.serverUrl,
+                                tvToken = ui.tvToken,
+                                noticeMessage = storeNotice,
+                                onRedeem = { item -> handleRedeemRewardItem(active, item) },
+                                onStartEarnQuiz = {
+                                    lifecycleScope.launch {
+                                        openQuiz(active, earnBonus = false, studyOnly = true)
+                                    }
+                                },
+                                onBack = {
+                                    storeNotice = null
+                                    GuardStateHolder.update { it.copy(mode = TvMode.LOCK) }
                                 }
                             )
                         }
@@ -176,10 +397,42 @@ class MainActivity : ComponentActivity() {
                         standbyCountdownSec = ui.standbyCountdownSec,
                         hdmiCecEnabled = ui.settings.hdmiCecEnabled,
                         allowEarnByQuiz = ui.activeProfile?.allowEarnByQuiz ?: true,
+                        stars = ui.activeProfile?.stars ?: 0,
+                        starRewardTarget = ui.activeProfile?.starRewardTarget ?: 50,
+                        starRewardMin = ui.activeProfile?.starRewardMin ?: 15,
                         overtimeStatus = ui.overtime,
                         onEarnMoreByQuiz = {
                             val active = ui.activeProfile ?: return@TimeoutScreen
-                            lifecycleScope.launch { openQuiz(active) }
+                            lifecycleScope.launch { openQuiz(active, earnBonus = true) }
+                        },
+                        onRedeemStars = {
+                            val active = ui.activeProfile ?: return@TimeoutScreen
+                            if (redeemingStars) return@TimeoutScreen
+                            redeemingStars = true
+                            lifecycleScope.launch {
+                                runCatching { api.redeemStars(active.id) }
+                                    .onSuccess { resp ->
+                                        val grantedSec = resp.optInt("granted_seconds", 0)
+                                        if (grantedSec > 0) KidTvGuardService.playUnlock()
+                                        KidTvGuardService.instance?.refreshBootstrapFromServer()
+                                        watchOrTimeout(active, grantedSec)
+                                    }
+                                    .onFailure { err ->
+                                        GuardStateHolder.update {
+                                            it.copy(
+                                                overtime = OvertimeStatus(
+                                                    state = "error",
+                                                    detail = err.message ?: "Không đổi được sao thưởng."
+                                                )
+                                            )
+                                        }
+                                    }
+                                redeemingStars = false
+                            }
+                        },
+                        onOpenRewardStore = {
+                            storeNotice = null
+                            GuardStateHolder.update { it.copy(mode = TvMode.REWARD_STORE) }
                         },
                         onSendOvertimeRequest = { mins, reason ->
                             val active = ui.activeProfile ?: return@TimeoutScreen
@@ -234,56 +487,77 @@ class MainActivity : ComponentActivity() {
                         onStop = { KidTvGuardService.instance?.stopWatching() }
                     )
 
-                    else -> LockHomeScreen(
+                    else -> if (!ui.isTvDevice) {
+                        PhoneKidScreen(
+                            profiles = ui.profiles,
+                            activeProfile = ui.activeProfile ?: ui.profiles.firstOrNull(),
+                            subjects = ui.subjects,
+                            rewards = ui.rewards,
+                            redemptions = ui.redemptions,
+                            online = ui.online,
+                            studyOnlyMode = ui.phoneStudyOnlyMode,
+                            serverBaseUrl = ui.serverUrl,
+                            tvToken = ui.tvToken,
+                            noticeMessage = storeNotice,
+                            onSelectChild = { profile ->
+                                storeNotice = null
+                                GuardStateHolder.update { it.copy(activeChildId = profile.id) }
+                            },
+                            onStartStudyQuiz = { profile, subjectId ->
+                                storeNotice = null
+                                lifecycleScope.launch {
+                                    openQuiz(profile, earnBonus = false, studyOnly = true, subjectId = subjectId)
+                                }
+                            },
+                            onOpenWatchTv = { profile -> handleWatchFlow(profile) },
+                            onRedeemReward = { profile, item -> handleRedeemRewardItem(profile, item) },
+                            onToggleStudyOnlyMode = { next ->
+                                KidTvGuardService.instance?.setPhoneStudyOnlyMode(next)
+                                storeNotice = if (next) "📚 Đã bật chế độ Chỉ học (không khóa app)." else "🔒 Đã bật chế độ Khóa app giải trí."
+                            },
+                            onVerifyParentPin = { pin, cb ->
+                                verifyParentPinAsync(pin) { ok, _, err -> cb(ok, err) }
+                            }
+                        )
+                    } else LockHomeScreen(
                         profiles = ui.profiles,
                         online = ui.online,
                         parentPinLength = ui.settings.parentPinLength,
-                        onSelectProfile = { profile ->
-                            GuardStateHolder.update { it.copy(activeChildId = profile.id) }
-                            val cal = Calendar.getInstance()
-                            val mon0 = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
-                            val bedtime = ScheduleEvaluator.isProfileInBedtime(
-                                profile,
-                                cal.get(Calendar.HOUR_OF_DAY),
-                                cal.get(Calendar.MINUTE),
-                                mon0
-                            )
-                            if (bedtime != null) {
-                                KidTvGuardService.playTimeout()
-                                GuardStateHolder.update { SessionRules.toBedtime(it, bedtime.label) }
-                                return@LockHomeScreen
-                            }
+                        serverBaseUrl = ui.serverUrl,
+                        tvToken = ui.tvToken,
+                        availableUpdate = ui.availableUpdate,
+                        updateProgress = ui.updateProgress,
+                        onStartUpdate = { KidTvGuardService.instance?.downloadAndInstallUpdate() },
+                        onEnterAdultMode = { KidTvGuardService.instance?.enterAdultMode() },
+                        onSelectProfile = { profile -> handleWatchFlow(profile) },
+                        onStartStudyQuiz = { profile ->
                             lifecycleScope.launch {
-                                // The server decides whether a quiz is due: in "daily" mode only the first
-                                // unlock of the day needs one. HTTP 400 means "quiz first".
-                                if (!profile.requireQuizToUnlock || profile.unlockMode == "daily") {
-                                    val direct = runCatching { api.unlockDirect(profile.id) }
-                                    val err = direct.exceptionOrNull()
-                                    val quizDue = err != null &&
-                                        (profile.requireQuizToUnlock || (err as? ApiHttpException)?.code == 400)
-                                    if (!quizDue) {
-                                        val grantedSec = direct.getOrNull()?.optInt("granted_seconds", 0)
-                                            ?: offlineGrantSec(profile)
-                                        if (grantedSec > 0) KidTvGuardService.playUnlock()
-                                        watchOrTimeout(profile, grantedSec)
-                                        return@launch
-                                    }
-                                }
-                                openQuiz(profile)
+                                openQuiz(profile, earnBonus = false, studyOnly = true)
                             }
                         },
-                        onVerifyParentPin = { pin, onResult ->
+                        onOpenRewardStore = { profile ->
+                            storeNotice = null
+                            GuardStateHolder.update { it.copy(activeChildId = profile.id, mode = TvMode.REWARD_STORE) }
+                        },
+                        onVerifyChildPin = { profile, pin, onResult ->
                             lifecycleScope.launch {
-                                val ok = runCatching { api.verifyPin(pin) }
-                                    .getOrElse {
-                                        PinVerifier.verifyPbkdf2Sha256(pin, ui.settings.parentPinHash)
+                                try {
+                                    val ok = api.verifyPin(pin, childId = profile.id)
+                                    onResult(ok, 0, null)
+                                } catch (locked: PinLockedException) {
+                                    onResult(false, locked.retryAfterSec, locked.message)
+                                } catch (_: Exception) {
+                                    val ok = when {
+                                        profile.childPinHash.startsWith("pbkdf2_sha256$") ->
+                                            PinVerifier.verifyPbkdf2Sha256(pin, profile.childPinHash)
+                                        profile.childPin.isNotEmpty() -> pin == profile.childPin
+                                        else -> false
                                     }
-                                onResult(ok)
-                                if (ok) {
-                                    KidTvGuardService.instance?.enterAdultMode()
+                                    onResult(ok, 0, null)
                                 }
                             }
-                        }
+                        },
+                        onVerifyParentPin = { pin, onResult -> verifyParentPinAsync(pin, onResult) }
                     )
                 }
             }

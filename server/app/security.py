@@ -11,8 +11,46 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
 
+try:
+    from cryptography.fernet import Fernet, InvalidToken
+
+    _HAS_FERNET = True
+except ImportError:
+    Fernet = None  # type: ignore[assignment,misc]
+    InvalidToken = Exception  # type: ignore[assignment,misc]
+    _HAS_FERNET = False
+
 SESSION_COOKIE_NAME = "pipo_kidtv_session"
+ENC_PREFIX = "enc:v1:"
 _PBKDF2_ITERATIONS = 120_000
+
+
+def _fernet_for(secret_key: str) -> Any | None:
+    if not _HAS_FERNET or Fernet is None or not secret_key:
+        return None
+    digest = hashlib.sha256(f"pipo-kidtv-enc-v1:{secret_key}".encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_at_rest(plain: str, secret_key: str) -> str:
+    if not plain or plain.startswith(ENC_PREFIX) or not secret_key:
+        return plain
+    f = _fernet_for(secret_key)
+    if f is None:
+        return plain
+    return ENC_PREFIX + f.encrypt(plain.encode("utf-8")).decode("ascii")
+
+
+def decrypt_at_rest(stored: str, secret_key: str) -> str:
+    if not stored or not stored.startswith(ENC_PREFIX):
+        return stored
+    f = _fernet_for(secret_key)
+    if f is None:
+        return ""
+    try:
+        return f.decrypt(stored[len(ENC_PREFIX) :].encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError):
+        return ""
 
 
 def hash_secret(plain: str) -> str:
@@ -130,6 +168,13 @@ class LoginRateLimiter:
         now = time.monotonic()
         return len(self._prune(ip, now)) >= self.max_attempts
 
+    def retry_after_sec(self, ip: str) -> int:
+        now = time.monotonic()
+        q = self._prune(ip, now)
+        if len(q) < self.max_attempts:
+            return 0
+        return max(1, int(self.window_sec - (now - q[0])) + 1)
+
     def record_failure(self, ip: str) -> None:
         now = time.monotonic()
         q = self._prune(ip, now)
@@ -155,16 +200,61 @@ async def require_parent(request: Request) -> dict:
     return payload
 
 
-def require_tv(request: Request) -> str:
-    expected_token: str = request.app.state.tv_token
+def hash_device_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+async def resolve_device_by_token(token: str, app_state: Any) -> dict[str, Any] | None:
+    if not token:
+        return None
+    if hmac.compare_digest(token, app_state.tv_token):
+        row = await app_state.db.fetch_one("SELECT * FROM devices WHERE id = 'dev_default'")
+        if row:
+            return dict(row)
+        return {
+            "id": "dev_default",
+            "name": "FPT Play 650",
+            "device_type": "tv",
+            "is_default": 1,
+        }
+    row = await app_state.db.fetch_one(
+        "SELECT * FROM devices WHERE token_hash = ?", (hash_device_token(token),)
+    )
+    return dict(row) if row else None
+
+
+async def require_tv(request: Request) -> str:
     provided = request.headers.get("x-tv-token", "")
-    if not provided or not hmac.compare_digest(provided, expected_token):
+    dev = await resolve_device_by_token(provided, request.app.state)
+    if not dev:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="TV token không hợp lệ.",
         )
+    request.state.device_id = dev["id"]
+    request.state.device_name = dev["name"]
+    request.state.device_type = dev["device_type"]
     return provided
+
+
+async def require_parent_or_tv(request: Request) -> str:
+    provided = request.headers.get("x-tv-token", "")
+    if provided:
+        dev = await resolve_device_by_token(provided, request.app.state)
+        if dev:
+            request.state.device_id = dev["id"]
+            request.state.device_name = dev["name"]
+            request.state.device_type = dev["device_type"]
+            return "tv"
+    token = extract_session_token(request)
+    if token and await verify_parent_token(token, request.app.state):
+        return "parent"
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Vui lòng đăng nhập hoặc cung cấp TV token hợp lệ.",
+    )
 
 
 ParentDep = Depends(require_parent)
 TvDep = Depends(require_tv)
+ParentOrTvDep = Depends(require_parent_or_tv)

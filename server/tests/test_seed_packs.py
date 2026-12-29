@@ -309,8 +309,12 @@ def test_stem_and_extra_packs_are_well_formed() -> None:
     stem_counts = {"sci": 50, "phys": 50, "chem": 50, "bio": 50, "cs": 50, "tech": 50, "ai": 50, "music": 50}
     extra_counts = {"tech": 50, "ai": 50, "music": 50, "life": 50}
     specs = (
+        ("grade6_stem_v1", "Lớp 6", stem_counts),
+        ("grade7_stem_v1", "Lớp 7", stem_counts),
         ("grade8_stem_v1", "Lớp 8", stem_counts),
         ("grade9_stem_v1", "Lớp 9", stem_counts),
+        ("grade1_extra_v1", "Lớp 1", extra_counts),
+        ("grade2_extra_v1", "Lớp 2", extra_counts),
         ("grade3_extra_v1", "Lớp 3", extra_counts),
         ("grade4_extra_v1", "Lớp 4", extra_counts),
         ("grade5_extra_v1", "Lớp 5", extra_counts),
@@ -383,8 +387,57 @@ def test_new_subjects_and_stem_extra_packs_reach_existing_db_once(tmp_path: Path
     assert music_still_present is False
 
 
+def test_grade1_2_extra_and_grade6_7_stem_packs_reach_existing_db_once(tmp_path: Path) -> None:
+    new_packs = ("grade1_extra_v1", "grade2_extra_v1", "grade6_stem_v1", "grade7_stem_v1")
+
+    async def scenario() -> list[tuple[int, ...]]:
+        settings = _make_settings(tmp_path)
+
+        async def restart(*statements: str) -> tuple[int, ...]:
+            db = Database(settings)
+            await db.connect()
+            for sql in statements:
+                await db.execute(sql)
+            counts = []
+            for p in new_packs:
+                row = await db.fetch_one(f"SELECT COUNT(*) AS c FROM questions WHERE id LIKE 'seed_{p}_%'")
+                counts.append(int(row["c"]) if row else -1)
+            await db.close()
+            return tuple(counts)
+
+        reset_sql = [f"DELETE FROM questions WHERE id LIKE 'seed_{p}_%'" for p in new_packs]
+        key_list = ", ".join(f"'seed_pack_{p}'" for p in new_packs)
+        reset_sql.append(f"DELETE FROM system_settings WHERE key IN ({key_list})")
+        delete_one_sql = [f"DELETE FROM questions WHERE id = 'seed_{p}_001'" for p in new_packs]
+        return [
+            await restart(),
+            await restart(*reset_sql),
+            await restart(),
+            await restart(*delete_one_sql),
+            await restart(),
+        ]
+
+    assert asyncio.run(scenario()) == [
+        (200, 200, 400, 400),
+        (0, 0, 0, 0),
+        (200, 200, 400, 400),
+        (199, 199, 399, 399),
+        (199, 199, 399, 399),
+    ]
+
+
 def test_existing_custom_cs_and_tech_subjects_are_reused(tmp_path: Path) -> None:
-    target_packs = ("grade8_stem_v1", "grade9_stem_v1", "grade3_extra_v1", "grade4_extra_v1", "grade5_extra_v1")
+    target_packs = (
+        "grade1_extra_v1",
+        "grade2_extra_v1",
+        "grade3_extra_v1",
+        "grade4_extra_v1",
+        "grade5_extra_v1",
+        "grade6_stem_v1",
+        "grade7_stem_v1",
+        "grade8_stem_v1",
+        "grade9_stem_v1",
+    )
 
     async def scenario() -> tuple[list[str], list[str], int, int, int, int]:
         settings = _make_settings(tmp_path)
@@ -425,4 +478,4 @@ def test_existing_custom_cs_and_tech_subjects_are_reused(tmp_path: Path) -> None
             int(default_tech["c"]) if default_tech else 0,
         )
 
-    assert asyncio.run(scenario()) == (["sub_tin_h_c_72758a"], ["sub_c_ng_ngh_6332fb"], 100, 250, 0, 0)
+    assert asyncio.run(scenario()) == (["sub_tin_h_c_72758a"], ["sub_c_ng_ngh_6332fb"], 200, 450, 0, 0)

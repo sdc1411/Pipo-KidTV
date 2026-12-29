@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import hmac
-
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.security import verify_parent_token
+from app.security import resolve_device_by_token, verify_parent_token
 from app.ws.hub import parent_socket_token
 
 router = APIRouter(tags=["websocket"])
@@ -13,20 +11,26 @@ router = APIRouter(tags=["websocket"])
 @router.websocket("/ws/tv")
 async def ws_tv_endpoint(ws: WebSocket) -> None:
     token = ws.headers.get("x-tv-token", "")  # not from the URL, which ends up in access logs
-    expected = ws.app.state.tv_token
-    if not token or not hmac.compare_digest(token, expected):
+    dev = await resolve_device_by_token(token, ws.app.state)
+    if not dev:
         await ws.close(code=4401)
         return
 
     hub = ws.app.state.hub
-    await hub.connect_tv(ws)
+    dev_id = str(dev["id"])
+    await hub.connect_tv(
+        ws,
+        device_id=dev_id,
+        device_name=str(dev["name"]),
+        device_type=str(dev["device_type"]),
+    )
     try:
         while True:
             msg = await ws.receive_json()
             if msg.get("event") == "ping":
                 await ws.send_json({"event": "pong", "payload": {}})
             elif msg.get("event") == "state" and isinstance(msg.get("payload"), dict):
-                updated = hub.update_live(**msg["payload"])
+                updated = hub.update_live(device_id=dev_id, **msg["payload"])
                 await hub.broadcast_to_parents("live_update", updated)
     except WebSocketDisconnect:
         pass

@@ -28,8 +28,9 @@ class KidTvAccessibilityService : AccessibilityService() {
         }
 
         val st = GuardStateHolder.current
+        if (!st.isTvDevice && st.phoneStudyOnlyMode) return
         when (st.mode) {
-            TvMode.LOCK, TvMode.QUIZ, TvMode.TIMEOUT, TvMode.BEDTIME -> {
+            TvMode.LOCK, TvMode.QUIZ, TvMode.QUIZ_SUMMARY, TvMode.REWARD_STORE, TvMode.TIMEOUT, TvMode.BEDTIME -> {
                 if (pkg != packageName) {
                     bringMainToFront()
                 }

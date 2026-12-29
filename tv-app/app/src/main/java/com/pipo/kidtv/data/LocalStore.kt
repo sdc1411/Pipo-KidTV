@@ -1,8 +1,10 @@
 package com.pipo.kidtv.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
@@ -18,6 +20,9 @@ class LocalStore(private val context: Context) {
         private val KEY_ACTIVE_CHILD = stringPreferencesKey("active_child_id")
         private val KEY_USAGE_LEDGER = stringPreferencesKey("usage_ledger")
         private val KEY_SESSION_REM_SEC = intPreferencesKey("session_remaining_sec")
+        private val KEY_SESSION_SAVED_AT_MS = longPreferencesKey("session_saved_at_ms")
+        private val KEY_PHONE_STUDY_ONLY = booleanPreferencesKey("phone_study_only_mode")
+        private val KEY_PENDING_QUIZZES = stringPreferencesKey("pending_quizzes_json")
     }
 
     suspend fun getServerUrl(): String =
@@ -48,10 +53,15 @@ class LocalStore(private val context: Context) {
     suspend fun getUsageLedger(): String =
         context.kidTvDataStore.data.first()[KEY_USAGE_LEDGER] ?: ""
 
-    suspend fun saveSessionState(childId: String?, remainingSec: Int) {
+    suspend fun saveSessionState(
+        childId: String?,
+        remainingSec: Int,
+        savedAtMs: Long = System.currentTimeMillis()
+    ) {
         context.kidTvDataStore.edit {
             it[KEY_ACTIVE_CHILD] = childId ?: ""
             it[KEY_SESSION_REM_SEC] = remainingSec
+            it[KEY_SESSION_SAVED_AT_MS] = savedAtMs
         }
     }
 
@@ -60,4 +70,21 @@ class LocalStore(private val context: Context) {
 
     suspend fun getSessionRemainingSec(): Int =
         context.kidTvDataStore.data.first()[KEY_SESSION_REM_SEC] ?: 0
+
+    suspend fun getSessionSavedAtMs(): Long =
+        context.kidTvDataStore.data.first()[KEY_SESSION_SAVED_AT_MS] ?: 0L
+
+    suspend fun getPhoneStudyOnlyMode(): Boolean =
+        context.kidTvDataStore.data.first()[KEY_PHONE_STUDY_ONLY] ?: true
+
+    suspend fun setPhoneStudyOnlyMode(studyOnly: Boolean) {
+        context.kidTvDataStore.edit { it[KEY_PHONE_STUDY_ONLY] = studyOnly }
+    }
+
+    suspend fun getPendingQuizzesJson(): String =
+        context.kidTvDataStore.data.first()[KEY_PENDING_QUIZZES] ?: ""
+
+    suspend fun savePendingQuizzesJson(raw: String) {
+        context.kidTvDataStore.edit { it[KEY_PENDING_QUIZZES] = raw }
+    }
 }

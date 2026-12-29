@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS child_profiles (
     grade_group TEXT NOT NULL,
     quiz_grades_json TEXT NOT NULL DEFAULT '[]',
     avatar TEXT NOT NULL DEFAULT '👧',
+    avatar_url TEXT NOT NULL DEFAULT '',
     color TEXT NOT NULL DEFAULT '#E41E66',
     bg_soft TEXT NOT NULL DEFAULT '#FCE7F3',
     stars INTEGER NOT NULL DEFAULT 0,
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS child_profiles (
     allow_earn_by_quiz INTEGER NOT NULL DEFAULT 1,
     child_pin_enabled INTEGER NOT NULL DEFAULT 0,
     child_pin TEXT NOT NULL DEFAULT '',
+    child_pin_length INTEGER NOT NULL DEFAULT 0,
     notify_on_unlock INTEGER NOT NULL DEFAULT 1,
     star_reward_target INTEGER NOT NULL DEFAULT 50,
     star_reward_min INTEGER NOT NULL DEFAULT 15,
@@ -111,6 +113,7 @@ CREATE TABLE IF NOT EXISTS daily_usage (
 CREATE TABLE IF NOT EXISTS overtime_requests (
     id TEXT PRIMARY KEY,
     child_id TEXT NOT NULL,
+    device_id TEXT NOT NULL DEFAULT '',
     requested_minutes INTEGER NOT NULL,
     approved_minutes INTEGER,
     reason TEXT NOT NULL DEFAULT '',
@@ -124,6 +127,7 @@ CREATE TABLE IF NOT EXISTS overtime_requests (
 CREATE TABLE IF NOT EXISTS tv_messages (
     id TEXT PRIMARY KEY,
     sender TEXT NOT NULL DEFAULT 'Bố Mẹ',
+    device_id TEXT NOT NULL DEFAULT '',
     text TEXT NOT NULL,
     display_type TEXT NOT NULL DEFAULT 'banner',
     tts INTEGER NOT NULL DEFAULT 0,
@@ -176,7 +180,103 @@ CREATE TABLE IF NOT EXISTS ai_connections (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS seen_usage_reports (
+    report_id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    date_str TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS daily_app_usage (
+    date_str TEXT NOT NULL,
+    child_id TEXT NOT NULL,
+    package_name TEXT NOT NULL,
+    app_label TEXT NOT NULL DEFAULT '',
+    used_seconds INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (date_str, child_id, package_name),
+    FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS devices (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    device_type TEXT NOT NULL DEFAULT 'tv' CHECK (device_type IN ('tv', 'phone', 'tablet')),
+    token_hash TEXT NOT NULL,
+    token_enc TEXT NOT NULL DEFAULT '',
+    ip_address TEXT NOT NULL DEFAULT '',
+    apk_version TEXT,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    last_seen_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reward_items (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT '🎁',
+    description TEXT NOT NULL DEFAULT '',
+    star_cost INTEGER NOT NULL CHECK (star_cost >= 1),
+    reward_type TEXT NOT NULL DEFAULT 'physical' CHECK (reward_type IN ('physical', 'tv_minutes')),
+    minutes_value INTEGER NOT NULL DEFAULT 0,
+    child_id TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reward_redemptions (
+    id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    reward_id TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL DEFAULT '',
+    reward_title TEXT NOT NULL,
+    reward_icon TEXT NOT NULL DEFAULT '🎁',
+    reward_type TEXT NOT NULL DEFAULT 'physical',
+    star_cost INTEGER NOT NULL,
+    minutes_value INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'fulfilled', 'rejected')),
+    decided_by TEXT,
+    created_at TEXT NOT NULL,
+    decided_at TEXT,
+    FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS star_transactions (
+    id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    delta INTEGER NOT NULL,
+    balance_after INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'manual',
+    reason TEXT NOT NULL DEFAULT '',
+    ref_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS device_pairing_codes (
+    code_hash TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS seen_quiz_submissions (
+    submission_id TEXT PRIMARY KEY,
+    child_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_questions_subject_grade ON questions(subject_id, grade_group, enabled);
 CREATE INDEX IF NOT EXISTS idx_quiz_attempts_child_created ON quiz_attempts(child_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_overtime_status ON overtime_requests(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_daily_usage_date ON daily_usage(date_str);
+CREATE INDEX IF NOT EXISTS idx_seen_usage_reports_created ON seen_usage_reports(created_at);
+CREATE INDEX IF NOT EXISTS idx_daily_app_usage_date ON daily_app_usage(date_str, child_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_token_hash ON devices(token_hash);
+CREATE INDEX IF NOT EXISTS idx_reward_redemptions_status ON reward_redemptions(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_reward_redemptions_child ON reward_redemptions(child_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_star_transactions_child ON star_transactions(child_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_pairing_codes_device ON device_pairing_codes(device_id);
+CREATE INDEX IF NOT EXISTS idx_seen_quiz_submissions_created ON seen_quiz_submissions(created_at);

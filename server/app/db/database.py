@@ -10,10 +10,19 @@ import aiosqlite
 from app.config import Settings
 from app.quiz.grades import normalize_grade
 from app.quiz.seed_bank import SEED_PACKS, SEED_QUESTIONS
-from app.security import hash_secret
+from app.security import (
+    ENC_PREFIX,
+    decrypt_at_rest,
+    encrypt_at_rest,
+    hash_device_token,
+    hash_secret,
+)
 from app.timeutil import now_iso
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+ENCRYPTED_SETTING_KEYS = frozenset(
+    {"telegram_token", "zalo_token", "ai_api_key", "vapid_private_key"}
+)
 
 # Android TV boxes ship their settings screen under its own package name.
 LOCKED_PACKAGES = frozenset(
@@ -40,6 +49,15 @@ DEFAULT_TV_APPS: list[tuple[str, str, int, int]] = [
     ("com.google.android.youtube.tv", "YouTube", 0, 1),
     ("com.fptplay.activity", "FPT Play", 0, 1),
     ("com.pipo.karaoke.tv", "PipoKaraoke", 0, 1),
+]
+
+DEFAULT_REWARD_ITEMS: list[tuple[str, str, str, str, int, str, int, int]] = [
+    # (id, title, icon, description, star_cost, reward_type, minutes_value, sort_order)
+    ("rw_tv15", "+15 phút xem TV", "⏱️", "Tự động cộng ngay vào quỹ giờ xem hôm nay", 50, "tv_minutes", 15, 0),
+    ("rw_cream", "1 cây kem mát lạnh", "🍦", "Đổi thưởng ngoài đời thực cùng Bố Mẹ", 40, "physical", 0, 1),
+    ("rw_book", "1 cuốn truyện tranh", "📖", "Tự chọn 1 cuốn truyện bé thích cuối tuần", 80, "physical", 0, 2),
+    ("rw_park", "Đi công viên cuối tuần", "🎡", "Cả nhà cùng đi chơi công viên", 120, "physical", 0, 3),
+    ("rw_lego", "Bộ Lego mini", "🧱", "Quà lớn cho bé chăm chỉ tích sao", 200, "physical", 0, 4),
 ]
 
 DEFAULT_MESSAGE_TEMPLATES: list[tuple[str, str, str, int]] = [
@@ -86,6 +104,13 @@ class Database:
         self.settings = settings
         self.db_path = settings.db_path
         self._conn: aiosqlite.Connection | None = None
+        self._secret_key: str = ""
+
+    def encrypt_value(self, plain: str) -> str:
+        return encrypt_at_rest(plain, self._secret_key)
+
+    def decrypt_value(self, stored: str) -> str:
+        return decrypt_at_rest(stored, self._secret_key)
 
     @property
     def conn(self) -> aiosqlite.Connection:
@@ -109,6 +134,11 @@ class Database:
             await self._conn.close()
             self._conn = None
 
+    async def backup_to_file(self, dest_path: Path) -> None:
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        async with aiosqlite.connect(dest_path) as target_conn:
+            await self.conn.backup(target_conn)
+
     async def fetch_one(self, sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
         async with self.conn.execute(sql, params) as cur:
             row = await cur.fetchone()
@@ -125,23 +155,34 @@ class Database:
 
     async def get_setting(self, key: str, default: str = "") -> str:
         row = await self.fetch_one("SELECT value FROM system_settings WHERE key = ?", (key,))
-        return row["value"] if row is not None else default
+        if row is None:
+            return default
+        val = row["value"]
+        if key in ENCRYPTED_SETTING_KEYS:
+            return self.decrypt_value(val)
+        return val
 
     async def set_setting(self, key: str, value: str) -> None:
         ts = now_iso(self.settings.timezone)
+        raw = str(value)
+        stored = self.encrypt_value(raw) if (key in ENCRYPTED_SETTING_KEYS and raw) else raw
         await self.conn.execute(
             """
             INSERT INTO system_settings (key, value, updated_at)
             VALUES (?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
             """,
-            (key, str(value), ts),
+            (key, stored, ts),
         )
         await self.conn.commit()
 
     async def get_all_settings(self) -> dict[str, str]:
         rows = await self.fetch_all("SELECT key, value FROM system_settings")
-        return {r["key"]: r["value"] for r in rows}
+        out: dict[str, str] = {}
+        for r in rows:
+            k, v = r["key"], r["value"]
+            out[k] = self.decrypt_value(v) if k in ENCRYPTED_SETTING_KEYS else v
+        return out
 
     async def init_db(self) -> None:
         schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
@@ -168,6 +209,177 @@ class Database:
                 "ALTER TABLE child_profiles ADD COLUMN pinned_exam_packs_json TEXT NOT NULL DEFAULT '[]'"
             )
             await self.conn.commit()
+        if "child_pin_length" not in col_names:
+            await self.conn.execute(
+                "ALTER TABLE child_profiles ADD COLUMN child_pin_length INTEGER NOT NULL DEFAULT 0"
+            )
+            await self.conn.commit()
+        if "avatar_url" not in col_names:
+            await self.conn.execute(
+                "ALTER TABLE child_profiles ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''"
+            )
+            await self.conn.commit()
+
+        # Hash any legacy plaintext child_pin values
+        pin_rows = await self.fetch_all(
+            "SELECT id, child_pin FROM child_profiles WHERE child_pin != ''"
+        )
+        for pr in pin_rows:
+            raw_pin = str(pr["child_pin"] or "")
+            if raw_pin and not raw_pin.startswith("pbkdf2_sha256$"):
+                await self.conn.execute(
+                    "UPDATE child_profiles SET child_pin = ?, child_pin_length = ? WHERE id = ?",
+                    (hash_secret(raw_pin), len(raw_pin), pr["id"]),
+                )
+        await self.conn.commit()
+
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS seen_usage_reports (
+                report_id TEXT PRIMARY KEY,
+                child_id TEXT NOT NULL,
+                date_str TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_seen_usage_reports_created ON seen_usage_reports(created_at)"
+        )
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS daily_app_usage (
+                date_str TEXT NOT NULL,
+                child_id TEXT NOT NULL,
+                package_name TEXT NOT NULL,
+                app_label TEXT NOT NULL DEFAULT '',
+                used_seconds INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (date_str, child_id, package_name),
+                FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
+            )
+            """
+        )
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_daily_app_usage_date ON daily_app_usage(date_str, child_id)"
+        )
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS devices (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                device_type TEXT NOT NULL DEFAULT 'tv' CHECK (device_type IN ('tv', 'phone', 'tablet')),
+                token_hash TEXT NOT NULL,
+                token_enc TEXT NOT NULL DEFAULT '',
+                ip_address TEXT NOT NULL DEFAULT '',
+                apk_version TEXT,
+                is_default INTEGER NOT NULL DEFAULT 0,
+                last_seen_at TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        await self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_token_hash ON devices(token_hash)"
+        )
+        ot_cols = {c["name"] for c in await self.fetch_all("PRAGMA table_info(overtime_requests)")}
+        if "device_id" not in ot_cols:
+            await self.conn.execute(
+                "ALTER TABLE overtime_requests ADD COLUMN device_id TEXT NOT NULL DEFAULT ''"
+            )
+        msg_cols = {c["name"] for c in await self.fetch_all("PRAGMA table_info(tv_messages)")}
+        if "device_id" not in msg_cols:
+            await self.conn.execute(
+                "ALTER TABLE tv_messages ADD COLUMN device_id TEXT NOT NULL DEFAULT ''"
+            )
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS reward_items (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                icon TEXT NOT NULL DEFAULT '🎁',
+                description TEXT NOT NULL DEFAULT '',
+                star_cost INTEGER NOT NULL CHECK (star_cost >= 1),
+                reward_type TEXT NOT NULL DEFAULT 'physical' CHECK (reward_type IN ('physical', 'tv_minutes')),
+                minutes_value INTEGER NOT NULL DEFAULT 0,
+                child_id TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS reward_redemptions (
+                id TEXT PRIMARY KEY,
+                child_id TEXT NOT NULL,
+                reward_id TEXT NOT NULL DEFAULT '',
+                device_id TEXT NOT NULL DEFAULT '',
+                reward_title TEXT NOT NULL,
+                reward_icon TEXT NOT NULL DEFAULT '🎁',
+                reward_type TEXT NOT NULL DEFAULT 'physical',
+                star_cost INTEGER NOT NULL,
+                minutes_value INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'fulfilled', 'rejected')),
+                decided_by TEXT,
+                created_at TEXT NOT NULL,
+                decided_at TEXT,
+                FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
+            )
+            """
+        )
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS star_transactions (
+                id TEXT PRIMARY KEY,
+                child_id TEXT NOT NULL,
+                delta INTEGER NOT NULL,
+                balance_after INTEGER NOT NULL,
+                source TEXT NOT NULL DEFAULT 'manual',
+                reason TEXT NOT NULL DEFAULT '',
+                ref_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
+            )
+            """
+        )
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_reward_redemptions_status ON reward_redemptions(status, created_at)"
+        )
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_reward_redemptions_child ON reward_redemptions(child_id, created_at)"
+        )
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_star_transactions_child ON star_transactions(child_id, created_at)"
+        )
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS device_pairing_codes (
+                code_hash TEXT PRIMARY KEY,
+                device_id TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used_at TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+            )
+            """
+        )
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_pairing_codes_device ON device_pairing_codes(device_id)"
+        )
+        await self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS seen_quiz_submissions (
+                submission_id TEXT PRIMARY KEY,
+                child_id TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_seen_quiz_submissions_created ON seen_quiz_submissions(created_at)"
+        )
+        await self.conn.commit()
 
         q_cols = await self.fetch_all("PRAGMA table_info(questions)")
         q_col_names = {c["name"] for c in q_cols}
@@ -268,6 +480,10 @@ class Database:
             "tts_warning": "true",
             "sfx_enabled": "true",
             "tts_read_questions": "true",
+            "tts_read_explain": "true",
+            "daily_report_enabled": "false",
+            "daily_report_time": "21:00",
+            "daily_report_last_sent_date": "",
             "standby_sec": "60",
             "hdmi_cec_enabled": "true",
             "adult_auto_lock": "120",
@@ -470,7 +686,63 @@ class Database:
             if loaded.rowcount > 0:
                 await self._insert_seed_questions(f"seed_{pack}", questions, ts, subject_aliases)
 
+        # Load secret_key and encrypt any legacy plaintext tokens/API keys at rest
+        sec_row = await self.fetch_one("SELECT value FROM system_settings WHERE key = 'secret_key'")
+        self._secret_key = sec_row["value"] if sec_row else ""
+        await self._encrypt_existing_secrets(ts)
+
+        # Seed default reward items only when catalog is completely empty
+        rw_cnt = await self.fetch_one("SELECT COUNT(*) AS cnt FROM reward_items")
+        if rw_cnt and int(rw_cnt["cnt"]) == 0:
+            for rid, title, icon, desc, cost, rtype, mins, sort_ord in DEFAULT_REWARD_ITEMS:
+                await self.conn.execute(
+                    """
+                    INSERT OR IGNORE INTO reward_items (
+                        id, title, icon, description, star_cost, reward_type,
+                        minutes_value, child_id, enabled, sort_order, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, '', 1, ?, ?)
+                    """,
+                    (rid, title, icon, desc, cost, rtype, mins, sort_ord, ts),
+                )
+
+        # Ensure default device row always matches system_settings.tv_token
+        tv_tok_row = await self.fetch_one("SELECT value FROM system_settings WHERE key = 'tv_token'")
+        tv_ip_row = await self.fetch_one("SELECT value FROM system_settings WHERE key = 'tv_device_ip'")
+        tv_tok = str(tv_tok_row["value"] or "") if tv_tok_row else ""
+        tv_ip = str(tv_ip_row["value"] or "") if tv_ip_row else self.settings.tv_device_ip
+        if tv_tok:
+            await self.conn.execute(
+                """
+                INSERT INTO devices (id, name, device_type, token_hash, token_enc, ip_address, is_default, created_at)
+                VALUES ('dev_default', 'FPT Play 650', 'tv', ?, ?, ?, 1, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    token_hash = excluded.token_hash,
+                    token_enc = excluded.token_enc,
+                    ip_address = CASE WHEN devices.ip_address = '' THEN excluded.ip_address ELSE devices.ip_address END
+                """,
+                (hash_device_token(tv_tok), self.encrypt_value(tv_tok), tv_ip, ts),
+            )
+
         await self.conn.commit()
+
+    async def _encrypt_existing_secrets(self, ts: str) -> None:
+        if not self._secret_key:
+            return
+        for key in ENCRYPTED_SETTING_KEYS:
+            row = await self.fetch_one("SELECT value FROM system_settings WHERE key = ?", (key,))
+            if row and row["value"] and not str(row["value"]).startswith(ENC_PREFIX):
+                await self.conn.execute(
+                    "UPDATE system_settings SET value = ?, updated_at = ? WHERE key = ?",
+                    (self.encrypt_value(str(row["value"])), ts, key),
+                )
+        ai_rows = await self.fetch_all("SELECT id, api_key FROM ai_connections WHERE api_key != ''")
+        for r in ai_rows:
+            raw_key = str(r["api_key"] or "")
+            if raw_key and not raw_key.startswith(ENC_PREFIX):
+                await self.conn.execute(
+                    "UPDATE ai_connections SET api_key = ?, key_tail = ? WHERE id = ?",
+                    (self.encrypt_value(raw_key), raw_key[-4:], r["id"]),
+                )
 
     async def _insert_seed_questions(
         self,

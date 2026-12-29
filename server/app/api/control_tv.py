@@ -1,20 +1,26 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import secrets
+import time
 import uuid
-from collections import deque
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Body, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from app.api.analytics_system import verify_apk_share_sig
 from app.api.profiles import serialize_profile
 from app.db.database import LOCKED_PACKAGES, is_allowed_by_default
 from app.integrations.web_push import notify_web_push
+from app.quiz.badges import compute_badges_for_children
 from app.quiz.engine import (
+    add_app_used_seconds,
     add_used_seconds,
     compute_daily_limit_min,
     generate_quiz_pack,
@@ -22,12 +28,38 @@ from app.quiz.engine import (
     has_completed_quiz_today,
     record_quiz_completion,
 )
-from app.security import ParentDep, TvDep, verify_secret
-from app.services import grant_bonus_minutes, notify_parents, run_in_background
+from app.security import ParentDep, ParentOrTvDep, TvDep, hash_device_token, verify_secret
+from app.services import (
+    grant_bonus_minutes,
+    notify_parents,
+    redeem_child_stars,
+    redeem_reward_item,
+    run_in_background,
+    send_adult_mode_command,
+    send_lock_command,
+    send_standby_command,
+)
 from app.timeutil import now_iso, now_local, today_str
 
 control_router = APIRouter(prefix="/api/control", tags=["control"], dependencies=[ParentDep])
+devices_router = APIRouter(prefix="/api/devices", tags=["devices"], dependencies=[ParentDep])
 tv_router = APIRouter(prefix="/api/tv", tags=["tv"])
+
+
+class DeviceTargetBody(BaseModel):
+    device_id: str | None = None
+
+
+class DeviceCreateBody(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    device_type: Literal["tv", "phone", "tablet"] = "phone"
+    ip_address: str = Field(default="", max_length=64)
+
+
+class DevicePatchBody(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    device_type: Literal["tv", "phone", "tablet"] | None = None
+    ip_address: str | None = Field(default=None, max_length=64)
 
 
 class AddMinutesBody(BaseModel):
@@ -38,6 +70,7 @@ class AddMinutesBody(BaseModel):
 class AdultModeBody(BaseModel):
     enabled: bool
     duration_min: int | None = Field(default=120, ge=5, le=720)
+    device_id: str | None = None
 
 
 class VerifyPinBody(BaseModel):
@@ -49,6 +82,7 @@ class QuizStartBody(BaseModel):
     child_id: str
     count: int | None = Field(default=None, ge=1, le=50)
     exclude_ids: list[str] = Field(default_factory=list)
+    subject_id: str | None = None
 
 
 class UnlockDirectBody(BaseModel):
@@ -60,12 +94,29 @@ class QuizAttemptItem(BaseModel):
     subject_id: str = "math"
     topic: str = ""
     is_correct: bool
+    is_makeup: bool = False
 
 
 class QuizCompleteBody(BaseModel):
     child_id: str
     results: list[QuizAttemptItem]
     grant_session: bool = True
+    earn_bonus: bool = False
+    base_goal: int | None = Field(default=None, ge=1, le=50)
+    submission_id: str | None = Field(default=None, max_length=64)
+
+
+class PairDeviceBody(BaseModel):
+    code: str = Field(min_length=4, max_length=16)
+
+
+class RedeemStarsBody(BaseModel):
+    child_id: str
+
+
+class RedeemRewardBody(BaseModel):
+    child_id: str
+    reward_id: str
 
 
 class OvertimeCreateBody(BaseModel):
@@ -75,14 +126,22 @@ class OvertimeCreateBody(BaseModel):
 
 
 class HeartbeatBody(BaseModel):
-    mode: str = Field(default="lock", pattern="^(lock|quiz|watch|timeout|bedtime|adult)$")
+    mode: str = Field(
+        default="lock",
+        pattern="^(lock|quiz|quiz_summary|reward_store|watch|timeout|bedtime|adult)$",
+    )
     active_child_id: str | None = None
     active_app_package: str | None = None
     active_app_label: str | None = None
     used_delta_sec: int = Field(default=0, ge=0, le=300)
+    app_delta_sec: int = Field(default=0, ge=0, le=300)
     session_remaining_sec: int = Field(default=0, ge=0)
     adult_mode: bool = False
     apk_version: str | None = None
+    device_type: Literal["tv", "phone", "tablet"] | None = None
+    accessibility_enabled: bool | None = None
+    overlay_enabled: bool | None = None
+    usage_stats_enabled: bool | None = None
 
 
 class UsageReportBody(BaseModel):
@@ -101,23 +160,209 @@ class AppSyncBody(BaseModel):
     apps: list[AppSyncItem]
 
 
+async def _merged_devices(db: Any, hub: Any) -> list[dict[str, Any]]:
+    rows = await db.fetch_all(
+        """
+        SELECT id, name, device_type, ip_address, apk_version, is_default, last_seen_at, created_at
+        FROM devices
+        ORDER BY is_default DESC, created_at ASC
+        """
+    )
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        did = r["id"]
+        live = hub.device_states.get(did, {})
+        out.append(
+            {
+                "id": did,
+                "name": r["name"],
+                "device_type": r["device_type"],
+                "ip_address": r["ip_address"] or "",
+                "is_default": bool(r["is_default"]),
+                "online": bool(live.get("online", False)),
+                "mode": live.get("mode", "lock"),
+                "active_child_id": live.get("active_child_id"),
+                "active_child_name": live.get("active_child_name"),
+                "active_app_package": live.get("active_app_package"),
+                "active_app_label": live.get("active_app_label") or "Chưa mở ứng dụng",
+                "session_remaining_sec": int(live.get("session_remaining_sec", 0) or 0),
+                "adult_mode": bool(live.get("adult_mode", False)),
+                "adult_expires_at": live.get("adult_expires_at"),
+                "apk_version": live.get("apk_version") or r["apk_version"],
+                "accessibility_enabled": live.get("accessibility_enabled"),
+                "overlay_enabled": live.get("overlay_enabled"),
+                "usage_stats_enabled": live.get("usage_stats_enabled"),
+                "last_heartbeat_at": live.get("last_heartbeat_at"),
+                "last_seen_at": r["last_seen_at"],
+                "created_at": r["created_at"],
+            }
+        )
+    return out
+
+
+# ==================== DEVICES ROUTES ====================
+
+@devices_router.get("")
+async def list_devices(request: Request) -> dict:
+    items = await _merged_devices(request.app.state.db, request.app.state.hub)
+    return {"devices": items}
+
+
+@devices_router.post("", status_code=status.HTTP_201_CREATED)
+async def create_device(body: DeviceCreateBody, request: Request) -> dict:
+    db = request.app.state.db
+    hub = request.app.state.hub
+    did = f"dev_{uuid.uuid4().hex[:8]}"
+    token = secrets.token_urlsafe(24)
+    ts = now_iso(db.settings.timezone)
+    await db.execute(
+        """
+        INSERT INTO devices (id, name, device_type, token_hash, token_enc, ip_address, is_default, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+        """,
+        (
+            did,
+            body.name.strip(),
+            body.device_type,
+            hash_device_token(token),
+            db.encrypt_value(token),
+            body.ip_address.strip(),
+            ts,
+        ),
+    )
+    hub._ensure_device_state(did, body.name.strip(), body.device_type)
+    await hub.broadcast_to_parents("live_update", hub.snapshot_live())
+    items = await _merged_devices(db, hub)
+    created = next(d for d in items if d["id"] == did)
+    return {**created, "device_token": token}
+
+
+@devices_router.patch("/{device_id}")
+async def update_device(device_id: str, body: DevicePatchBody, request: Request) -> dict:
+    db = request.app.state.db
+    hub = request.app.state.hub
+    existing = await db.fetch_one("SELECT * FROM devices WHERE id = ?", (device_id,))
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị.")
+    data = body.model_dump(exclude_unset=True, exclude_none=True)
+    if "name" in data:
+        data["name"] = str(data["name"]).strip()
+    if "ip_address" in data:
+        data["ip_address"] = str(data["ip_address"]).strip()
+    if data:
+        set_clause = ", ".join(f"{k} = ?" for k in data)
+        await db.execute(f"UPDATE devices SET {set_clause} WHERE id = ?", (*data.values(), device_id))
+        if device_id in hub.device_states:
+            if "name" in data:
+                hub.device_states[device_id]["device_name"] = data["name"]
+            if "device_type" in data:
+                hub.device_states[device_id]["device_type"] = data["device_type"]
+        await hub.broadcast_to_parents("live_update", hub.snapshot_live())
+    items = await _merged_devices(db, hub)
+    return next(d for d in items if d["id"] == device_id)
+
+
+@devices_router.delete("/{device_id}")
+async def delete_device(device_id: str, request: Request) -> dict:
+    db = request.app.state.db
+    hub = request.app.state.hub
+    existing = await db.fetch_one("SELECT * FROM devices WHERE id = ?", (device_id,))
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị.")
+    if existing["is_default"]:
+        raise HTTPException(status_code=400, detail="Không thể xóa thiết bị TV mặc định của hệ thống.")
+    await hub.close_device(device_id)
+    hub.device_states.pop(device_id, None)
+    await db.execute("DELETE FROM devices WHERE id = ?", (device_id,))
+    await hub.broadcast_to_parents("live_update", hub.snapshot_live())
+    return {"ok": True}
+
+
+@devices_router.get("/{device_id}/token")
+async def get_device_token(device_id: str, request: Request) -> dict:
+    db = request.app.state.db
+    row = await db.fetch_one("SELECT id, token_enc, is_default FROM devices WHERE id = ?", (device_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị.")
+    tok = db.decrypt_value(str(row["token_enc"] or ""))
+    if not tok and row["is_default"]:
+        tok = request.app.state.tv_token
+    return {"device_id": device_id, "device_token": tok}
+
+
+@devices_router.post("/{device_id}/rotate-token")
+async def rotate_device_token(device_id: str, request: Request) -> dict:
+    db = request.app.state.db
+    hub = request.app.state.hub
+    row = await db.fetch_one("SELECT * FROM devices WHERE id = ?", (device_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị.")
+    new_token = secrets.token_urlsafe(24)
+    await db.execute(
+        "UPDATE devices SET token_hash = ?, token_enc = ? WHERE id = ?",
+        (hash_device_token(new_token), db.encrypt_value(new_token), device_id),
+    )
+    if row["is_default"]:
+        await db.set_setting("tv_token", new_token)
+        request.app.state.tv_token = new_token
+    await hub.close_device(device_id)
+    await hub.broadcast_to_parents("live_update", hub.snapshot_live())
+    return {"device_id": device_id, "device_token": new_token}
+
+
+@devices_router.post("/{device_id}/pairing-code")
+async def create_device_pairing_code(device_id: str, request: Request) -> dict:
+    db = request.app.state.db
+    row = await db.fetch_one("SELECT id, name, device_type FROM devices WHERE id = ?", (device_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị.")
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    tz_name = db.settings.timezone
+    now_dt = now_local(tz_name)
+    created_at = now_dt.isoformat(timespec="seconds")
+    expires_at = (now_dt + timedelta(minutes=5)).isoformat(timespec="seconds")
+
+    await db.conn.execute(
+        "DELETE FROM device_pairing_codes WHERE device_id = ? AND used_at IS NULL",
+        (device_id,),
+    )
+    await db.conn.execute(
+        """
+        INSERT INTO device_pairing_codes (code_hash, device_id, expires_at, used_at, created_at)
+        VALUES (?, ?, ?, NULL, ?)
+        """,
+        (hash_device_token(code), device_id, expires_at, created_at),
+    )
+    await db.conn.commit()
+    return {
+        "device_id": row["id"],
+        "device_name": row["name"],
+        "device_type": row["device_type"],
+        "code": code,
+        "expires_at": expires_at,
+        "expires_in_sec": 300,
+        "server_url": f"http://{db.settings.lan_host}:{db.settings.http_port}",
+    }
+
+
 # ==================== PARENT CONTROL ROUTES ====================
 
 @control_router.get("/live")
 async def get_live_status(request: Request) -> dict:
     db = request.app.state.db
-    state = dict(request.app.state.hub.tv_live_state)
+    hub = request.app.state.hub
+    state = hub.snapshot_live()
+    state["devices"] = await _merged_devices(db, hub)
+    state["online_devices_count"] = sum(1 for d in state["devices"] if d["online"])
     pending = await db.fetch_one("SELECT COUNT(*) AS c FROM overtime_requests WHERE status = 'pending'")
     state["pending_overtime_count"] = int(pending["c"]) if pending else 0
     return state
 
 
 @control_router.post("/lock")
-async def lock_tv(request: Request) -> dict:
-    hub = request.app.state.hub
-    hub.update_live(mode="lock", adult_mode=False, adult_expires_at=None)
-    sent = await hub.broadcast_to_tv("control_command", {"command": "lock"})
-    await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
+async def lock_tv(request: Request, body: DeviceTargetBody | None = Body(default=None)) -> dict:
+    sent = await send_lock_command(request.app.state, device_id=body.device_id if body else None)
     return {"ok": True, "delivered_tv_clients": sent}
 
 
@@ -135,30 +380,29 @@ async def add_minutes(body: AddMinutesBody, request: Request) -> dict:
 
 @control_router.post("/adult-mode")
 async def set_adult_mode(body: AdultModeBody, request: Request) -> dict:
-    hub = request.app.state.hub
-    tz = request.app.state.db.settings.timezone
-    exp = None
-    if body.enabled and body.duration_min:
-        exp = (now_local(tz) + timedelta(minutes=body.duration_min)).isoformat(timespec="seconds")
-    hub.update_live(
-        mode="adult" if body.enabled else "lock",
-        adult_mode=body.enabled,
-        adult_expires_at=exp,
+    return await send_adult_mode_command(
+        request.app.state, body.enabled, body.duration_min, device_id=body.device_id
     )
-    await hub.broadcast_to_tv(
-        "control_command",
-        {"command": "adult_mode", "enabled": body.enabled, "duration_min": body.duration_min, "expires_at": exp},
-    )
-    await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
-    return {"ok": True, "adult_mode": body.enabled, "expires_at": exp}
 
 
 @control_router.post("/standby")
-async def standby_tv(request: Request) -> dict:
-    hub = request.app.state.hub
-    hub.update_live(mode="timeout", adult_mode=False)
-    sent = await hub.broadcast_to_tv("control_command", {"command": "standby"})
-    await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
+async def standby_tv(request: Request, body: DeviceTargetBody | None = Body(default=None)) -> dict:
+    sent = await send_standby_command(request.app.state, device_id=body.device_id if body else None)
+    return {"ok": True, "delivered_tv_clients": sent}
+
+
+@control_router.post("/trigger-update")
+async def trigger_tv_update(
+    request: Request, body: DeviceTargetBody | None = Body(default=None)
+) -> dict:
+    apk_path: Path = request.app.state.db.settings.apk_dir / "pipo-kidtv-tv.apk"
+    if not apk_path.is_file():
+        raise HTTPException(status_code=400, detail="Chưa có file APK phát hành trên server.")
+    sent = await request.app.state.hub.broadcast_to_tv(
+        "control_command",
+        {"command": "install_update"},
+        device_id=body.device_id if body else None,
+    )
     return {"ok": True, "delivered_tv_clients": sent}
 
 
@@ -174,6 +418,72 @@ async def list_tv_apps(request: Request) -> dict:
 
 # ==================== TV DEVICE ROUTES (require X-TV-Token) ====================
 
+
+@tv_router.post("/pair")
+async def tv_pair_with_code(body: PairDeviceBody, request: Request) -> dict:
+    client_ip = request.client.host if request.client else "unknown"
+    limiter = request.app.state.pair_limiter
+    if limiter.is_blocked(client_ip):
+        wait = limiter.retry_after_sec(client_ip)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Nhập sai mã ghép nối quá nhiều lần. Vui lòng thử lại sau {wait} giây.",
+            headers={"Retry-After": str(wait)},
+        )
+
+    clean_code = "".join(ch for ch in body.code if ch.isdigit())
+    if len(clean_code) != 6:
+        limiter.record_failure(client_ip)
+        raise HTTPException(status_code=400, detail="Mã ghép nối phải gồm đúng 6 chữ số.")
+
+    db = request.app.state.db
+    now_str = now_iso(db.settings.timezone)
+    code_hash = hash_device_token(clean_code)
+    cur = await db.conn.execute(
+        """
+        UPDATE device_pairing_codes
+        SET used_at = ?
+        WHERE code_hash = ? AND used_at IS NULL AND expires_at >= ?
+        """,
+        (now_str, code_hash, now_str),
+    )
+    claimed = cur.rowcount == 1
+    await cur.close()
+    await db.conn.commit()
+    if not claimed:
+        limiter.record_failure(client_ip)
+        raise HTTPException(status_code=400, detail="Mã ghép nối không đúng hoặc đã hết hạn.")
+
+    pair_row = await db.fetch_one(
+        "SELECT device_id FROM device_pairing_codes WHERE code_hash = ?", (code_hash,)
+    )
+    dev_row = (
+        await db.fetch_one(
+            "SELECT id, name, device_type, token_enc, is_default FROM devices WHERE id = ?",
+            (pair_row["device_id"],),
+        )
+        if pair_row
+        else None
+    )
+    if not dev_row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị tương ứng.")
+
+    token = db.decrypt_value(str(dev_row["token_enc"] or ""))
+    if not token and dev_row["is_default"]:
+        token = request.app.state.tv_token
+    if not token:
+        raise HTTPException(status_code=500, detail="Không đọc được token thiết bị.")
+
+    limiter.reset(client_ip)
+    return {
+        "ok": True,
+        "device_id": dev_row["id"],
+        "device_name": dev_row["name"],
+        "device_type": dev_row["device_type"],
+        "device_token": token,
+    }
+
+
 @tv_router.get("/bootstrap", dependencies=[TvDep])
 async def tv_bootstrap(request: Request) -> dict:
     db = request.app.state.db
@@ -181,7 +491,12 @@ async def tv_bootstrap(request: Request) -> dict:
     profiles_rows = await db.fetch_all(
         "SELECT * FROM child_profiles WHERE archived = 0 ORDER BY sort_order, created_at"
     )
-    profiles = [await serialize_profile(db, r) for r in profiles_rows]
+    profiles = [await serialize_profile(db, r, include_pin_hash=True) for r in profiles_rows]
+    badges_by_child = await compute_badges_for_children(db, profiles)
+    for p in profiles:
+        b_list = badges_by_child.get(p["id"], [])
+        p["badges"] = b_list
+        p["badges_unlocked"] = sum(1 for b in b_list if b["unlocked"])
     subjects = await db.fetch_all("SELECT * FROM subjects ORDER BY sort_order, created_at")
     for s in subjects:
         s["tts_enabled"] = bool(s["tts_enabled"])
@@ -193,10 +508,40 @@ async def tv_bootstrap(request: Request) -> dict:
     for p in profiles:
         offline_questions[p["id"]] = await generate_quiz_pack(db, p["id"], count=18)
 
+    reward_rows = await db.fetch_all(
+        "SELECT * FROM reward_items WHERE enabled = 1 ORDER BY sort_order ASC, created_at ASC"
+    )
+    rewards = [
+        {
+            "id": r["id"],
+            "title": r["title"],
+            "icon": r["icon"],
+            "description": r.get("description") or "",
+            "star_cost": int(r["star_cost"]),
+            "reward_type": r["reward_type"],
+            "minutes_value": int(r.get("minutes_value") or 0),
+            "child_id": r.get("child_id") or "",
+            "enabled": bool(r["enabled"]),
+            "sort_order": int(r.get("sort_order") or 0),
+        }
+        for r in reward_rows
+    ]
+    recent_redemptions = await db.fetch_all(
+        """
+        SELECT id, child_id, reward_id, device_id, reward_title, reward_icon,
+               reward_type, star_cost, minutes_value, status, created_at, decided_at
+        FROM reward_redemptions
+        ORDER BY created_at DESC
+        LIMIT 30
+        """
+    )
+
     return {
         "server_time": now_iso(db.settings.timezone),
         "profiles": profiles,
         "subjects": subjects,
+        "rewards": rewards,
+        "recent_redemptions": recent_redemptions,
         "settings": {
             "warn1_min": int(settings.get("warn1_min", "5")),
             "warn2_min": int(settings.get("warn2_min", "1")),
@@ -204,6 +549,7 @@ async def tv_bootstrap(request: Request) -> dict:
             "tts_warning": settings.get("tts_warning", "true").lower() == "true",
             "sfx_enabled": settings.get("sfx_enabled", "true").lower() == "true",
             "tts_read_questions": settings.get("tts_read_questions", "true").lower() == "true",
+            "tts_read_explain": settings.get("tts_read_explain", "true").lower() == "true",
             "standby_sec": int(settings.get("standby_sec", "60")),
             "hdmi_cec_enabled": settings.get("hdmi_cec_enabled", "true").lower() == "true",
             "adult_auto_lock": settings.get("adult_auto_lock", "120"),
@@ -217,24 +563,61 @@ async def tv_bootstrap(request: Request) -> dict:
 @tv_router.post("/verify-pin", dependencies=[TvDep])
 async def tv_verify_pin(body: VerifyPinBody, request: Request) -> dict:
     db = request.app.state.db
+    limiter = request.app.state.pin_limiter
+    scope_key = f"child:{body.child_id}" if body.child_id else "parent"
+    if limiter.is_blocked(scope_key):
+        wait = limiter.retry_after_sec(scope_key)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Nhập sai mã PIN quá 5 lần. Vui lòng thử lại sau {wait} giây.",
+            headers={"Retry-After": str(wait)},
+        )
+
     if body.child_id:
         child = await db.fetch_one(
-            "SELECT child_pin_enabled, child_pin FROM child_profiles WHERE id = ? AND archived = 0",
+            "SELECT name, child_pin_enabled, child_pin FROM child_profiles WHERE id = ? AND archived = 0",
             (body.child_id,),
         )
         if not child:
             raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
         if not child["child_pin_enabled"]:
             return {"ok": True, "scope": "child"}
-        return {"ok": body.pin == (child["child_pin"] or ""), "scope": "child"}
+        stored_pin = str(child["child_pin"] or "")
+        ok = (
+            verify_secret(body.pin, stored_pin)
+            if stored_pin.startswith("pbkdf2_sha256$")
+            else hmac.compare_digest(body.pin, stored_pin)
+        )
+        if ok:
+            limiter.reset(scope_key)
+        else:
+            limiter.record_failure(scope_key)
+            if limiter.is_blocked(scope_key):
+                notify_parents(
+                    request.app.state,
+                    f"🚨 Cảnh báo: Đã có 5 lần nhập sai mã PIN riêng của {child['name']} trên TV! Bàn phím PIN đã tạm khóa 60 giây.",
+                    "🚨 Cảnh báo PIN trên TV",
+                    f"Nhập sai PIN của {child['name']} 5 lần liên tiếp",
+                )
+        return {"ok": ok, "scope": "child"}
 
     stored_hash = await db.get_setting("parent_pin_hash", "")
     ok = verify_secret(body.pin, stored_hash)
     if ok:
+        limiter.reset(scope_key)
         if await db.get_setting("parent_pin_length", "0") != str(len(body.pin)):
             await db.set_setting("parent_pin_length", str(len(body.pin)))
         request.app.state.hub.update_live(mode="adult", adult_mode=True)
         await request.app.state.hub.broadcast_to_parents("live_update", dict(request.app.state.hub.tv_live_state))
+    else:
+        limiter.record_failure(scope_key)
+        if limiter.is_blocked(scope_key):
+            notify_parents(
+                request.app.state,
+                "🚨 Cảnh báo: Đã có 5 lần nhập sai mã PIN Bố Mẹ trên TV! Bàn phím PIN đã tạm khóa 60 giây.",
+                "🚨 Cảnh báo PIN trên TV",
+                "Nhập sai PIN Bố Mẹ 5 lần liên tiếp",
+            )
     return {"ok": ok, "scope": "parent"}
 
 
@@ -301,14 +684,16 @@ async def tv_unlock_direct(body: UnlockDirectBody, request: Request) -> dict:
         "mode": "direct",
     }
     hub = request.app.state.hub
+    dev_id = getattr(request.state, "device_id", "dev_default")
     hub.update_live(
+        device_id=dev_id,
         mode="watch",
         active_child_id=body.child_id,
         active_child_name=profile["name"],
         session_remaining_sec=granted_sec,
     )
     await hub.broadcast_to_parents("tv_unlocked", result)
-    await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
+    await hub.broadcast_to_parents("live_update", hub.snapshot_live(dev_id))
     if profile["notify_on_unlock"]:
         why = "đã làm bài hôm nay" if profile.get("require_quiz_to_unlock", 1) else "không cần làm bài"
         notify_parents(
@@ -325,7 +710,11 @@ async def tv_quiz_start(body: QuizStartBody, request: Request) -> dict:
     db = request.app.state.db
     try:
         questions = await generate_quiz_pack(
-            db, body.child_id, count=body.count, exclude_ids=body.exclude_ids
+            db,
+            body.child_id,
+            count=body.count,
+            exclude_ids=body.exclude_ids,
+            subject_id=body.subject_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -335,47 +724,229 @@ async def tv_quiz_start(body: QuizStartBody, request: Request) -> dict:
 @tv_router.post("/quiz/complete", dependencies=[TvDep])
 async def tv_quiz_complete(body: QuizCompleteBody, request: Request) -> dict:
     db = request.app.state.db
+    before_row = await db.fetch_one(
+        "SELECT id, stars, streak FROM child_profiles WHERE id = ? AND archived = 0",
+        (body.child_id,),
+    )
+    before_unlocked: set[str] = set()
+    if before_row:
+        before_badges = (await compute_badges_for_children(db, [before_row])).get(body.child_id, [])
+        before_unlocked = {b["id"] for b in before_badges if b["unlocked"]}
+
     try:
         result = await record_quiz_completion(
             db,
             body.child_id,
             [r.model_dump() for r in body.results],
             grant_session=body.grant_session,
+            earn_bonus=body.earn_bonus,
+            base_goal=body.base_goal,
+            submission_id=body.submission_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    if result.get("duplicate"):
+        return result
+
+    after_row = await db.fetch_one(
+        "SELECT id, stars, streak FROM child_profiles WHERE id = ? AND archived = 0",
+        (body.child_id,),
+    )
+    if after_row:
+        after_badges = (await compute_badges_for_children(db, [after_row])).get(body.child_id, [])
+        result["badges"] = after_badges
+        result["newly_unlocked_badges"] = [
+            b for b in after_badges if b["unlocked"] and b["id"] not in before_unlocked
+        ]
+    else:
+        result["badges"] = []
+        result["newly_unlocked_badges"] = []
+
     profile = await db.fetch_one("SELECT notify_on_unlock FROM child_profiles WHERE id = ?", (body.child_id,))
     hub = request.app.state.hub
+    dev_id = getattr(request.state, "device_id", "dev_default")
+    if not body.grant_session:
+        # Study-for-stars mode: keep device in lock/study state (do not show timeout or unlock TV).
+        hub.update_live(
+            device_id=dev_id,
+            mode="lock",
+            active_child_id=body.child_id,
+            active_child_name=result["child_name"],
+            session_remaining_sec=0,
+        )
+        await hub.broadcast_to_parents("config_updated", {"scope": "rewards"})
+        await hub.broadcast_to_parents("config_updated", {"scope": "profiles"})
+        await hub.broadcast_to_parents("live_update", hub.snapshot_live(dev_id))
+        notify_parents(
+            request.app.state,
+            (
+                f"⭐ {result['child_name']} vừa làm bài tích sao (không mở TV): "
+                f"+{result['stars_earned']} ⭐ ({result['correct_count']}/{result['total_count']} câu đúng)."
+            ),
+            "Pipo KidTV",
+            f"{result['child_name']} tích +{result['stars_earned']} ⭐ (không mở TV)",
+        )
+        return result
     if result["granted_seconds"] <= 0:
         # Quota is used up: stars are still earned, but the TV was not unlocked.
         hub.update_live(
+            device_id=dev_id,
             mode="timeout",
             active_child_id=body.child_id,
             active_child_name=result["child_name"],
             session_remaining_sec=0,
         )
         await hub.broadcast_to_parents("config_updated", {"scope": "usage"})
-        await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
+        await hub.broadcast_to_parents("config_updated", {"scope": "rewards"})
+        await hub.broadcast_to_parents("live_update", hub.snapshot_live(dev_id))
         return result
 
     hub.update_live(
+        device_id=dev_id,
         mode="watch",
         active_child_id=body.child_id,
         active_child_name=result["child_name"],
         session_remaining_sec=result["granted_seconds"],
     )
     await hub.broadcast_to_parents("tv_unlocked", result)
-    await hub.broadcast_to_parents("live_update", dict(hub.tv_live_state))
+    await hub.broadcast_to_parents("config_updated", {"scope": "rewards"})
+    await hub.broadcast_to_parents("live_update", hub.snapshot_live(dev_id))
     if profile and profile["notify_on_unlock"]:
-        quiz_msg = f"📺 {result['child_name']} vừa mở khóa TV ({result['correct_count']}/{result['total_count']} câu đúng, +{result['stars_earned']} ⭐, mở {result['granted_minutes']} phút)."
-        notify_parents(
-            request.app.state,
-            quiz_msg,
-            "Pipo KidTV",
-            f"{result['child_name']} vừa mở khóa TV ({result['granted_minutes']} phút)",
-        )
+        earned_min = int(result.get("earned_bonus_minutes", 0))
+        if earned_min > 0:
+            quiz_msg = f"📝 {result['child_name']} vừa làm thêm bài tập đổi +{earned_min} phút thưởng ({result['correct_count']}/{result['total_count']} câu đúng, +{result['stars_earned']} ⭐)."
+            push_body = f"{result['child_name']} làm thêm bài tập đổi +{earned_min} phút"
+        else:
+            quiz_msg = f"📺 {result['child_name']} vừa mở khóa TV ({result['correct_count']}/{result['total_count']} câu đúng, +{result['stars_earned']} ⭐, mở {result['granted_minutes']} phút)."
+            push_body = f"{result['child_name']} vừa mở khóa TV ({result['granted_minutes']} phút)"
+        notify_parents(request.app.state, quiz_msg, "Pipo KidTV", push_body)
     return result
+
+
+@tv_router.post("/redeem-stars", dependencies=[TvDep])
+async def tv_redeem_stars(body: RedeemStarsBody, request: Request) -> dict:
+    try:
+        res = await redeem_child_stars(request.app.state, body.child_id, notify_tv=False)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'\"")) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    hub = request.app.state.hub
+    dev_id = getattr(request.state, "device_id", "dev_default")
+    hub.update_live(
+        device_id=dev_id,
+        mode="watch",
+        active_child_id=body.child_id,
+        active_child_name=res["child_name"],
+        session_remaining_sec=res["granted_seconds"],
+    )
+    await hub.broadcast_to_parents("config_updated", {"scope": "profiles"})
+    await hub.broadcast_to_parents("live_update", hub.snapshot_live(dev_id))
+    notify_parents(
+        request.app.state,
+        f"⭐ {res['child_name']} vừa đổi {res['stars_spent']} sao lấy +{res['minutes']} phút xem TV!",
+        "Pipo KidTV",
+        f"{res['child_name']} đổi {res['stars_spent']} sao (+{res['minutes']} phút)",
+    )
+    return res
+
+
+@tv_router.get("/rewards", dependencies=[TvDep])
+async def tv_list_rewards(request: Request, child_id: str | None = None) -> dict:
+    db = request.app.state.db
+    cid = (child_id or "").strip()
+    if cid:
+        rows = await db.fetch_all(
+            """
+            SELECT * FROM reward_items
+            WHERE enabled = 1 AND (child_id = '' OR child_id = ?)
+            ORDER BY sort_order ASC, created_at ASC
+            """,
+            (cid,),
+        )
+        redemptions = await db.fetch_all(
+            """
+            SELECT id, child_id, reward_id, device_id, reward_title, reward_icon,
+                   reward_type, star_cost, minutes_value, status, created_at, decided_at
+            FROM reward_redemptions
+            WHERE child_id = ?
+            ORDER BY created_at DESC
+            LIMIT 30
+            """,
+            (cid,),
+        )
+        prof = await db.fetch_one("SELECT stars FROM child_profiles WHERE id = ? AND archived = 0", (cid,))
+        stars = int(prof["stars"]) if prof else 0
+    else:
+        rows = await db.fetch_all(
+            "SELECT * FROM reward_items WHERE enabled = 1 ORDER BY sort_order ASC, created_at ASC"
+        )
+        redemptions = await db.fetch_all(
+            """
+            SELECT id, child_id, reward_id, device_id, reward_title, reward_icon,
+                   reward_type, star_cost, minutes_value, status, created_at, decided_at
+            FROM reward_redemptions
+            ORDER BY created_at DESC
+            LIMIT 30
+            """
+        )
+        stars = 0
+
+    items = [
+        {
+            "id": r["id"],
+            "title": r["title"],
+            "icon": r["icon"],
+            "description": r.get("description") or "",
+            "star_cost": int(r["star_cost"]),
+            "reward_type": r["reward_type"],
+            "minutes_value": int(r.get("minutes_value") or 0),
+            "child_id": r.get("child_id") or "",
+            "enabled": bool(r["enabled"]),
+            "sort_order": int(r.get("sort_order") or 0),
+        }
+        for r in rows
+    ]
+    return {"items": items, "redemptions": redemptions, "stars": stars}
+
+
+@tv_router.post("/rewards/redeem", dependencies=[TvDep])
+async def tv_redeem_reward(body: RedeemRewardBody, request: Request) -> dict:
+    dev_id = getattr(request.state, "device_id", "dev_default")
+    try:
+        res = await redeem_reward_item(
+            request.app.state,
+            body.child_id,
+            body.reward_id,
+            device_id=dev_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc).strip("'\"")) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    hub = request.app.state.hub
+    await hub.broadcast_to_parents("reward_redeemed", res)
+    await hub.broadcast_to_parents("config_updated", {"scope": "rewards"})
+    await hub.broadcast_to_tv("config_updated", {"scope": "rewards"})
+    if res["reward_type"] == "tv_minutes":
+        msg = (
+            f"🎁 {res['child_name']} vừa đổi {res['star_cost']} ⭐ lấy "
+            f"{res['reward_icon']} {res['reward_title']} (đã cộng tự động)."
+        )
+        push_body = f"{res['child_name']} đổi {res['reward_title']} ({res['star_cost']} ⭐)"
+        notify_parents(request.app.state, msg, "Pipo KidTV — Đổi quà", push_body)
+    else:
+        push_body = f"{res['child_name']} xin đổi quà: {res['reward_title']} ({res['star_cost']} ⭐)"
+        run_in_background(
+            request.app.state,
+            request.app.state.telegram.notify_reward_redemption(res),
+            request.app.state.zalo.notify_reward_redemption(res),
+            notify_web_push(request.app.state.db, "Pipo KidTV — Đổi quà", push_body),
+        )
+    return res
 
 
 @tv_router.post("/overtime-request", dependencies=[TvDep], status_code=status.HTTP_201_CREATED)
@@ -398,12 +969,15 @@ async def tv_overtime_request(body: OvertimeCreateBody, request: Request) -> dic
 
     req_id = f"ot_{uuid.uuid4().hex[:8]}"
     ts = now_iso(db.settings.timezone)
+    dev_id = getattr(request.state, "device_id", "dev_default")
+    dev_name = getattr(request.state, "device_name", "FPT Play 650")
+    dev_type = getattr(request.state, "device_type", "tv")
     await db.conn.execute(
         """
-        INSERT INTO overtime_requests (id, child_id, requested_minutes, reason, status, created_at)
-        VALUES (?, ?, ?, ?, 'pending', ?)
+        INSERT INTO overtime_requests (id, child_id, device_id, requested_minutes, reason, status, created_at)
+        VALUES (?, ?, ?, ?, ?, 'pending', ?)
         """,
-        (req_id, body.child_id, body.requested_minutes, body.reason.strip(), ts),
+        (req_id, body.child_id, dev_id, body.requested_minutes, body.reason.strip(), ts),
     )
     await db.conn.execute(
         """
@@ -420,6 +994,9 @@ async def tv_overtime_request(body: OvertimeCreateBody, request: Request) -> dic
         "child_id": body.child_id,
         "child_name": profile["name"],
         "child_grade": profile["grade"],
+        "device_id": dev_id,
+        "device_name": dev_name,
+        "device_type": dev_type,
         "requested_minutes": body.requested_minutes,
         "approved_minutes": None,
         "reason": body.reason.strip(),
@@ -487,27 +1064,92 @@ async def tv_heartbeat(body: HeartbeatBody, request: Request) -> dict:
             usage = await get_or_create_daily_usage(db, body.active_child_id, today)
             if body.used_delta_sec > 0 and not body.adult_mode and body.mode == "watch":
                 usage = await add_used_seconds(db, body.active_child_id, today, body.used_delta_sec)
+            app_sec = body.app_delta_sec if body.app_delta_sec > 0 else body.used_delta_sec
+            if (
+                app_sec > 0
+                and not body.adult_mode
+                and body.mode == "watch"
+                and body.active_app_package
+            ):
+                await add_app_used_seconds(
+                    db,
+                    body.active_child_id,
+                    today,
+                    body.active_app_package,
+                    body.active_app_label or body.active_app_package,
+                    app_sec,
+                )
             daily_limit = compute_daily_limit_min(p, usage, db.settings.timezone)
             remaining_daily_sec = max(0, daily_limit * 60 - int(usage["used_seconds"]))
 
     hub = request.app.state.hub
+    dev_id = getattr(request.state, "device_id", "dev_default")
+    dev_name = getattr(request.state, "device_name", "FPT Play 650")
+    dev_type = body.device_type or getattr(request.state, "device_type", "tv")
+    ts_hb = now_iso(db.settings.timezone)
+    await db.execute(
+        """
+        UPDATE devices
+        SET last_seen_at = ?,
+            apk_version = COALESCE(?, apk_version),
+            device_type = CASE WHEN is_default = 0 AND ? IS NOT NULL THEN ? ELSE device_type END
+        WHERE id = ?
+        """,
+        (ts_hb, body.apk_version, body.device_type, body.device_type, dev_id),
+    )
+    prev_state = hub.device_states.get(dev_id, {})
+    prev_acc = prev_state.get("accessibility_enabled")
+    prev_ovl = prev_state.get("overlay_enabled")
+
+    guard_updates: dict[str, Any] = {}
+    if body.accessibility_enabled is not None:
+        guard_updates["accessibility_enabled"] = body.accessibility_enabled
+    if body.overlay_enabled is not None:
+        guard_updates["overlay_enabled"] = body.overlay_enabled
+    if body.usage_stats_enabled is not None:
+        guard_updates["usage_stats_enabled"] = body.usage_stats_enabled
+
+    missing_perms: list[str] = []
+    if body.accessibility_enabled is False:
+        missing_perms.append("Trợ năng (Accessibility)")
+    if body.overlay_enabled is False:
+        missing_perms.append("Lớp phủ màn hình (Overlay)")
+    if missing_perms:
+        now_mono = time.monotonic()
+        alert_map = getattr(request.app.state, "guard_alert_map", {})
+        last_alert = float(alert_map.get(dev_id, 0.0))
+        newly_broken = (
+            (body.accessibility_enabled is False and prev_acc is not False)
+            or (body.overlay_enabled is False and prev_ovl is not False)
+        )
+        if newly_broken or (now_mono - last_alert) >= 1800:
+            alert_map[dev_id] = now_mono
+            request.app.state.guard_alert_map = alert_map
+            perm_text = ", ".join(missing_perms)
+            notify_parents(
+                request.app.state,
+                f"⚠️ Cảnh báo bảo vệ {dev_name}: Quyền {perm_text} đang bị tắt! Bé có thể mở ứng dụng bị chặn.",
+                f"⚠️ Lớp bảo vệ {dev_name} bị tắt",
+                f"Quyền {perm_text} đang tắt trên {dev_name}",
+            )
+
     state = hub.update_live(
+        device_id=dev_id,
+        device_name=dev_name,
+        device_type=dev_type,
         online=True,
         mode=body.mode,
         active_child_id=body.active_child_id,
-        active_child_name=child_name or hub.tv_live_state.get("active_child_name"),
+        active_child_name=child_name or prev_state.get("active_child_name"),
         active_app_package=body.active_app_package,
         active_app_label=body.active_app_label or body.active_app_package or "Đang chờ",
         session_remaining_sec=body.session_remaining_sec,
         adult_mode=body.adult_mode,
         apk_version=body.apk_version,
+        **guard_updates,
     )
     await hub.broadcast_to_parents("live_update", state)
     return {"ok": True, "server_time": now_iso(db.settings.timezone), "remaining_daily_sec": remaining_daily_sec}
-
-
-# Recently accepted report ids, so a TV retrying after a lost response is not billed twice
-_seen_usage_reports: deque[str] = deque(maxlen=500)
 
 
 @tv_router.post("/usage", dependencies=[TvDep])
@@ -520,12 +1162,25 @@ async def tv_report_usage(body: UsageReportBody, request: Request) -> dict:
     if not profile:
         return {"ok": True, "date": today, "remaining_daily_sec": None}
 
-    if body.report_id not in _seen_usage_reports:
-        # A TV with a wrong clock must not be able to bill time to some other era
-        oldest = (now_local(tz_name) - timedelta(days=7)).strftime("%Y-%m-%d")
-        day = body.date if oldest <= body.date <= today else today
+    now_dt = now_local(tz_name)
+    ts = now_dt.isoformat(timespec="seconds")
+    oldest = (now_dt - timedelta(days=7)).strftime("%Y-%m-%d")
+    day = body.date if oldest <= body.date <= today else today
+
+    cur = await db.conn.execute(
+        """
+        INSERT OR IGNORE INTO seen_usage_reports (report_id, child_id, date_str, created_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        (body.report_id, body.child_id, day, ts),
+    )
+    inserted = cur.rowcount == 1
+    await cur.close()
+    if inserted:
+        await db.conn.commit()
         await add_used_seconds(db, body.child_id, day, body.seconds)
-        _seen_usage_reports.append(body.report_id)
+        cutoff = (now_dt - timedelta(days=14)).isoformat(timespec="seconds")
+        await db.execute("DELETE FROM seen_usage_reports WHERE created_at < ?", (cutoff,))
 
     usage = await get_or_create_daily_usage(db, body.child_id, today)
     limit_sec = compute_daily_limit_min(profile, usage, tz_name) * 60
@@ -572,20 +1227,41 @@ async def tv_app_version(request: Request) -> dict:
     code = int(await db.get_setting("tv_apk_version_code", "1"))
     name = await db.get_setting("tv_apk_version_name", "1.0.0")
     apk_path: Path = db.settings.apk_dir / "pipo-kidtv-tv.apk"
+    available = apk_path.is_file()
+    apk_size = apk_path.stat().st_size if available else 0
+    apk_sha256 = hashlib.sha256(apk_path.read_bytes()).hexdigest() if available else ""
     return {
         "version_code": code,
         "version_name": name,
-        "apk_available": apk_path.is_file(),
+        "apk_available": available,
+        "apk_size_bytes": apk_size,
+        "apk_sha256": apk_sha256,
         "download_url": "/api/tv/app-apk",
     }
 
 
-@tv_router.get("/app-apk")
+@tv_router.get("/app-apk", dependencies=[ParentOrTvDep])
 async def tv_app_apk(request: Request) -> FileResponse:
     apk_path: Path = request.app.state.db.settings.apk_dir / "pipo-kidtv-tv.apk"
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Chưa có file APK phát hành trên server.")
     return FileResponse(apk_path, filename="pipo-kidtv-tv.apk", media_type="application/vnd.android.package-archive")
+
+
+@tv_router.get("/app-apk-share")
+async def tv_app_apk_share(request: Request, sig: str = Query(...)) -> FileResponse:
+    if not verify_apk_share_sig(request.app.state.secret_key, sig):
+        raise HTTPException(status_code=403, detail="Link tải APK đã hết hạn hoặc không hợp lệ.")
+    db = request.app.state.db
+    apk_path: Path = db.settings.apk_dir / "pipo-kidtv-tv.apk"
+    if not apk_path.is_file():
+        raise HTTPException(status_code=404, detail="Chưa có file APK phát hành trên server.")
+    ver_name = await db.get_setting("tv_apk_version_name", db.settings.tv_apk_version_name)
+    return FileResponse(
+        apk_path,
+        filename=f"pipo-kidtv-v{ver_name}.apk",
+        media_type="application/vnd.android.package-archive",
+    )
 
 
 # Keep json import referenced cleanly

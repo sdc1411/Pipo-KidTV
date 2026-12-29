@@ -1,15 +1,20 @@
 package com.pipo.kidtv
 
+import com.pipo.kidtv.data.AppUpdateInfo
+import com.pipo.kidtv.data.JsonParsers
 import com.pipo.kidtv.data.OvertimeStatus
 import com.pipo.kidtv.data.PinEntryRules
 import com.pipo.kidtv.data.TvMode
 import com.pipo.kidtv.guard.GuardUiState
+import com.pipo.kidtv.guard.OtaUpdater
 import com.pipo.kidtv.guard.SessionRules
 import com.pipo.kidtv.guard.UsageLedger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionRulesTest {
@@ -144,5 +149,75 @@ class SessionRulesTest {
         assertEquals(report, restored.nextReport())
         assertEquals(450, restored.remainingSec(day, "na", 3600))
         ledger().restore("") // first launch
+    }
+
+    @Test
+    fun otaUpdaterChecksVersionAndResolvesUrl() {
+        val same = AppUpdateInfo(10, "1.0.9", true, "/api/tv/app-apk")
+        val older = AppUpdateInfo(9, "1.0.8", true, "/api/tv/app-apk")
+        val unavailable = AppUpdateInfo(11, "1.1.0", false, "/api/tv/app-apk")
+        val newer = AppUpdateInfo(11, "1.1.0", true, "/api/tv/app-apk")
+
+        assertFalse(OtaUpdater.shouldOfferUpdate(10, same))
+        assertFalse(OtaUpdater.shouldOfferUpdate(10, older))
+        assertFalse(OtaUpdater.shouldOfferUpdate(10, unavailable))
+        assertTrue(OtaUpdater.shouldOfferUpdate(10, newer))
+
+        assertEquals(
+            "http://192.168.1.22:8091/api/tv/app-apk",
+            OtaUpdater.resolveDownloadUrl("http://192.168.1.22:8091/", "/api/tv/app-apk")
+        )
+        assertEquals(
+            "https://example.com/app.apk",
+            OtaUpdater.resolveDownloadUrl("http://192.168.1.22:8091", "https://example.com/app.apk")
+        )
+    }
+
+    @Test
+    fun parsersReadAppVersionAndStarRewardFields() {
+        val info = JsonParsers.parseAppVersion(
+            """{"version_code":12,"version_name":"1.2.0","apk_available":true,"download_url":"/api/tv/app-apk","apk_size_bytes":1234,"apk_sha256":"abcd"}"""
+        )
+        assertEquals(12, info.versionCode)
+        assertEquals("1.2.0", info.versionName)
+        assertTrue(info.apkAvailable)
+        assertEquals(1234L, info.apkSizeBytes)
+        assertEquals("abcd", info.apkSha256)
+
+        val boot = JsonParsers.parseBootstrap(
+            """{"server_time":"2026-12-29T10:00:00","profiles":[{"id":"na","name":"Bé Na","star_reward_target":40,"star_reward_min":12,"child_pin_enabled":true,"child_pin":"","child_pin_set":true,"child_pin_length":4,"child_pin_hash":"pbkdf2_sha256${'$'}120000${'$'}salt${'$'}deadbeef"}],"subjects":[],"settings":{},"offline_questions":{}}"""
+        )
+        assertEquals(40, boot.profiles.first().starRewardTarget)
+        assertEquals(12, boot.profiles.first().starRewardMin)
+        assertTrue(boot.profiles.first().childPinSet)
+        assertEquals(4, boot.profiles.first().childPinLength)
+        assertTrue(boot.profiles.first().childPinHash.startsWith("pbkdf2_sha256$"))
+    }
+
+    @Test
+    fun restoreWatchSessionAndPinEntryCountWorkCorrectly() {
+        val now = 1_000_000L
+        // 100s elapsed out of 600s -> 500s remaining
+        assertEquals(500, SessionRules.restoreWatchRemainingSec("na", 600, now - 100_000L, now))
+        // Session already expired
+        assertEquals(0, SessionRules.restoreWatchRemainingSec("na", 60, now - 120_000L, now))
+        // Clock jumped backwards or too old
+        assertEquals(0, SessionRules.restoreWatchRemainingSec("na", 600, now + 5_000L, now))
+        assertEquals(0, SessionRules.restoreWatchRemainingSec("na", 600, now - 13L * 3600L * 1000L, now))
+        // Empty childId
+        assertEquals(0, SessionRules.restoreWatchRemainingSec(null, 600, now - 10_000L, now))
+
+        assertEquals(4, PinEntryRules.autoSubmitLengthByCount(4, false))
+        assertNull(PinEntryRules.autoSubmitLengthByCount(4, true))
+        assertNull(PinEntryRules.autoSubmitLengthByCount(0, false))
+
+        val bootExplainOff = JsonParsers.parseBootstrap(
+            """{"server_time":"2026-12-29T10:00:00","profiles":[],"subjects":[],"settings":{"tts_read_explain":false},"offline_questions":{}}"""
+        )
+        assertFalse(bootExplainOff.settings.ttsReadExplain)
+        val bootExplainDefault = JsonParsers.parseBootstrap(
+            """{"server_time":"2026-12-29T10:00:00","profiles":[],"subjects":[],"settings":{},"offline_questions":{}}"""
+        )
+        assertTrue(bootExplainDefault.settings.ttsReadExplain)
     }
 }

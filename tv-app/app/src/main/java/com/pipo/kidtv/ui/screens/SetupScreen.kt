@@ -12,8 +12,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,9 +35,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pipo.kidtv.ui.components.DpadFocusableCard
+import com.pipo.kidtv.ui.theme.PipoBorder
 import com.pipo.kidtv.ui.theme.PipoPastelCream
 import com.pipo.kidtv.ui.theme.PipoPastelPink
 import com.pipo.kidtv.ui.theme.PipoPastelSky
@@ -47,9 +54,13 @@ fun SetupScreen(
     initialUrl: String,
     initialToken: String,
     errorMessage: String?,
+    pairing: Boolean = false,
+    onPairByCode: (url: String, code: String) -> Unit = { _, _ -> },
     onConnect: (url: String, token: String) -> Unit
 ) {
+    var mode by remember { mutableStateOf("code") } // code | token
     var serverUrl by remember { mutableStateOf(initialUrl) }
+    var pairCode by remember { mutableStateOf("") }
     var tvToken by remember { mutableStateOf(initialToken) }
     val connectFocus = remember { FocusRequester() }
 
@@ -62,17 +73,22 @@ fun SetupScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.linearGradient(listOf(PipoPastelCream, PipoPastelSky, PipoPastelPink))),
+            .background(Brush.linearGradient(listOf(PipoPastelCream, PipoPastelSky, PipoPastelPink)))
+            .padding(20.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            modifier = Modifier.width(620.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 620.dp),
             shape = RoundedCornerShape(32.dp),
             color = Color.White,
             shadowElevation = 18.dp
         ) {
             Column(
-                modifier = Modifier.padding(36.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 28.dp, vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -84,48 +100,112 @@ fun SetupScreen(
                     Spacer(Modifier.width(10.dp))
                     Text("PIPO KidTV", fontSize = 30.sp, fontWeight = FontWeight.Black, color = PipoTextMain)
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    "Ghép đôi FPT Play 650 với Companion Server (LXC)",
-                    fontSize = 16.sp,
-                    color = PipoTextMuted
+                    "Ghép đôi thiết bị Android (TV / Điện thoại / Tablet)",
+                    fontSize = 14.sp,
+                    color = PipoTextMuted,
+                    textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(18.dp))
+
+                // Mode Switcher: 6-digit pairing code (default) vs Long Token
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DpadFocusableCard(
+                        onClick = { mode = "code" },
+                        containerColor = if (mode == "code") Color(0xFFFCE7F3) else Color(0xFFF8FAFC),
+                        normalBorderColor = if (mode == "code") PipoPink else PipoBorder,
+                        cornerRadius = 999.dp
+                    ) {
+                        Text(
+                            "🔑 Mã 6 số",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (mode == "code") PipoPink else PipoTextMain,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+                        )
+                    }
+                    DpadFocusableCard(
+                        onClick = { mode = "token" },
+                        containerColor = if (mode == "token") Color(0xFFFCE7F3) else Color(0xFFF8FAFC),
+                        normalBorderColor = if (mode == "token") PipoPink else PipoBorder,
+                        cornerRadius = 999.dp
+                    ) {
+                        Text(
+                            "🔐 Token dài",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (mode == "token") PipoPink else PipoTextMain,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(18.dp))
                 OutlinedTextField(
                     modifier = Modifier.fillMaxWidth(),
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
-                    label = { Text("Địa chỉ Server (HTTP)") },
+                    label = { Text("Địa chỉ Server (HTTP / HTTPS)") },
                     singleLine = true
                 )
                 Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    modifier = Modifier.fillMaxWidth(),
-                    value = tvToken,
-                    onValueChange = { tvToken = it },
-                    label = { Text("TV Token (lấy ở tab Hệ thống trên Web PWA)") },
-                    singleLine = true
-                )
+                if (mode == "code") {
+                    OutlinedTextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = pairCode,
+                        onValueChange = { raw -> pairCode = raw.filter(Char::isDigit).take(6) },
+                        label = { Text("Mã ghép nối 6 số (Web PWA → Hệ thống → Mã 6 số)") },
+                        placeholder = { Text("VD: 482913") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true
+                    )
+                } else {
+                    OutlinedTextField(
+                        modifier = Modifier.fillMaxWidth(),
+                        value = tvToken,
+                        onValueChange = { tvToken = it },
+                        label = { Text("Device / TV Token (tab Hệ thống trên Web PWA)") },
+                        singleLine = true
+                    )
+                }
                 if (!errorMessage.isNullOrBlank()) {
                     Spacer(Modifier.height(12.dp))
-                    Text(errorMessage, color = PipoPink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        errorMessage,
+                        color = PipoPink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
                 }
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(22.dp))
                 Row(horizontalArrangement = Arrangement.Center) {
                     DpadFocusableCard(
-                        onClick = { onConnect(serverUrl.trim(), tvToken.trim()) },
+                        enabled = !pairing,
+                        onClick = {
+                            if (mode == "code") {
+                                onPairByCode(serverUrl.trim(), pairCode.trim())
+                            } else {
+                                onConnect(serverUrl.trim(), tvToken.trim())
+                            }
+                        },
                         modifier = Modifier.focusRequester(connectFocus),
-                        containerColor = PipoPink,
-                        normalBorderColor = PipoPink,
+                        containerColor = if (pairing) Color(0xFF94A3B8) else PipoPink,
+                        normalBorderColor = if (pairing) Color(0xFF94A3B8) else PipoPink,
                         focusBorderColor = Color(0xFFF97316),
                         cornerRadius = 18.dp
                     ) {
                         Text(
-                            "Kết nối & Bảo vệ TV",
+                            when {
+                                pairing -> "Đang ghép nối..."
+                                mode == "code" -> "Kết nối bằng mã 6 số"
+                                else -> "Kết nối & Bảo vệ thiết bị"
+                            },
                             color = Color.White,
-                            fontSize = 18.sp,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Black,
-                            modifier = Modifier.padding(horizontal = 36.dp, vertical = 14.dp)
+                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 14.dp)
                         )
                     }
                 }

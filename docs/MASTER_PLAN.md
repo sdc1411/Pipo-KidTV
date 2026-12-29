@@ -5,7 +5,7 @@
 Xây dựng hệ thống kiểm soát thời gian sử dụng TV **FPT Play 650** dành cho gia đình có **2 bé khác cấp học** (bé Tiểu học lớp 3–5 và bạn THCS lớp 8) dùng chung TV với bố mẹ:
 
 - Mở TV phải làm ngắn gọn bài tập **Toán / Tiếng Anh / môn học tùy chỉnh** (Địa lý, Lịch sử, Khoa học...) trước khi truy cập ứng dụng giải trí.
-- **100% thông số cấu hình linh hoạt trên Web PWA của bố mẹ**: chế độ mở khóa (*theo phiên* hoặc *1 lần đầu ngày*), hạn mức ngày thường/cuối tuần, khung giờ cấm (qua đêm & giờ học), mã PIN bố mẹ/bé, danh sách app chặn/cho phép trên Box 650, kho môn học & câu hỏi mở rộng, cảnh báo trước khi hết giờ, HDMI-CEC Standby, Telegram Bot, Zalo Bot, AI API Key. (Web Push **chưa làm**: hiện chỉ có chỗ lưu cấu hình.)
+- **100% thông số cấu hình linh hoạt trên Web PWA của bố mẹ**: chế độ mở khóa (*theo phiên* hoặc *1 lần đầu ngày*), hạn mức ngày thường/cuối tuần, khung giờ cấm (qua đêm & giờ học), mã PIN bố mẹ/bé, danh sách app chặn/cho phép trên Box 650, kho môn học & câu hỏi mở rộng, cảnh báo trước khi hết giờ, HDMI-CEC Standby, Telegram Bot, Zalo Bot, Web Push (VAPID), AI API Key.
 - **Xin thêm giờ tùy chỉnh hai chiều**: bé chọn nhanh (`+10p`, `+15p`, `+30p`) hoặc tự nhập số phút (`1–120p`); bố mẹ có thể duyệt đúng số phút bé xin, từ chối, hoặc tự nhập số phút cho phép khác (ví dụ duyệt `+5p` thay vì `10p`) qua cả Web PWA lẫn Telegram.
 - **Tin nhắn từ bố mẹ lên TV**: chế độ *Banner mép trên* hoặc *Popup bắt bấm OK* (có biên nhận đã đọc), kèm tùy chọn đọc bằng giọng nói **Google TTS** Tiếng Việt.
 
@@ -13,9 +13,9 @@ Xây dựng hệ thống kiểm soát thời gian sử dụng TV **FPT Play 650*
 
 | Milestone | Phạm vi | Tiêu chí hoàn tất |
 |---|---|---|
-| **M1 — Companion Server (`server/`)** | FastAPI, SQLite WAL, Auth/Session, Profiles/Schedules/Apps, Dynamic Subjects/Questions/Import/AI, Math Generator, Overtime, Messages/Templates, Control/Heartbeat, Analytics, WebSocket Hub, Telegram/Zalo Bot worker, CLI (Web Push chưa làm) | `ruff` 0 lỗi, `pytest` 100% xanh |
+| **M1 — Companion Server (`server/`)** | FastAPI, SQLite WAL, Auth/Session, Profiles/Schedules/Apps, Dynamic Subjects/Questions/Import/AI, Math Generator, Overtime, Messages/Templates, Control/Heartbeat, Analytics, WebSocket Hub, Telegram/Zalo Bot worker, Web Push (VAPID/`pywebpush`), CLI | `ruff` 0 lỗi, `pytest` 100% xanh |
 | **M2 — Parent Web PWA (`parent-web/`)** | React 19 + Vite + TS chuẩn **PIPO Light Luxury** (`SVN-Gilroy`, `CustomAlert`, Modal Safety, 5 tab: Live, Nhắn TV, Hồ sơ, Bài tập, Hệ thống), build ra `server/static/parent/` | `tsc --noEmit`, `vitest`, `vite build` xanh |
-| **M3 — TV App (`tv-app/`)** | Kotlin + Jetpack Compose for TV (`armeabi-v7a`, giao diện **Pastel Sáng**), `AccessibilityService` + Overlay + `UsageStats` + TTS + HDMI-CEC, cache offline (tự cập nhật OTA APK chưa làm, cài bằng `tools/install_tv.ps1`) | Unit test & `assembleRelease` thành công |
+| **M3 — TV App (`tv-app/`)** | Kotlin + Jetpack Compose for TV (`armeabi-v7a`, giao diện **Pastel Sáng**), `AccessibilityService` + Overlay + `UsageStats` + TTS + HDMI-CEC, cache offline, tự cập nhật OTA APK (SHA-256 + `FileProvider`) | Unit test & `assembleRelease` thành công |
 | **M4 — Triển khai & Kiểm thử thực tế** | Deploy cô lập lên LXC `192.168.1.22` (`:18200` / `:8091` / `:8444`), cài & cấp quyền ADB lên FPT Play 650 (`192.168.1.65:5555`), cấu hình Cloudflare Tunnel/Telegram | E2E thực tế trên TV & điện thoại |
 
 ## 3. Quy hoạch Cơ sở dữ liệu (SQLite WAL)
@@ -29,7 +29,7 @@ Xây dựng hệ thống kiểm soát thời gian sử dụng TV **FPT Play 650*
 - `overtime_requests`: yêu cầu xin thêm giờ (`requested_minutes`, `approved_minutes`, `reason`, `status`, `decided_by`).
 - `tv_messages` & `message_templates`: lịch sử tin nhắn kèm biên nhận `ack` và mẫu tin 1 chạm.
 - `quiz_attempts`: lịch sử trả lời câu hỏi phục vụ biểu đồ & thống kê chủ đề bé hay sai.
-- `push_subscriptions`: để dành cho Web Push (chưa làm).
+- `push_subscriptions`: lưu đăng ký Web Push (VAPID) của các trình duyệt/điện thoại bố mẹ.
 
 ## 4. Giao thức WebSocket
 

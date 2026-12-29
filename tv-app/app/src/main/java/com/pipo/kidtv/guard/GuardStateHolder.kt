@@ -1,6 +1,10 @@
 package com.pipo.kidtv.guard
 
+import com.pipo.kidtv.data.AppUpdateInfo
 import com.pipo.kidtv.data.OvertimeStatus
+import com.pipo.kidtv.data.QuizSummaryData
+import com.pipo.kidtv.data.RewardItem
+import com.pipo.kidtv.data.RewardRedemption
 import com.pipo.kidtv.data.TvMode
 import com.pipo.kidtv.data.TvProfile
 import com.pipo.kidtv.data.TvSettings
@@ -17,7 +21,12 @@ data class GuardUiState(
     val online: Boolean = false,
     val profiles: List<TvProfile> = emptyList(),
     val subjects: List<TvSubject> = emptyList(),
+    val rewards: List<RewardItem> = emptyList(),
+    val redemptions: List<RewardRedemption> = emptyList(),
     val settings: TvSettings = TvSettings(),
+    val isTvDevice: Boolean = true,
+    val phoneStudyOnlyMode: Boolean = true,
+    val lastQuizSummary: QuizSummaryData? = null,
     val activeChildId: String? = null,
     val sessionRemainingSec: Int = 0,
     val adultMode: Boolean = false,
@@ -27,7 +36,9 @@ data class GuardUiState(
     val bedtimeLabel: String = "",
     val standbyCountdownSec: Int = 60,
     val overtime: OvertimeStatus = OvertimeStatus(),
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val availableUpdate: AppUpdateInfo? = null,
+    val updateProgress: String? = null
 ) {
     val activeProfile: TvProfile?
         get() = profiles.firstOrNull { it.id == activeChildId }

@@ -1,0 +1,30 @@
+{
+  "name": "PIPO Bé — Học & Đổi Quà",
+  "short_name": "PIPO Bé",
+  "description": "Làm bài tập tích sao và đổi quà cho bé trên iPhone, iPad và mọi thiết bị",
+  "start_url": "/kid",
+  "scope": "/kid",
+  "display": "standalone",
+  "theme_color": "#E41E66",
+  "background_color": "#FFFDF7",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -29,6 +29,8 @@ const mockProfile = {
   allow_earn_by_quiz: true,
   child_pin_enabled: false,
   child_pin: "",
+  child_pin_set: true,
+  child_pin_length: 4,
   notify_on_unlock: true,
   star_reward_target: 50,
   star_reward_min: 15,
@@ -64,6 +66,184 @@ function setupFetchMock(authenticated: boolean) {
         headers: { "Content-Type": "application/json" },
       });
 
+    if (url.includes("/api/system/apk-share-link") && init?.method === "POST") {
+      return json({
+        url_path: "/api/tv/app-apk-share?sig=1999999999.abcdef0123456789abcdef0123456789",
+        expires_in_sec: 900,
+        version_name: "1.4.0",
+      });
+    }
+    if (url.includes("/pairing-code") && init?.method === "POST") {
+      return json({
+        device_id: "dev_phone_2",
+        device_name: "Tablet Minh",
+        device_type: "tablet",
+        code: "482913",
+        expires_at: "2026-12-29T18:00:00",
+        expires_in_sec: 300,
+        server_url: "http://192.168.1.22:8091",
+      });
+    }
+    if (url.includes("/api/rewards/stars/adjust") && init?.method === "POST") {
+      return json({ ok: true, stars: 70, delta: 10 });
+    }
+    if (url.includes("/api/rewards/redemptions/") && url.endsWith("/decide")) {
+      return json({ ok: true, status: "fulfilled", refunded_stars: 0 });
+    }
+    if (url.includes("/api/rewards/overview")) {
+      return json({
+        items: [
+          {
+            id: "rw_tv15",
+            title: "+15 phút xem TV",
+            icon: "⏱️",
+            description: "Cộng ngay",
+            star_cost: 50,
+            reward_type: "tv_minutes",
+            minutes_value: 15,
+            child_id: "",
+            enabled: true,
+            sort_order: 0,
+          },
+          {
+            id: "rw_cream",
+            title: "1 cây kem mát lạnh",
+            icon: "🍦",
+            description: "Quà ngoài đời",
+            star_cost: 40,
+            reward_type: "physical",
+            minutes_value: 0,
+            child_id: "",
+            enabled: true,
+            sort_order: 1,
+          },
+        ],
+        redemptions: [
+          {
+            id: "rd_1",
+            child_id: "na",
+            child_name: "Bé Na",
+            reward_id: "rw_cream",
+            reward_title: "1 cây kem mát lạnh",
+            reward_icon: "🍦",
+            reward_type: "physical",
+            star_cost: 40,
+            minutes_value: 0,
+            status: "pending",
+            created_at: "2026-12-29T15:30:00",
+          },
+        ],
+        star_stats: [
+          {
+            child_id: "na",
+            name: "Bé Na",
+            avatar: "👧",
+            avatar_url: "",
+            grade: "Lớp 4",
+            color: "#E41E66",
+            bg_soft: "#FCE7F3",
+            stars: 60,
+            streak: 5,
+            total_earned: 100,
+            total_spent: 40,
+            pending_count: 1,
+            badges_unlocked: 2,
+            badges: [
+              {
+                id: "first_quiz",
+                title: "Khởi đầu rực rỡ",
+                icon: "🌟",
+                description: "Hoàn thành bài tập đầu tiên",
+                unlocked: true,
+                progress: 1,
+                target: 1,
+              },
+              {
+                id: "stars_100",
+                title: "Thợ săn 100 sao",
+                icon: "⭐",
+                description: "Tổng sao đã kiếm đạt 100 sao",
+                unlocked: true,
+                progress: 100,
+                target: 100,
+              },
+            ],
+          },
+        ],
+        transactions: [],
+      });
+    }
+    if (url.includes("/api/devices") && init?.method === "POST" && !url.includes("rotate-token")) {
+      const body = JSON.parse(String(init.body));
+      return json(
+        {
+          id: "dev_phone_2",
+          name: body.name,
+          device_type: body.device_type,
+          ip_address: body.ip_address ?? "",
+          is_default: false,
+          online: false,
+          mode: "lock",
+          active_child_id: null,
+          active_child_name: null,
+          active_app_package: null,
+          active_app_label: "Chưa mở ứng dụng",
+          session_remaining_sec: 0,
+          adult_mode: false,
+          adult_expires_at: null,
+          apk_version: null,
+          last_heartbeat_at: null,
+          device_token: "phone-tok-123456",
+        },
+        201,
+      );
+    }
+    if (url.includes("/api/devices")) {
+      return json({
+        devices: [
+          {
+            id: "dev_default",
+            name: "FPT Play 650",
+            device_type: "tv",
+            ip_address: "192.168.1.65",
+            is_default: true,
+            online: true,
+            mode: "watch",
+            active_child_id: "na",
+            active_child_name: "Bé Na",
+            active_app_package: "com.google.android.youtube.tv",
+            active_app_label: "YouTube",
+            session_remaining_sec: 1200,
+            adult_mode: false,
+            adult_expires_at: null,
+            apk_version: "1.2.0",
+            accessibility_enabled: false,
+            overlay_enabled: true,
+            last_heartbeat_at: "2026-12-28T10:00:00",
+          },
+          {
+            id: "dev_phone_1",
+            name: "Điện thoại Bé Na",
+            device_type: "phone",
+            ip_address: "192.168.1.72",
+            is_default: false,
+            online: false,
+            mode: "lock",
+            active_child_id: null,
+            active_child_name: null,
+            active_app_package: null,
+            active_app_label: "Chưa mở ứng dụng",
+            session_remaining_sec: 0,
+            adult_mode: false,
+            adult_expires_at: null,
+            apk_version: "1.2.0",
+            accessibility_enabled: true,
+            overlay_enabled: true,
+            last_heartbeat_at: "2026-12-28T09:00:00",
+          },
+        ],
+      });
+    }
     if (url.includes("/api/auth/status")) return json({ authenticated });
     if (url.includes("/api/control/live")) {
       return json({
@@ -77,6 +257,8 @@ function setupFetchMock(authenticated: boolean) {
         adult_mode: false,
         adult_expires_at: null,
         apk_version: "1.0.0",
+        accessibility_enabled: false,
+        overlay_enabled: true,
         last_heartbeat_at: "2026-12-28T10:00:00",
       });
     }
@@ -177,10 +359,21 @@ function setupFetchMock(authenticated: boolean) {
         201,
       );
     }
+    if (url.includes("/api/questions/bulk") && init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      return json({ ok: true, action: body.action, affected: body.ids.length });
+    }
     if (url.includes("/api/questions")) return json({ questions: [], total: 0 });
+    if (url.includes("/api/analytics/send-daily-report") && init?.method === "POST") {
+      return json({ ok: true, report: "📊 TỔNG KẾT PIPO KIDTV" });
+    }
     if (url.includes("/api/analytics/summary")) {
+      const parsed = new URL(url, "http://localhost");
+      const reqDays = Number(parsed.searchParams.get("days") ?? 7);
+      const reqChild = parsed.searchParams.get("child_id");
       return json({
-        days: 7,
+        days: reqDays,
+        child_id: reqChild,
         profiles: [{ id: "na", name: "Bé Na", grade: "Lớp 4", color: "#E41E66", stars: 60, streak: 5 }],
         daily_series: [
           { date: "2026-12-22", by_child: { na: 40 } },
@@ -195,6 +388,7 @@ function setupFetchMock(authenticated: boolean) {
         total_correct: 8,
         accuracy_pct: 80,
         by_subject: [],
+        app_usage: [{ package_name: "com.google.android.youtube.tv", app_label: "YouTube", used_seconds: 900, used_minutes: 15 }],
         weakest_topics: [{ subject_id: "math", topic: "Tìm x", wrong: 2, total: 5 }],
       });
     }
@@ -287,6 +481,12 @@ function setupFetchMock(authenticated: boolean) {
         tv_device_ip: "192.168.1.65",
       });
     }
+    if (url.includes("/api/system/push/test") && init?.method === "POST") {
+      return json({ ok: true, sent: 1, total: 1, removed: 0, detail: "Đã gửi thông báo đẩy tới 1/1 thiết bị." });
+    }
+    if (url.includes("/api/control/trigger-update") && init?.method === "POST") {
+      return json({ ok: true, delivered_tv_clients: 1 });
+    }
     if (url.includes("/api/system/settings")) {
       return json({
         warn1_min: 5,
@@ -307,13 +507,15 @@ function setupFetchMock(authenticated: boolean) {
         zalo_token_masked: "",
         zalo_chat_ids: savedZaloChatIds,
         web_push_enabled: false,
-        web_push_subscribers: 0,
+        web_push_supported: true,
+        web_push_subscribers: 1,
         ai_provider: "gemini",
         ai_model: "gemini-2.0-flash",
         ai_api_key_set: false,
         ai_api_key_masked: "",
-        tv_apk_version_code: 1,
-        tv_apk_version_name: "1.0.0",
+        tv_apk_version_code: 10,
+        tv_apk_version_name: "1.0.9",
+        tv_apk_available: true,
         tv_device_ip: "192.168.1.65",
       });
     }
@@ -595,5 +797,403 @@ describe("PIPO KidTV Parent Web PWA", () => {
     expect(await screen.findByText("Ghim bộ đề ôn thi")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Ứng dụng" }));
     expect(await screen.findByText("Cài đặt hệ thống")).toBeInTheDocument();
+  });
+
+  it("enables Web Push controls and triggers TV OTA update from SystemTab", async () => {
+    const fetchMock = setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /Hệ thống/ }));
+
+    const pushToggle = await screen.findByRole("button", { name: "Bật tắt Web Push" });
+    expect(pushToggle).not.toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Test Web Push" }));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/system/push/test"))).toBe(true);
+    });
+
+    expect((await screen.findAllByText("Có bản mới")).length).toBeGreaterThanOrEqual(1);
+    await user.click(screen.getAllByRole("button", { name: /Cập nhật TV/ })[0]);
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/control/trigger-update"))).toBe(true);
+    });
+  });
+
+  it("shows guard protection warning in LiveTab and hashed PIN placeholder in ProfilesTab", async () => {
+    setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    expect(await screen.findByText("Lớp bảo vệ trên FPT Play 650 đang bị tắt")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Hồ sơ/ }));
+    await user.click(await screen.findByRole("button", { name: "Bật tắt PIN riêng" }));
+    expect(
+      await screen.findByPlaceholderText(/Đã đặt PIN riêng/),
+    ).toBeInTheDocument();
+  });
+
+  it("filters analytics by days/child, shows app usage, and sends daily report", async () => {
+    const fetchMock = setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /Hệ thống/ }));
+    expect(await screen.findByText("YouTube: 15p")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "14 ngày" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/analytics/summary?days=14")),
+      ).toBe(true);
+    });
+
+    await user.click(screen.getByRole("button", { name: "Bé Na" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((c) =>
+          String(c[0]).includes("/api/analytics/summary?days=14&child_id=na"),
+        ),
+      ).toBe(true);
+    });
+
+    await user.click(screen.getByRole("button", { name: /Gửi tổng kết ngay/ }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/analytics/send-daily-report")),
+      ).toBe(true);
+    });
+  });
+
+  it("supports switching devices in LiveTab, targeting in MessagesTab, and adding a phone in SystemTab", async () => {
+    const fetchMock = setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // LiveTab switcher
+    expect(await screen.findByText("1/2 thiết bị")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /Điện thoại Bé Na/ }));
+    await user.click(screen.getByRole("button", { name: /Khóa TV/ }));
+    await waitFor(() => {
+      const lockCall = fetchMock.mock.calls.find((c) => String(c[0]).includes("/api/control/lock"));
+      expect(lockCall).toBeTruthy();
+      expect(JSON.parse(String(lockCall?.[1]?.body))).toEqual({ device_id: "dev_phone_1" });
+    });
+
+    // MessagesTab targeting
+    await user.click(screen.getByRole("button", { name: /Nhắn TV/ }));
+    await user.click(await screen.findByRole("button", { name: /Điện thoại Bé Na/ }));
+    await user.type(screen.getByLabelText("Nội dung tin nhắn"), "Đi ngủ nhé");
+    await user.click(screen.getByRole("button", { name: /Gửi lên TV ngay/ }));
+    await waitFor(() => {
+      const msgCall = fetchMock.mock.calls.find((c) => String(c[0]).includes("/api/messages/send"));
+      expect(msgCall).toBeTruthy();
+      expect(JSON.parse(String(msgCall?.[1]?.body)).device_id).toBe("dev_phone_1");
+    });
+
+    // SystemTab add Android device
+    await user.click(screen.getByRole("button", { name: /Hệ thống/ }));
+    await user.click(await screen.findByRole("button", { name: /Thêm thiết bị/ }));
+    await user.type(screen.getByPlaceholderText(/Điện thoại Bé Na/), "Tablet Minh");
+    await user.click(screen.getByRole("button", { name: /Tạo thiết bị/ }));
+    await waitFor(() => {
+      const createCall = fetchMock.mock.calls.find(
+        (c) => String(c[0]).includes("/api/devices") && c[1]?.method === "POST",
+      );
+      expect(createCall).toBeTruthy();
+      expect(JSON.parse(String(createCall?.[1]?.body)).name).toBe("Tablet Minh");
+    });
+  });
+
+  it("shows Rewards & Stars sub-tab inside LiveTab (keeping 5 bottom tabs) and supports avatar upload UI", async () => {
+    const fetchMock = setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Exactly 5 tabs in bottom navigation
+    const nav = await screen.findByRole("navigation", { name: "Điều hướng chính" });
+    expect(nav.querySelectorAll("button").length).toBe(5);
+
+    // Reminder banner visible while on TV control sub-tab
+    expect(
+      await screen.findByText(/Có 1 yêu cầu đổi quà đang chờ Bố Mẹ trao/),
+    ).toBeInTheDocument();
+
+    // Open Rewards & Stars sub-tab inside Live
+    await user.click(screen.getByRole("tab", { name: /Quà tặng & Sao/ }));
+    expect(await screen.findByText("Thống kê sao từng bé")).toBeInTheDocument();
+    expect(screen.getByText(/Bé Na · 1 cây kem mát lạnh/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Đã trao quà/ }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((c) =>
+          String(c[0]).includes("/api/rewards/redemptions/rd_1/decide"),
+        ),
+      ).toBe(true);
+    });
+
+    await user.click(screen.getByRole("button", { name: /\+10 ⭐ Dọn đồ chơi/ }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/rewards/stars/adjust")),
+      ).toBe(true);
+    });
+
+    // Avatar upload control available in ProfilesTab -> Edit profile modal (no legacy star inputs/button)
+    await user.click(screen.getByRole("button", { name: /Hồ sơ/ }));
+    expect(screen.queryByRole("button", { name: "Đổi sao" })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Sửa thông tin hồ sơ" }));
+    expect(await screen.findByRole("button", { name: /Tải ảnh đại diện/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Mốc sao cần đổi")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Phút thưởng")).not.toBeInTheDocument();
+  });
+
+  it("opens 6-digit pairing code modal and displays Backup & Restore controls in SystemTab", async () => {
+    const fetchMock = setupFetchMock(true);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /Hệ thống/ }));
+    expect(await screen.findByText(/Sao lưu & Khôi phục dữ liệu/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Tải bản sao lưu/ })).toHaveAttribute(
+      "href",
+      "/api/system/backup",
+    );
+    expect(screen.getByRole("button", { name: /Khôi phục dữ liệu/ })).toBeInTheDocument();
+
+    const pairBtns = await screen.findAllByRole("button", { name: /Mã 6 số/ });
+    await user.click(pairBtns[0]);
+    expect(await screen.findByText("482 913")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/pairing-code"))).toBe(true);
+    });
+    const kidQr = screen.getByRole("img", { name: "Mã QR mở trang học /kid" });
+    expect(kidQr.getAttribute("data-qr-value")).toContain("/kid?code=482913");
+
+    await user.click(screen.getByRole("tab", { name: "Quét tải APK (15p)" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/system/apk-share-link")),
+      ).toBe(true);
+    });
+    const apkQr = await screen.findByRole("img", { name: "Mã QR tải file APK Android" });
+    expect(apkQr.getAttribute("data-qr-value")).toContain("/api/tv/app-apk-share?sig=");
+
+    expect(screen.getByRole("link", { name: /Tải APK/ })).toHaveAttribute("href", "/api/tv/app-apk");
+    expect(screen.getByRole("button", { name: /Chép link \/kid \(iPhone\/iPad\)/ })).toBeInTheDocument();
+    const shareApkBtns = screen.getAllByRole("button", { name: /Chép link tải APK \(15p\)/ });
+    await user.click(shareApkBtns[0]);
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.filter((c) => String(c[0]).includes("/api/system/apk-share-link")).length,
+      ).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it("supports bulk select/disable/delete and CSV/JSON export links in BankTab", async () => {
+    const base = setupFetchMock(true);
+    const sampleQuestions = [
+      {
+        id: "q1",
+        subject_id: "math",
+        grade_group: "Lớp 4",
+        topic: "Cộng",
+        prompt: "1 + 1 bằng mấy?",
+        options: ["1", "2", "3", "4"],
+        answer_index: 1,
+        explain: "2",
+        tts_text: null,
+        image_url: null,
+        exam_pack: "",
+        source: "manual",
+        enabled: true,
+        created_at: "2026-12-28T10:00:00",
+      },
+      {
+        id: "q2",
+        subject_id: "math",
+        grade_group: "Lớp 4",
+        topic: "Trừ",
+        prompt: "5 - 2 bằng mấy?",
+        options: ["1", "2", "3", "4"],
+        answer_index: 2,
+        explain: "3",
+        tts_text: null,
+        image_url: null,
+        exam_pack: "",
+        source: "manual",
+        enabled: true,
+        created_at: "2026-12-28T09:59:00",
+      },
+    ];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/questions" && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({ questions: sampleQuestions, total: sampleQuestions.length }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return base(input, init);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: /Bài tập/ }));
+    expect(await screen.findByText("1 + 1 bằng mấy?")).toBeInTheDocument();
+
+    // Filter by math & grade Lớp 4 -> export links reflect active filters
+    await user.click(screen.getByRole("button", { name: /Toán/ }));
+    await user.click(screen.getByRole("button", { name: "Lớp 4" }));
+
+    const csvLink = screen.getByRole("link", { name: /Xuất CSV/ });
+    const jsonLink = screen.getByRole("link", { name: /Xuất JSON/ });
+    expect(csvLink).toHaveAttribute(
+      "href",
+      "/api/questions/export?format=csv&subject_id=math&grade_group=L%E1%BB%9Bp+4",
+    );
+    expect(jsonLink).toHaveAttribute(
+      "href",
+      "/api/questions/export?format=json&subject_id=math&grade_group=L%E1%BB%9Bp+4",
+    );
+
+    // Enable bulk mode -> select all -> disable -> re-select -> delete with confirm
+    await user.click(screen.getByRole("button", { name: /Chọn nhiều/ }));
+    await user.click(screen.getByRole("button", { name: "Chọn tất cả" }));
+    expect(screen.getByText("Đã chọn 2 câu")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Tắt" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        (c) => String(c[0]).includes("/api/questions/bulk") && c[1]?.method === "POST",
+      );
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ ids: ["q1", "q2"], action: "disable" });
+    });
+
+    await user.click(screen.getByRole("button", { name: "Chọn tất cả" }));
+    await user.click(screen.getByRole("button", { name: /^Xóa$/ }));
+    expect(await screen.findByText("Xóa các câu hỏi đã chọn?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Xóa câu đã chọn" }));
+
+    await waitFor(() => {
+      const delCall = fetchMock.mock.calls.find(
+        (c) =>
+          String(c[0]).includes("/api/questions/bulk") &&
+          String(c[1]?.body).includes('"delete"'),
+      );
+      expect(delCall).toBeTruthy();
+      expect(JSON.parse(String(delCall?.[1]?.body))).toEqual({ ids: ["q1", "q2"], action: "delete" });
+    });
+  });
+
+  it("supports editing a question answer/grade, reclassifying an exam pack, and viewing badges", async () => {
+    const base = setupFetchMock(true);
+    const samplePackQ = [
+      {
+        id: "q_edit_1",
+        subject_id: "math",
+        grade_group: "Lớp 4",
+        topic: "Hình học",
+        prompt: "Hình nào có 4 cạnh bằng nhau?",
+        options: ["Hình vuông", "Hình tròn", "Hình tam giác", "Hình thang"],
+        answer_index: 1,
+        explain: "Cũ",
+        tts_text: null,
+        image_url: null,
+        exam_pack: "Đề toán lớp 3 HK1",
+        source: "import",
+        enabled: true,
+        created_at: "2026-12-28T10:00:00",
+      },
+    ];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/questions/exam-packs" && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({
+            exam_packs: [
+              {
+                exam_pack: "Đề toán lớp 3 HK1",
+                subject_id: "math",
+                subject_name: "Toán",
+                grade_group: "Lớp 4",
+                question_count: 1,
+                image_count: 0,
+                created_at: "2026-12-28T10:00:00",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.pathname === "/api/questions" && (!init?.method || init.method === "GET")) {
+        return new Response(
+          JSON.stringify({ questions: samplePackQ, total: samplePackQ.length }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.pathname === "/api/questions/q_edit_1" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ ...samplePackQ[0], ...body }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.pathname.startsWith("/api/questions/exam-packs/") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify({ ok: true, exam_pack: body.new_name || "Đề toán lớp 3 HK1", updated: 1 }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return base(input, init);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Live -> Quà tặng & Sao -> badges visible & expandable
+    await user.click(await screen.findByRole("tab", { name: /Quà tặng & Sao/ }));
+    expect(await screen.findByText(/Huy hiệu 2\/2/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Xem" }));
+    expect(await screen.findByText(/Khởi đầu rực rỡ/)).toBeInTheDocument();
+
+    // BankTab -> Edit single question answer & grade
+    await user.click(screen.getByRole("button", { name: /Bài tập/ }));
+    expect(await screen.findByText("Hình nào có 4 cạnh bằng nhau?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sửa câu hỏi" }));
+    await user.selectOptions(screen.getByLabelText("Đáp án đúng"), "0");
+    await user.selectOptions(screen.getByLabelText("Lớp học"), "Lớp 3");
+    await user.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+
+    await waitFor(() => {
+      const patchQ = fetchMock.mock.calls.find(
+        (c) => String(c[0]).includes("/api/questions/q_edit_1") && c[1]?.method === "PATCH",
+      );
+      expect(patchQ).toBeTruthy();
+      const body = JSON.parse(String(patchQ?.[1]?.body));
+      expect(body.answer_index).toBe(0);
+      expect(body.grade_group).toBe("Lớp 3");
+    });
+
+    // BankTab -> Filter by pack -> Sửa lớp/môn whole pack
+    await user.click(screen.getByRole("button", { name: /Đề toán lớp 3 HK1/ }));
+    await user.click(await screen.findByRole("button", { name: /Sửa lớp\/môn/ }));
+    await user.selectOptions(screen.getByLabelText("Chuyển sang lớp"), "Lớp 3");
+    await user.click(screen.getByRole("button", { name: "Áp dụng cho cả bộ đề" }));
+
+    await waitFor(() => {
+      const patchPack = fetchMock.mock.calls.find(
+        (c) =>
+          String(c[0]).includes("/api/questions/exam-packs/") && c[1]?.method === "PATCH",
+      );
+      expect(patchPack).toBeTruthy();
+      expect(JSON.parse(String(patchPack?.[1]?.body)).grade_group).toBe("Lớp 3");
+    });
   });
 });

@@ -7,11 +7,17 @@ import type {
   AnalyticsSummary,
   BlockedSchedule,
   ChildProfile,
+  DeviceType,
   ExamPackSummary,
   LiveState,
+  ManagedDevice,
   MessageTemplate,
   OvertimeRequest,
   Question,
+  RewardItem,
+  RewardRedemption,
+  RewardsOverview,
+  RewardType,
   SmartImportAnalyzeResponse,
   Subject,
   SystemSettings,
@@ -79,20 +85,69 @@ export const api = {
       body: JSON.stringify({ current_password, new_password }),
     }),
 
-  // Live & Control
+  // Live, Devices & Control
   getLive: () => apiFetch<LiveState>("/api/control/live"),
-  lockTv: () => apiFetch<{ ok: boolean }>("/api/control/lock", { method: "POST" }),
+  listDevices: () => apiFetch<{ devices: ManagedDevice[] }>("/api/devices"),
+  createDevice: (payload: { name: string; device_type: DeviceType; ip_address?: string }) =>
+    apiFetch<ManagedDevice & { device_token: string }>("/api/devices", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateDevice: (
+    deviceId: string,
+    payload: Partial<{ name: string; device_type: DeviceType; ip_address: string }>,
+  ) =>
+    apiFetch<ManagedDevice>(`/api/devices/${deviceId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteDevice: (deviceId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/devices/${deviceId}`, { method: "DELETE" }),
+  getDeviceToken: (deviceId: string) =>
+    apiFetch<{ device_id: string; device_token: string }>(`/api/devices/${deviceId}/token`),
+  rotateDeviceToken: (deviceId: string) =>
+    apiFetch<{ device_id: string; device_token: string }>(
+      `/api/devices/${deviceId}/rotate-token`,
+      { method: "POST" },
+    ),
+  createDevicePairingCode: (deviceId: string) =>
+    apiFetch<{
+      device_id: string;
+      device_name: string;
+      device_type: DeviceType;
+      code: string;
+      expires_at: string;
+      expires_in_sec: number;
+      server_url: string;
+    }>(`/api/devices/${deviceId}/pairing-code`, { method: "POST" }),
+  restoreBackup: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiFetch<{ ok: boolean; restored_media: number }>("/api/system/restore", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  lockTv: (device_id?: string) =>
+    apiFetch<{ ok: boolean }>("/api/control/lock", {
+      method: "POST",
+      body: JSON.stringify(device_id ? { device_id } : {}),
+    }),
   addMinutes: (child_id: string, minutes: number) =>
     apiFetch<{ ok: boolean }>("/api/control/add-minutes", {
       method: "POST",
       body: JSON.stringify({ child_id, minutes }),
     }),
-  setAdultMode: (enabled: boolean, duration_min = 120) =>
+  setAdultMode: (enabled: boolean, duration_min = 120, device_id?: string) =>
     apiFetch<{ ok: boolean; adult_mode: boolean }>("/api/control/adult-mode", {
       method: "POST",
-      body: JSON.stringify({ enabled, duration_min }),
+      body: JSON.stringify({ enabled, duration_min, ...(device_id ? { device_id } : {}) }),
     }),
-  standbyTv: () => apiFetch<{ ok: boolean }>("/api/control/standby", { method: "POST" }),
+  standbyTv: (device_id?: string) =>
+    apiFetch<{ ok: boolean }>("/api/control/standby", {
+      method: "POST",
+      body: JSON.stringify(device_id ? { device_id } : {}),
+    }),
 
   // Overtime
   listOvertime: (statusFilter: "pending" | "all" = "pending") =>
@@ -113,6 +168,7 @@ export const api = {
     tts: boolean;
     duration_sec: number;
     sender?: string;
+    device_id?: string;
   }) =>
     apiFetch<TvMessage>("/api/messages/send", {
       method: "POST",
@@ -141,6 +197,57 @@ export const api = {
     }),
   deleteProfile: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/profiles/${id}`, { method: "DELETE" }),
+  uploadProfileAvatar: (profileId: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiFetch<ChildProfile>(`/api/profiles/${profileId}/avatar`, {
+      method: "POST",
+      body: fd,
+    });
+  },
+  deleteProfileAvatar: (profileId: string) =>
+    apiFetch<ChildProfile>(`/api/profiles/${profileId}/avatar`, {
+      method: "DELETE",
+    }),
+
+  // Rewards Store & Stars
+  getRewardsOverview: () => apiFetch<RewardsOverview>("/api/rewards/overview"),
+  createRewardItem: (payload: {
+    title: string;
+    icon: string;
+    description?: string;
+    star_cost: number;
+    reward_type: RewardType;
+    minutes_value?: number;
+    child_id?: string;
+    enabled?: boolean;
+  }) =>
+    apiFetch<RewardItem>("/api/rewards/items", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateRewardItem: (itemId: string, payload: Partial<RewardItem>) =>
+    apiFetch<RewardItem>(`/api/rewards/items/${itemId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteRewardItem: (itemId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/rewards/items/${itemId}`, {
+      method: "DELETE",
+    }),
+  decideRewardRedemption: (redemptionId: string, decision: "fulfill" | "reject") =>
+    apiFetch<{ ok: boolean; status: RewardRedemption["status"]; refunded_stars: number }>(
+      `/api/rewards/redemptions/${redemptionId}/decide`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+      },
+    ),
+  adjustChildStars: (child_id: string, delta: number, reason: string) =>
+    apiFetch<{ ok: boolean; stars: number; delta: number }>("/api/rewards/stars/adjust", {
+      method: "POST",
+      body: JSON.stringify({ child_id, delta, reason }),
+    }),
   addSchedule: (profileId: string, payload: Omit<BlockedSchedule, "id" | "child_id">) =>
     apiFetch<BlockedSchedule>(`/api/profiles/${profileId}/schedules`, {
       method: "POST",
@@ -193,6 +300,41 @@ export const api = {
     if (params.offset) q.set("offset", String(params.offset));
     const qs = q.toString();
     return apiFetch<{ questions: Question[]; total: number }>(`/api/questions${qs ? `?${qs}` : ""}`);
+  },
+  bulkQuestionsAction: (
+    ids: string[],
+    action: "enable" | "disable" | "delete" | "reclassify",
+    extra?: { grade_group?: string; subject_id?: string },
+  ) =>
+    apiFetch<{ ok: boolean; action: string; affected: number }>("/api/questions/bulk", {
+      method: "POST",
+      body: JSON.stringify({ ids, action, ...extra }),
+    }),
+  updateExamPack: (
+    examPack: string,
+    payload: { grade_group?: string; subject_id?: string; new_name?: string },
+  ) =>
+    apiFetch<{ ok: boolean; exam_pack: string; updated: number }>(
+      `/api/questions/exam-packs/${encodeURIComponent(examPack)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    ),
+  getQuestionsExportUrl: (params: {
+    format: "csv" | "json";
+    subject_id?: string;
+    grade_group?: string;
+    exam_pack?: string;
+    search?: string;
+  }) => {
+    const q = new URLSearchParams();
+    q.set("format", params.format);
+    if (params.subject_id) q.set("subject_id", params.subject_id);
+    if (params.grade_group) q.set("grade_group", params.grade_group);
+    if (params.exam_pack) q.set("exam_pack", params.exam_pack);
+    if (params.search) q.set("search", params.search);
+    return `/api/questions/export?${q.toString()}`;
   },
   createQuestion: (payload: {
     subject_id: string;
@@ -345,7 +487,15 @@ export const api = {
     }),
 
   // Analytics & System
-  getAnalytics: (days = 7) => apiFetch<AnalyticsSummary>(`/api/analytics/summary?days=${days}`),
+  getAnalytics: (days = 7, childId?: string) => {
+    const q = new URLSearchParams({ days: String(days) });
+    if (childId) q.set("child_id", childId);
+    return apiFetch<AnalyticsSummary>(`/api/analytics/summary?${q.toString()}`);
+  },
+  sendDailyReport: () =>
+    apiFetch<{ ok: boolean; report: string }>("/api/analytics/send-daily-report", {
+      method: "POST",
+    }),
   getSystemSettings: () => apiFetch<SystemSettings>("/api/system/settings"),
   patchSystemSettings: (payload: Record<string, unknown>) =>
     apiFetch<SystemSettings>("/api/system/settings", {
@@ -372,8 +522,44 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ token: token || undefined }),
     }),
-  getAppVersion: () =>
-    apiFetch<{ version_code: number; version_name: string; apk_available: boolean }>(
-      "/api/tv/app-version",
+  getVapidPublicKey: () =>
+    apiFetch<{ public_key: string; supported: boolean }>("/api/system/push/vapid-public-key"),
+  subscribePush: (payload: {
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    user_agent: string;
+  }) =>
+    apiFetch<{ ok: boolean }>("/api/system/push/subscribe", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  unsubscribePush: (endpoint: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/system/push/subscribe?endpoint=${encodeURIComponent(endpoint)}`,
+      { method: "DELETE" },
     ),
+  testWebPush: () =>
+    apiFetch<{ ok: boolean; sent: number; total: number; removed: number; detail: string }>(
+      "/api/system/push/test",
+      { method: "POST" },
+    ),
+  triggerTvUpdate: (device_id?: string) =>
+    apiFetch<{ ok: boolean; delivered_tv_clients: number }>("/api/control/trigger-update", {
+      method: "POST",
+      body: JSON.stringify(device_id ? { device_id } : {}),
+    }),
+  createApkShareLink: () =>
+    apiFetch<{ url_path: string; expires_in_sec: number; version_name: string }>(
+      "/api/system/apk-share-link",
+      { method: "POST" },
+    ),
+  getAppVersion: () =>
+    apiFetch<{
+      version_code: number;
+      version_name: string;
+      apk_available: boolean;
+      apk_size_bytes?: number;
+      apk_sha256?: string;
+    }>("/api/tv/app-version"),
 };

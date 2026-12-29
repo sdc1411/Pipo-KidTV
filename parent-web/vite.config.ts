@@ -15,6 +15,7 @@ export default defineConfig({
         "icon-512.png",
         "icon-512-maskable.png",
         "icon.svg",
+        "kid-manifest.webmanifest",
         "fonts/*.woff2",
       ],
       manifest: {
@@ -47,8 +48,9 @@ export default defineConfig({
         ],
       },
       workbox: {
+        importScripts: ["/push-sw.js"],
         navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/health/],
+        navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/health/, /^\/push-sw\.js$/],
       },
     }),
   ],

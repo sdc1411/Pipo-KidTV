@@ -47,6 +47,7 @@ async def generate_quiz_pack(
     child_id: str,
     count: int | None = None,
     exclude_ids: list[str] | None = None,
+    subject_id: str | None = None,
 ) -> list[dict[str, Any]]:
     profile = await db.fetch_one(
         "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (child_id,)
@@ -73,11 +74,16 @@ async def generate_quiz_pack(
         for sid, w in raw_weights.items()
         if sid in subjects_by_id and int(w) > 0
     }
-    if not valid_weights:
+    forced_subject = (subject_id or "").strip()
+    if forced_subject and forced_subject in subjects_by_id:
+        valid_weights = {forced_subject: 100}
+    elif not valid_weights:
         valid_weights = {sid: 1 for sid in list(subjects_by_id.keys())[:2]}
 
-    # Look up questions this child answered correctly in the last 24h to prefer fresh ones
-    cutoff_iso = (now_local(db.settings.timezone) - timedelta(hours=24)).isoformat(timespec="seconds")
+    # Look up questions this child answered correctly in the last 24h AND spaced-repetition history (14 days)
+    now_dt = now_local(db.settings.timezone)
+    cutoff_iso = (now_dt - timedelta(hours=24)).isoformat(timespec="seconds")
+    cutoff_14d_iso = (now_dt - timedelta(days=14)).isoformat(timespec="seconds")
     recent_rows = await db.fetch_all(
         """
         SELECT DISTINCT question_id FROM quiz_attempts
@@ -86,26 +92,68 @@ async def generate_quiz_pack(
         (child_id, cutoff_iso),
     )
     recent_correct_ids = {str(r["question_id"]) for r in recent_rows if r.get("question_id")}
+
+    hist_rows = await db.fetch_all(
+        """
+        SELECT question_id, subject_id, topic, is_correct, created_at
+        FROM quiz_attempts
+        WHERE child_id = ? AND created_at >= ?
+        ORDER BY created_at DESC, rowid DESC
+        """,
+        (child_id, cutoff_14d_iso),
+    )
+    latest_by_q: dict[str, int] = {}
+    topic_stats: dict[tuple[str, str], list[int]] = {}
+    for hr in hist_rows:
+        qid = str(hr.get("question_id") or "")
+        is_ok = int(hr.get("is_correct") or 0)
+        if qid and qid not in latest_by_q:
+            latest_by_q[qid] = is_ok
+        sub_id = str(hr.get("subject_id") or "")
+        t_name = str(hr.get("topic") or "").strip()
+        if sub_id and t_name:
+            st = topic_stats.setdefault((sub_id, t_name), [0, 0])
+            st[0] += 1
+            if not is_ok:
+                st[1] += 1
+
     exclude_set = {str(x).strip() for x in (exclude_ids or []) if str(x).strip()}
+    review_wrong_ids = {
+        qid for qid, ok in latest_by_q.items() if ok == 0 and qid not in exclude_set
+    }
+    weak_topics = {
+        key
+        for key, (total_cnt, wrong_cnt) in topic_stats.items()
+        if wrong_cnt > 0 and (wrong_cnt / total_cnt) >= 0.35
+    }
 
     rng = random.Random()
 
     def prioritize_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        review_wrong: list[dict[str, Any]] = []
+        weak_fresh: list[dict[str, Any]] = []
         fresh: list[dict[str, Any]] = []
         recent_ok: list[dict[str, Any]] = []
         excluded: list[dict[str, Any]] = []
         for r in rows:
             qid = str(r.get("id") or "")
+            topic_key = (str(r.get("subject_id") or ""), str(r.get("topic") or "").strip())
             if qid in exclude_set:
                 excluded.append(r)
+            elif qid in review_wrong_ids:
+                review_wrong.append(r)
             elif qid in recent_correct_ids:
                 recent_ok.append(r)
+            elif topic_key in weak_topics:
+                weak_fresh.append(r)
             else:
                 fresh.append(r)
+        rng.shuffle(review_wrong)
+        rng.shuffle(weak_fresh)
         rng.shuffle(fresh)
         rng.shuffle(recent_ok)
         rng.shuffle(excluded)
-        return fresh + recent_ok + excluded
+        return review_wrong + weak_fresh + fresh + recent_ok + excluded
 
     picked: list[dict[str, Any]] = []
     used_prompts: set[str] = set()
@@ -117,7 +165,7 @@ async def generate_quiz_pack(
     except json.JSONDecodeError:
         raw_pinned = []
     pinned_packs = [str(p).strip() for p in raw_pinned if str(p).strip()] if isinstance(raw_pinned, list) else []
-    if pinned_packs:
+    if pinned_packs and not (forced_subject and forced_subject in subjects_by_id):
         pin_ph = ",".join("?" for _ in pinned_packs)
         pinned_rows = await db.fetch_all(
             f"""
@@ -242,6 +290,29 @@ async def add_used_seconds(db: Database, child_id: str, date_s: str, seconds: in
     return await get_or_create_daily_usage(db, child_id, date_s)
 
 
+async def add_app_used_seconds(
+    db: Database,
+    child_id: str,
+    date_s: str,
+    package_name: str,
+    app_label: str,
+    seconds: int,
+) -> None:
+    if seconds <= 0 or not package_name:
+        return
+    clean_label = (app_label or package_name).strip()[:100]
+    await db.execute(
+        """
+        INSERT INTO daily_app_usage (date_str, child_id, package_name, app_label, used_seconds)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(date_str, child_id, package_name) DO UPDATE SET
+            app_label = excluded.app_label,
+            used_seconds = daily_app_usage.used_seconds + excluded.used_seconds
+        """,
+        (date_s, child_id, package_name.strip(), clean_label, int(seconds)),
+    )
+
+
 async def has_completed_quiz_today(db: Database, child_id: str) -> bool:
     """Attempts are only stored when a whole quiz is finished, so one row today is enough."""
     row = await db.fetch_one(
@@ -257,11 +328,53 @@ def compute_daily_limit_min(profile: dict[str, Any], usage: dict[str, Any], tz_n
     return base + int(usage.get("bonus_minutes_granted", 0))
 
 
+def compute_quiz_stars(results: list[dict[str, Any]], base_goal: int) -> dict[str, int]:
+    """New anti-farming star rule: +5 primary correct, -1 wrong, +2 makeup correct (capped by wrongs)."""
+    goal = max(1, int(base_goal or 1))
+    wrong_count = sum(1 for r in results if not r.get("is_correct"))
+    explicit_makeup = sum(1 for r in results if r.get("is_correct") and r.get("is_makeup"))
+    explicit_primary = sum(1 for r in results if r.get("is_correct") and not r.get("is_makeup"))
+
+    if wrong_count > 0:
+        if explicit_makeup > 0:
+            max_primary = max(0, goal - wrong_count)
+            if explicit_primary > max_primary and explicit_primary + explicit_makeup > goal:
+                overflow = explicit_primary - max_primary
+                primary_correct = max_primary
+                makeup_correct = explicit_makeup + overflow
+            else:
+                primary_correct = explicit_primary
+                makeup_correct = explicit_makeup
+        elif explicit_primary > goal:
+            primary_correct = max(0, goal - wrong_count)
+            makeup_correct = explicit_primary - primary_correct
+        else:
+            primary_correct = explicit_primary
+            makeup_correct = 0
+        credited_makeup = min(makeup_correct, wrong_count)
+    else:
+        primary_correct = explicit_primary + explicit_makeup
+        makeup_correct = 0
+        credited_makeup = 0
+
+    raw_stars = primary_correct * 5 + credited_makeup * 2 - wrong_count
+    return {
+        "primary_correct": primary_correct,
+        "makeup_correct": makeup_correct,
+        "credited_makeup": credited_makeup,
+        "wrong_count": wrong_count,
+        "stars_earned": max(0, raw_stars),
+    }
+
+
 async def record_quiz_completion(
     db: Database,
     child_id: str,
     results: list[dict[str, Any]],
     grant_session: bool = True,
+    earn_bonus: bool = False,
+    base_goal: int | None = None,
+    submission_id: str | None = None,
 ) -> dict[str, Any]:
     profile = await db.fetch_one(
         "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (child_id,)
@@ -274,6 +387,37 @@ async def record_quiz_completion(
     ts = now_dt.isoformat(timespec="seconds")
     today = today_str(tz_name)
     yesterday = yesterday_str(tz_name)
+
+    clean_sub_id = (submission_id or "").strip()
+    if clean_sub_id:
+        cur = await db.conn.execute(
+            "INSERT OR IGNORE INTO seen_quiz_submissions (submission_id, child_id, created_at) VALUES (?, ?, ?)",
+            (clean_sub_id, child_id, ts),
+        )
+        inserted = cur.rowcount == 1
+        await cur.close()
+        if not inserted:
+            await db.conn.commit()
+            return {
+                "duplicate": True,
+                "child_id": child_id,
+                "child_name": profile["name"],
+                "correct_count": 0,
+                "total_count": len(results),
+                "primary_correct": 0,
+                "makeup_correct": 0,
+                "wrong_count": 0,
+                "stars_earned": 0,
+                "total_stars": int(profile["stars"]),
+                "streak": int(profile.get("streak") or 0),
+                "granted_minutes": 0,
+                "granted_seconds": 0,
+                "earned_bonus_minutes": 0,
+                "remaining_daily_minutes": 0,
+                "out_of_quota": False,
+                "session_expires_at": None,
+                "completed_at": ts,
+            }
 
     correct_count = 0
     for r in results:
@@ -296,7 +440,9 @@ async def record_quiz_completion(
             ),
         )
 
-    stars_earned = correct_count * 5
+    effective_goal = int(base_goal) if base_goal and base_goal > 0 else int(profile["questions_to_unlock"])
+    score = compute_quiz_stars(results, effective_goal)
+    stars_earned = score["stars_earned"]
     new_stars = int(profile["stars"]) + stars_earned
 
     last_active = profile.get("last_active_date")
@@ -313,14 +459,48 @@ async def record_quiz_completion(
         (new_stars, new_streak, today, child_id),
     )
 
+    if stars_earned > 0:
+        reason = (
+            f"Làm bài ({score['primary_correct']} đúng, {score['credited_makeup']} bù, "
+            f"{score['wrong_count']} sai)"
+        )
+        await db.conn.execute(
+            """
+            INSERT INTO star_transactions (id, child_id, delta, balance_after, source, reason, ref_id, created_at)
+            VALUES (?, ?, ?, ?, 'quiz', ?, '', ?)
+            """,
+            (f"stx_{uuid.uuid4().hex[:12]}", child_id, stars_earned, new_stars, reason, ts),
+        )
+
     usage = await get_or_create_daily_usage(db, child_id, today)
     daily_limit_min = compute_daily_limit_min(profile, usage, tz_name)
     remaining_daily_sec = max(0, daily_limit_min * 60 - int(usage["used_seconds"]))
 
+    earned_bonus_min = 0
+    if (
+        grant_session
+        and remaining_daily_sec <= 0
+        and earn_bonus
+        and bool(profile.get("allow_earn_by_quiz", 1))
+        and correct_count >= int(profile["questions_to_unlock"])
+    ):
+        earned_bonus_min = max(1, int(profile["star_reward_min"]))
+        await db.conn.execute(
+            """
+            UPDATE daily_usage
+            SET bonus_minutes_granted = bonus_minutes_granted + ?
+            WHERE date_str = ? AND child_id = ?
+            """,
+            (earned_bonus_min, today, child_id),
+        )
+        remaining_daily_sec = earned_bonus_min * 60
+
     granted_sec = 0
     session_expires_at: str | None = usage.get("session_expires_at")
     if grant_session and remaining_daily_sec > 0:
-        if profile["unlock_mode"] == "daily":
+        if earned_bonus_min > 0:
+            granted_sec = earned_bonus_min * 60
+        elif profile["unlock_mode"] == "daily":
             granted_sec = remaining_daily_sec
         else:
             granted_sec = min(remaining_daily_sec, int(profile["session_duration_min"]) * 60)
@@ -341,11 +521,15 @@ async def record_quiz_completion(
         "child_name": profile["name"],
         "correct_count": correct_count,
         "total_count": len(results),
+        "primary_correct": score["primary_correct"],
+        "makeup_correct": score["makeup_correct"],
+        "wrong_count": score["wrong_count"],
         "stars_earned": stars_earned,
         "total_stars": new_stars,
         "streak": new_streak,
         "granted_minutes": granted_sec // 60,
         "granted_seconds": granted_sec,
+        "earned_bonus_minutes": earned_bonus_min,
         "remaining_daily_minutes": remaining_daily_sec // 60,
         "out_of_quota": remaining_daily_sec <= 0,
         "session_expires_at": session_expires_at,

@@ -11,9 +11,12 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 class ApiHttpException(val code: Int, body: String) : IllegalStateException("HTTP $code: $body")
+class PinLockedException(val retryAfterSec: Int, message: String) : IllegalStateException(message)
 
 class KidTvApi(
     private val baseUrlProvider: () -> String,
@@ -33,6 +36,24 @@ class KidTvApi(
             .header("X-TV-Token", tokenProvider())
     }
 
+    suspend fun pairWithCode(serverUrl: String, code: String): JSONObject = withContext(Dispatchers.IO) {
+        val cleanUrl = serverUrl.trim().trimEnd('/')
+        val cleanCode = code.filter(Char::isDigit)
+        val obj = JSONObject().put("code", cleanCode)
+        val req = Request.Builder()
+            .url("$cleanUrl/api/tv/pair")
+            .post(obj.toString().toRequestBody(jsonMedia))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val detail = runCatching { JSONObject(body).optString("detail") }.getOrDefault("")
+                throw IllegalStateException(detail.ifBlank { "Mã ghép nối không hợp lệ (${resp.code})" })
+            }
+            JSONObject(body)
+        }
+    }
+
     suspend fun fetchBootstrapRaw(): String = withContext(Dispatchers.IO) {
         val req = reqBuilder("/api/tv/bootstrap").get().build()
         client.newCall(req).execute().use { resp ->
@@ -49,8 +70,16 @@ class KidTvApi(
             .post(obj.toString().toRequestBody(jsonMedia))
             .build()
         client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 429) {
+                val retryAfter = resp.header("Retry-After")?.toIntOrNull()?.coerceAtLeast(1) ?: 60
+                val detail = runCatching { JSONObject(body).optString("detail") }
+                    .getOrDefault("")
+                    .ifBlank { "Nhập sai quá nhiều lần. Vui lòng thử lại sau ${retryAfter}s." }
+                throw PinLockedException(retryAfter, detail)
+            }
             if (!resp.isSuccessful) return@withContext false
-            JSONObject(resp.body?.string().orEmpty()).optBoolean("ok", false)
+            JSONObject(body).optBoolean("ok", false)
         }
     }
 
@@ -96,9 +125,13 @@ class KidTvApi(
     suspend fun startQuiz(
         childId: String,
         count: Int,
-        excludeIds: List<String> = emptyList()
+        excludeIds: List<String> = emptyList(),
+        subjectId: String? = null
     ): List<QuizQuestion> = withContext(Dispatchers.IO) {
         val obj = JSONObject().put("child_id", childId).put("count", count)
+        if (!subjectId.isNullOrBlank()) {
+            obj.put("subject_id", subjectId)
+        }
         if (excludeIds.isNotEmpty()) {
             val exArr = JSONArray()
             excludeIds.forEach { if (it.isNotBlank()) exArr.put(it) }
@@ -115,7 +148,14 @@ class KidTvApi(
         }
     }
 
-    suspend fun completeQuiz(childId: String, results: List<QuizResultItem>): JSONObject =
+    suspend fun completeQuiz(
+        childId: String,
+        results: List<QuizResultItem>,
+        earnBonus: Boolean = false,
+        grantSession: Boolean = true,
+        baseGoal: Int? = null,
+        submissionId: String? = null
+    ): JSONObject =
         withContext(Dispatchers.IO) {
             val arr = JSONArray()
             results.forEach {
@@ -125,12 +165,20 @@ class KidTvApi(
                         .put("subject_id", it.subjectId)
                         .put("topic", it.topic)
                         .put("is_correct", it.isCorrect)
+                        .put("is_makeup", it.isMakeup)
                 )
             }
             val obj = JSONObject()
                 .put("child_id", childId)
                 .put("results", arr)
-                .put("grant_session", true)
+                .put("grant_session", grantSession)
+                .put("earn_bonus", earnBonus)
+            if (baseGoal != null && baseGoal > 0) {
+                obj.put("base_goal", baseGoal)
+            }
+            if (!submissionId.isNullOrBlank()) {
+                obj.put("submission_id", submissionId)
+            }
             val req = reqBuilder("/api/tv/quiz/complete")
                 .post(obj.toString().toRequestBody(jsonMedia))
                 .build()
@@ -140,6 +188,127 @@ class KidTvApi(
                 JSONObject(body)
             }
         }
+
+    suspend fun fetchRewards(childId: String): Pair<List<RewardItem>, List<RewardRedemption>> =
+        withContext(Dispatchers.IO) {
+            val req = reqBuilder("/api/tv/rewards?child_id=$childId").get().build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw ApiHttpException(resp.code, body)
+                val obj = JSONObject(body)
+                val items = JsonParsers.parseRewardList(obj.optJSONArray("items") ?: JSONArray())
+                val reds = JsonParsers.parseRedemptionList(obj.optJSONArray("redemptions") ?: JSONArray())
+                items to reds
+            }
+        }
+
+    suspend fun redeemReward(childId: String, rewardId: String): JSONObject =
+        withContext(Dispatchers.IO) {
+            val obj = JSONObject()
+                .put("child_id", childId)
+                .put("reward_id", rewardId)
+            val req = reqBuilder("/api/tv/rewards/redeem")
+                .post(obj.toString().toRequestBody(jsonMedia))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val detail = runCatching { JSONObject(body).optString("detail") }.getOrDefault("")
+                    throw IllegalStateException(detail.ifBlank { "HTTP ${resp.code}" })
+                }
+                JSONObject(body)
+            }
+        }
+
+    suspend fun redeemStars(childId: String): JSONObject =
+        withContext(Dispatchers.IO) {
+            val obj = JSONObject().put("child_id", childId)
+            val req = reqBuilder("/api/tv/redeem-stars")
+                .post(obj.toString().toRequestBody(jsonMedia))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val detail = runCatching { JSONObject(body).optString("detail") }.getOrDefault("")
+                    throw IllegalStateException(detail.ifBlank { "HTTP ${resp.code}" })
+                }
+                JSONObject(body)
+            }
+        }
+
+    suspend fun fetchAppVersion(): AppUpdateInfo = withContext(Dispatchers.IO) {
+        val req = reqBuilder("/api/tv/app-version").get().build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw ApiHttpException(resp.code, body)
+            JsonParsers.parseAppVersion(body)
+        }
+    }
+
+    suspend fun downloadApk(
+        downloadUrl: String,
+        destFile: File,
+        expectedSha256: String = "",
+        onProgress: (Int) -> Unit = {}
+    ): File = withContext(Dispatchers.IO) {
+        destFile.parentFile?.mkdirs()
+        val tempFile = File(destFile.parentFile, "${destFile.name}.part")
+        val fullUrl = if (downloadUrl.startsWith("http://") || downloadUrl.startsWith("https://")) {
+            downloadUrl
+        } else {
+            "${baseUrlProvider().trimEnd('/')}/${downloadUrl.trimStart('/')}"
+        }
+        val req = Request.Builder()
+            .url(fullUrl)
+            .header("X-TV-Token", tokenProvider())
+            .get()
+            .build()
+        client.newBuilder()
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build()
+            .newCall(req)
+            .execute()
+            .use { resp ->
+                if (!resp.isSuccessful) throw ApiHttpException(resp.code, "Không tải được APK")
+                val body = resp.body ?: throw IllegalStateException("Phản hồi APK rỗng")
+                val total = body.contentLength()
+                val digest = MessageDigest.getInstance("SHA-256")
+                var downloaded = 0L
+                var lastPct = -1
+                body.byteStream().use { input ->
+                    tempFile.outputStream().use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            downloaded += read
+                            if (total > 0) {
+                                val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                                if (pct != lastPct) {
+                                    lastPct = pct
+                                    onProgress(pct)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (expectedSha256.isNotBlank()) {
+                    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actual.equals(expectedSha256.trim(), ignoreCase = true)) {
+                        tempFile.delete()
+                        throw IllegalStateException("File APK tải về bị lỗi (sai mã SHA-256).")
+                    }
+                }
+                if (destFile.exists()) destFile.delete()
+                if (!tempFile.renameTo(destFile)) {
+                    tempFile.copyTo(destFile, overwrite = true)
+                    tempFile.delete()
+                }
+                destFile
+            }
+    }
 
     suspend fun requestOvertime(childId: String, requestedMinutes: Int, reason: String): JSONObject =
         withContext(Dispatchers.IO) {
@@ -174,7 +343,12 @@ class KidTvApi(
         activeAppLabel: String?,
         sessionRemainingSec: Int,
         adultMode: Boolean,
-        apkVersion: String
+        apkVersion: String,
+        accessibilityEnabled: Boolean? = null,
+        overlayEnabled: Boolean? = null,
+        usageStatsEnabled: Boolean? = null,
+        appDeltaSec: Int = 0,
+        deviceType: String? = null
     ) = withContext(Dispatchers.IO) {
         val obj = JSONObject()
             .put("mode", mode)
@@ -184,6 +358,11 @@ class KidTvApi(
             .put("session_remaining_sec", sessionRemainingSec.coerceAtLeast(0))
             .put("adult_mode", adultMode)
             .put("apk_version", apkVersion)
+        if (appDeltaSec > 0) obj.put("app_delta_sec", appDeltaSec.coerceAtMost(300))
+        if (!deviceType.isNullOrBlank()) obj.put("device_type", deviceType)
+        accessibilityEnabled?.let { obj.put("accessibility_enabled", it) }
+        overlayEnabled?.let { obj.put("overlay_enabled", it) }
+        usageStatsEnabled?.let { obj.put("usage_stats_enabled", it) }
         val req = reqBuilder("/api/tv/heartbeat")
             .post(obj.toString().toRequestBody(jsonMedia))
             .build()

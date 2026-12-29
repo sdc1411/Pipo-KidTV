@@ -11,8 +11,10 @@ import type {
   ChildProfile,
   ExamPackSummary,
   LiveState,
+  ManagedDevice,
   MessageTemplate,
   OvertimeRequest,
+  RewardsOverview,
   Subject,
   SystemSettings,
   TabKey,
@@ -46,8 +48,11 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState<TabKey>("live");
 
   const [live, setLive] = useState<LiveState>(EMPTY_LIVE);
+  const [devices, setDevices] = useState<ManagedDevice[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [profiles, setProfiles] = useState<ChildProfile[]>([]);
   const [pendingRequests, setPendingRequests] = useState<OvertimeRequest[]>([]);
+  const [rewardsOverview, setRewardsOverview] = useState<RewardsOverview | null>(null);
   const [messages, setMessages] = useState<TvMessage[]>([]);
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -55,6 +60,8 @@ function AppContent() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [examPacks, setExamPacks] = useState<ExamPackSummary[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
+  const [analyticsDays, setAnalyticsDays] = useState(7);
+  const [analyticsChildId, setAnalyticsChildId] = useState("");
   const [settings, setSettings] = useState<SystemSettings | null>(null);
   const [aiConnections, setAiConnections] = useState<AiConnection[]>([]);
   const [aiCatalog, setAiCatalog] = useState<Record<AiProvider, AiProviderCatalogItem>>(
@@ -62,9 +69,15 @@ function AppContent() {
   );
 
   const authenticatedRef = useRef(false);
+  const analyticsDaysRef = useRef(analyticsDays);
+  const analyticsChildRef = useRef(analyticsChildId);
   useEffect(() => {
     authenticatedRef.current = authenticated;
   }, [authenticated]);
+  useEffect(() => {
+    analyticsDaysRef.current = analyticsDays;
+    analyticsChildRef.current = analyticsChildId;
+  }, [analyticsDays, analyticsChildId]);
 
   const handleSessionEnded = useCallback(() => {
     // Several requests fail together when a session ends: react to the first one only.
@@ -82,21 +95,34 @@ function AppContent() {
   const loadAll = useCallback(async () => {
     setRefreshKey((k) => k + 1);
     try {
-      const [lv, pr, ot, ms, tp, sb, ep, an, st, aiRes] = await Promise.all([
+      const [lv, dv, pr, ot, rw, ms, tp, sb, ep, an, st, aiRes] = await Promise.all([
         api.getLive(),
+        api.listDevices().catch(() => ({ devices: [] as ManagedDevice[] })),
         api.listProfiles(),
         api.listOvertime("pending"),
+        api.getRewardsOverview().catch(() => null),
         api.listMessages(),
         api.listTemplates(),
         api.listSubjects(),
         api.listExamPacks(),
-        api.getAnalytics(7),
+        api.getAnalytics(analyticsDaysRef.current, analyticsChildRef.current || undefined),
         api.getSystemSettings(),
         api.listAiConnections(),
       ]);
       setLive(lv);
+      const nextDevices =
+        Array.isArray(dv.devices) && dv.devices.length > 0
+          ? dv.devices
+          : Array.isArray(lv.devices)
+            ? lv.devices
+            : [];
+      setDevices(nextDevices);
+      setSelectedDeviceId((prev) =>
+        nextDevices.some((d) => d.id === prev) ? prev : (nextDevices[0]?.id ?? ""),
+      );
       setProfiles(pr.profiles);
       setPendingRequests(ot.requests);
+      if (rw) setRewardsOverview(rw);
       setMessages(ms.messages);
       setTemplates(tp.templates);
       setSubjects(sb.subjects);
@@ -110,6 +136,89 @@ function AppContent() {
       showAlert(err instanceof Error ? err.message : "Không tải được dữ liệu", { type: "error" });
     }
   }, [showAlert]);
+
+  const reloadMessages = useCallback(async () => {
+    try {
+      const ms = await api.listMessages();
+      setMessages(ms.messages);
+    } catch {
+      // ignore transient WS reload failures
+    }
+  }, []);
+
+  const reloadOvertimeAndProfiles = useCallback(async () => {
+    try {
+      const [ot, pr] = await Promise.all([api.listOvertime("pending"), api.listProfiles()]);
+      setPendingRequests(ot.requests);
+      setProfiles(pr.profiles);
+    } catch {
+      // ignore transient WS reload failures
+    }
+  }, []);
+
+  const reloadProfilesAndAnalytics = useCallback(async () => {
+    try {
+      const [pr, an, rw] = await Promise.all([
+        api.listProfiles(),
+        api.getAnalytics(analyticsDaysRef.current, analyticsChildRef.current || undefined),
+        api.getRewardsOverview().catch(() => null),
+      ]);
+      setProfiles(pr.profiles);
+      setAnalytics(an);
+      if (rw) setRewardsOverview(rw);
+    } catch {
+      // ignore transient WS reload failures
+    }
+  }, []);
+
+  const reloadRewards = useCallback(async () => {
+    try {
+      const [rw, pr] = await Promise.all([
+        api.getRewardsOverview().catch(() => null),
+        api.listProfiles(),
+      ]);
+      if (rw) setRewardsOverview(rw);
+      setProfiles(pr.profiles);
+    } catch {
+      // ignore transient WS reload failures
+    }
+  }, []);
+
+  const reloadSubjectsAndBank = useCallback(async () => {
+    setRefreshKey((k) => k + 1);
+    try {
+      const [sb, ep] = await Promise.all([api.listSubjects(), api.listExamPacks()]);
+      setSubjects(sb.subjects);
+      setExamPacks(ep.exam_packs);
+    } catch {
+      // ignore transient WS reload failures
+    }
+  }, []);
+
+  const reloadSystem = useCallback(async () => {
+    try {
+      const [st, aiRes] = await Promise.all([api.getSystemSettings(), api.listAiConnections()]);
+      setSettings(st);
+      setAiConnections(aiRes.connections);
+      setAiCatalog(aiRes.catalog);
+    } catch {
+      // ignore transient WS reload failures
+    }
+  }, []);
+
+  const handleAnalyticsFilterChange = useCallback(
+    async (nextDays: number, nextChildId: string) => {
+      setAnalyticsDays(nextDays);
+      setAnalyticsChildId(nextChildId);
+      try {
+        const an = await api.getAnalytics(nextDays, nextChildId || undefined);
+        setAnalytics(an);
+      } catch (err) {
+        showAlert(err instanceof Error ? err.message : "Không tải được báo cáo", { type: "error" });
+      }
+    },
+    [showAlert],
+  );
 
   useEffect(() => {
     void api
@@ -131,24 +240,60 @@ function AppContent() {
     const cleanup = connectParentWs(
       (ev) => {
         if (ev.event === "live_update") {
-          setLive((prev) => ({ ...prev, ...(ev.payload as Partial<LiveState>) }));
+          const payload = ev.payload as Partial<LiveState>;
+          setLive((prev) => ({ ...prev, ...payload }));
+          if (Array.isArray(payload.devices)) {
+            const wsDevices = payload.devices as Array<Partial<ManagedDevice> & { device_id?: string; id?: string }>;
+            setDevices((prev) => {
+              if (prev.length === 0) return prev;
+              return prev.map((d) => {
+                const match = wsDevices.find((w) => (w.id ?? w.device_id) === d.id);
+                return match ? { ...d, ...match, id: d.id } : d;
+              });
+            });
+          }
         } else if (ev.event === "overtime_created") {
           const name = String(ev.payload.child_name ?? "Bé");
           const mins = String(ev.payload.requested_minutes ?? "");
           showAlert(`${name} vừa xin thêm +${mins} phút!`, { type: "warning", durationMs: 5000 });
-          void loadAll();
+          void reloadOvertimeAndProfiles();
+        } else if (ev.event === "overtime_decided") {
+          void reloadOvertimeAndProfiles();
         } else if (ev.event === "message_acked") {
           showAlert(`${String(ev.payload.acked_by ?? "Bé")} đã bấm OK xác nhận đọc tin!`, {
             type: "success",
           });
-          void loadAll();
-        } else if (
-          ev.event === "overtime_decided" ||
-          ev.event === "tv_unlocked" ||
-          ev.event === "config_updated" ||
-          ev.event === "tv_message"
-        ) {
-          void loadAll();
+          void reloadMessages();
+        } else if (ev.event === "tv_message") {
+          void reloadMessages();
+        } else if (ev.event === "reward_redeemed") {
+          const childName = String(ev.payload.child_name ?? "Bé");
+          const title = String(ev.payload.reward_title ?? "quà");
+          const rtype = String(ev.payload.reward_type ?? "physical");
+          showAlert(
+            rtype === "tv_minutes"
+              ? `${childName} vừa đổi sao lấy ${title}!`
+              : `${childName} vừa xin đổi quà: ${title}!`,
+            { type: "warning", durationMs: 5000 },
+          );
+          void reloadRewards();
+        } else if (ev.event === "reward_decided") {
+          void reloadRewards();
+        } else if (ev.event === "tv_unlocked") {
+          void reloadProfilesAndAnalytics();
+        } else if (ev.event === "config_updated") {
+          const scope = String(ev.payload.scope ?? "");
+          if (scope === "profiles" || scope === "apps" || scope === "usage") {
+            void reloadProfilesAndAnalytics();
+          } else if (scope === "rewards") {
+            void reloadRewards();
+          } else if (scope === "subjects") {
+            void reloadSubjectsAndBank();
+          } else if (scope === "system") {
+            void reloadSystem();
+          } else {
+            void loadAll();
+          }
         }
       },
       () => {
@@ -166,7 +311,18 @@ function AppContent() {
       },
     );
     return cleanup;
-  }, [authenticated, loadAll, showAlert, handleSessionEnded]);
+  }, [
+    authenticated,
+    loadAll,
+    reloadMessages,
+    reloadOvertimeAndProfiles,
+    reloadProfilesAndAnalytics,
+    reloadRewards,
+    reloadSubjectsAndBank,
+    reloadSystem,
+    showAlert,
+    handleSessionEnded,
+  ]);
 
   if (!authChecked) {
     return (
@@ -182,8 +338,11 @@ function AppContent() {
     return <LoginScreen onLoggedIn={() => setAuthenticated(true)} />;
   }
 
+  const pendingRewardCount = (rewardsOverview?.redemptions ?? []).filter(
+    (r) => r.status === "pending",
+  ).length;
   const navItems: Array<{ key: TabKey; label: string; icon: typeof Tv; badge?: number }> = [
-    { key: "live", label: "Live", icon: Tv, badge: pendingRequests.length },
+    { key: "live", label: "Live", icon: Tv, badge: pendingRequests.length + pendingRewardCount },
     { key: "msg", label: "Nhắn TV", icon: MessageSquare },
     { key: "profile", label: "Hồ sơ", icon: Users },
     { key: "bank", label: "Bài tập", icon: BookOpen },
@@ -210,9 +369,17 @@ function AppContent() {
             <div className="brand-sub">{subtitleMap[activeTab]}</div>
           </div>
         </div>
-        <span className={`box-pill ${live.online ? "" : "offline"}`}>
+        <span
+          className={`box-pill ${
+            (devices.length > 0 ? devices.some((d) => d.online) : live.online) ? "" : "offline"
+          }`}
+        >
           <span className="box-dot" aria-hidden="true" />
-          {live.online ? "Box 650" : "Chờ TV"}
+          {devices.length > 1
+            ? `${devices.filter((d) => d.online).length}/${devices.length} thiết bị`
+            : live.online
+              ? (devices[0]?.name || "Box 650")
+              : "Chờ TV"}
         </span>
       </header>
 
@@ -220,8 +387,12 @@ function AppContent() {
         {activeTab === "live" ? (
           <LiveTab
             live={live}
+            devices={devices}
+            selectedDeviceId={selectedDeviceId}
+            onSelectDevice={setSelectedDeviceId}
             profiles={profiles}
             pendingRequests={pendingRequests}
+            rewardsOverview={rewardsOverview}
             onRefresh={() => void loadAll()}
             onOpenProfiles={() => setActiveTab("profile")}
           />
@@ -230,6 +401,7 @@ function AppContent() {
           <MessagesTab
             messages={messages}
             templates={templates}
+            devices={devices}
             onRefresh={() => void loadAll()}
           />
         ) : null}
@@ -254,7 +426,12 @@ function AppContent() {
         ) : null}
         {activeTab === "sys" ? (
           <SystemTab
+            live={live}
+            devices={devices}
             analytics={analytics}
+            analyticsDays={analyticsDays}
+            analyticsChildId={analyticsChildId}
+            onAnalyticsFilterChange={(days, childId) => void handleAnalyticsFilterChange(days, childId)}
             settings={settings}
             aiConnections={aiConnections}
             aiCatalog={aiCatalog}

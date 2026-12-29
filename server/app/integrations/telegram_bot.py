@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shlex
 from typing import Any
 
 import httpx
@@ -80,7 +81,7 @@ class TelegramBotWorker:
                     f"https://api.telegram.org/bot{token}/sendMessage",
                     json={
                         "chat_id": cid,
-                        "text": "✅ Kết nối Pipo KidTV Bot thành công! Bạn có thể dùng /status, /msg, /popup, /lock, /adult, /standby, /approve.",
+                        "text": "✅ Kết nối Pipo KidTV Bot thành công! Bạn có thể dùng /status, /msg, /popup, /lock, /adult, /standby, /approve, /trao, /huyqua.",
                     },
                 )
                 if resp.status_code == 200:
@@ -91,9 +92,11 @@ class TelegramBotWorker:
         req_min = int(req["requested_minutes"])
         req_id = req["id"]
         custom_alt = 5 if req_min > 5 else 10
+        dev_line = f"• Thiết bị: {req['device_name']}\n" if req.get("device_name") else ""
         text = (
             f"🙏 YÊU CẦU XIN THÊM GIỜ\n"
             f"• Bé: {req.get('child_name', req['child_id'])}\n"
+            f"{dev_line}"
             f"• Xin thêm: +{req_min} phút\n"
             f"• Lý do: {req.get('reason') or '(không ghi)'}\n"
             f"• Mã: {req_id}\n"
@@ -105,6 +108,31 @@ class TelegramBotWorker:
                     {"text": f"✅ Duyệt +{req_min}p", "callback_data": f"ot:approve:{req_id}:{req_min}"},
                     {"text": f"✅ +{custom_alt}p", "callback_data": f"ot:approve:{req_id}:{custom_alt}"},
                     {"text": "❌ Từ chối", "callback_data": f"ot:deny:{req_id}:0"},
+                ]
+            ]
+        }
+        await self.send_message(text, reply_markup=markup)
+
+    async def notify_reward_redemption(self, rd: dict[str, Any]) -> None:
+        rd_id = rd["id"]
+        icon = rd.get("reward_icon") or "🎁"
+        title = rd.get("reward_title") or "Quà tặng"
+        cost = int(rd.get("star_cost") or 0)
+        rem = rd.get("remaining_stars")
+        rem_line = f" (còn {rem} ⭐)" if rem is not None else ""
+        text = (
+            f"🎁 YÊU CẦU ĐỔI QUÀ CHỜ TRAO\n"
+            f"• Bé: {rd.get('child_name', rd.get('child_id', ''))}\n"
+            f"• Quà: {icon} {title}\n"
+            f"• Số sao trừ: -{cost} ⭐{rem_line}\n"
+            f"• Mã: {rd_id}\n"
+            f"💡 Lệnh nhanh: /trao {rd_id} hoặc /huyqua {rd_id}"
+        )
+        markup = {
+            "inline_keyboard": [
+                [
+                    {"text": "✅ Đã trao quà", "callback_data": f"rw:fulfill:{rd_id}"},
+                    {"text": "↩️ Hủy & hoàn sao", "callback_data": f"rw:reject:{rd_id}"},
                 ]
             ]
         }
@@ -143,7 +171,16 @@ class TelegramBotWorker:
         client: httpx.AsyncClient,
         token: str,
     ) -> None:
-        from app.services import decide_overtime_request, send_tv_message
+        from app.services import (
+            build_daily_report_text,
+            decide_overtime_request,
+            decide_reward_redemption,
+            grant_bonus_minutes,
+            send_adult_mode_command,
+            send_lock_command,
+            send_standby_command,
+            send_tv_message,
+        )
 
         if "callback_query" in upd:
             cb = upd["callback_query"]
@@ -175,6 +212,29 @@ class TelegramBotWorker:
                         json={"callback_query_id": cb["id"], "text": answer_txt},
                     )
                     await self.send_message(f"📺 {answer_txt}")
+            elif data.startswith("rw:"):
+                parts = data.split(":")
+                if len(parts) == 3 and parts[1] in ("fulfill", "reject"):
+                    action, rd_id = parts[1], parts[2]
+                    try:
+                        res = await decide_reward_redemption(
+                            self.app_state,
+                            rd_id,
+                            action,
+                            decided_by="telegram",
+                        )
+                        answer_txt = (
+                            f"Đã trao {res['reward_icon']} {res['reward_title']} cho {res['child_name']}"
+                            if res["status"] == "fulfilled"
+                            else f"Đã hủy & hoàn {res['refunded_stars']} ⭐ cho {res['child_name']}"
+                        )
+                    except Exception as exc:
+                        answer_txt = f"Lỗi: {exc}"
+                    await client.post(
+                        f"https://api.telegram.org/bot{token}/answerCallbackQuery",
+                        json={"callback_query_id": cb["id"], "text": answer_txt},
+                    )
+                    await self.send_message(f"🎁 {answer_txt}")
             return
 
         msg = upd.get("message")
@@ -192,18 +252,50 @@ class TelegramBotWorker:
         arg = rest[0].strip() if rest else ""
         cmd = cmd.split("@")[0].lower()
 
-        if cmd == "/status":
-            s = self.app_state.hub.tv_live_state
-            reply = (
-                f"📺 Trạng thái TV FPT Play 650\n"
-                f"• Kết nối: {'Online' if s['online'] else 'Offline'}\n"
-                f"• Chế độ: {s['mode']}\n"
-                f"• Bé: {s.get('active_child_name') or '—'}\n"
-                f"• Ứng dụng: {s.get('active_app_label') or '—'}\n"
-                f"• Còn lại: {int(s.get('session_remaining_sec', 0)) // 60} phút"
+        if cmd in ("/help", "/huongdan"):
+            await self.send_message(
+                "📺 Lệnh Pipo KidTV qua Telegram:\n"
+                "• /status (hoặc /trangthai) — xem trạng thái TV\n"
+                "• /report (hoặc /baocao) — xem báo cáo tổng kết hôm nay\n"
+                "• /duyet <mã> [phút] — duyệt xin thêm giờ\n"
+                "• /tuchoi <mã> — từ chối xin thêm giờ\n"
+                "• /trao <mã_quà> — xác nhận đã trao quà cho bé\n"
+                "• /huyqua <mã_quà> — hủy đổi quà & hoàn sao\n"
+                "• /msg (hoặc /nhan) <nội dung> — gửi banner + TTS\n"
+                "• /popup <nội dung> — gửi popup bắt bé bấm OK\n"
+                "• /add (hoặc /them) \"Tên bé\" <phút> — cộng phút thưởng\n"
+                "• /lock (hoặc /khoa) — khóa TV ngay\n"
+                "• /adult (hoặc /nguoilon) — chế độ người lớn (120p)\n"
+                "• /standby — tắt TV qua HDMI-CEC"
             )
+        elif cmd in ("/report", "/baocao"):
+            report_text = await build_daily_report_text(self.app_state.db)
+            await self.send_message(report_text)
+        elif cmd in ("/status", "/trangthai"):
+            devs = self.app_state.hub.list_device_states()
+            if len(devs) > 1:
+                lines = ["📺 Trạng thái các thiết bị Pipo KidTV"]
+                for d in devs:
+                    icon = "📱" if d.get("device_type") in ("phone", "tablet") else "📺"
+                    status_lbl = "Online" if d.get("online") else "Offline"
+                    lines.append(
+                        f"• {icon} {d.get('device_name')}: {status_lbl} ({d.get('mode')}) · "
+                        f"Bé: {d.get('active_child_name') or '—'} · "
+                        f"Còn: {int(d.get('session_remaining_sec', 0)) // 60}p"
+                    )
+                reply = "\n".join(lines)
+            else:
+                s = self.app_state.hub.tv_live_state
+                reply = (
+                    f"📺 Trạng thái TV FPT Play 650\n"
+                    f"• Kết nối: {'Online' if s['online'] else 'Offline'}\n"
+                    f"• Chế độ: {s['mode']}\n"
+                    f"• Bé: {s.get('active_child_name') or '—'}\n"
+                    f"• Ứng dụng: {s.get('active_app_label') or '—'}\n"
+                    f"• Còn lại: {int(s.get('session_remaining_sec', 0)) // 60} phút"
+                )
             await self.send_message(reply)
-        elif cmd == "/msg" and arg:
+        elif cmd in ("/msg", "/nhan") and arg:
             await send_tv_message(
                 self.app_state,
                 text=arg,
@@ -223,26 +315,109 @@ class TelegramBotWorker:
                 sender="Bố Mẹ (Telegram)",
             )
             await self.send_message(f"📢 Đã gửi popup bắt OK lên TV: {arg}")
-        elif cmd == "/lock":
-            await self.app_state.hub.broadcast_to_tv("control_command", {"command": "lock"})
+        elif cmd in ("/lock", "/khoa"):
+            await send_lock_command(self.app_state)
             await self.send_message("🔒 Đã gửi lệnh khóa TV!")
-        elif cmd == "/adult":
-            await self.app_state.hub.broadcast_to_tv(
-                "control_command", {"command": "adult_mode", "enabled": True, "duration_min": 120}
-            )
+        elif cmd in ("/adult", "/nguoilon"):
+            await send_adult_mode_command(self.app_state, True, 120)
             await self.send_message("👨‍👩‍👧 Đã bật Chế độ Người lớn (120 phút)!")
         elif cmd == "/standby":
-            await self.app_state.hub.broadcast_to_tv("control_command", {"command": "standby"})
+            await send_standby_command(self.app_state)
             await self.send_message("⏻ Đã gửi lệnh Standby (HDMI-CEC)!")
-        elif cmd == "/approve":
+        elif cmd in ("/approve", "/duyet"):
             parts = arg.split()
-            if len(parts) == 2 and parts[1].isdigit():
+            if len(parts) == 1 and parts[0].startswith("rd_"):
+                rd_id = parts[0]
+                try:
+                    res = await decide_reward_redemption(
+                        self.app_state, rd_id, "fulfill", decided_by="telegram"
+                    )
+                    await self.send_message(
+                        f"✅ Đã trao {res['reward_icon']} {res['reward_title']} cho {res['child_name']}!"
+                    )
+                except Exception as exc:
+                    await self.send_message(f"❌ Không duyệt được: {exc}")
+            elif len(parts) == 1 or (len(parts) == 2 and parts[1].isdigit()):
+                req_id = parts[0]
+                mins = int(parts[1]) if len(parts) == 2 else None
                 try:
                     res = await decide_overtime_request(
-                        self.app_state, parts[0], "approve", int(parts[1]), decided_by="telegram"
+                        self.app_state, req_id, "approve", mins, decided_by="telegram"
                     )
                     await self.send_message(f"✅ Đã duyệt +{res['approved_minutes']} phút cho {res.get('child_name', '')}!")
                 except Exception as exc:
                     await self.send_message(f"❌ Không duyệt được: {exc}")
             else:
-                await self.send_message("Cú pháp: /approve <mã_yêu_cầu> <số_phút>")
+                await self.send_message("Cú pháp: /duyet <mã_yêu_cầu> [số_phút]")
+        elif cmd in ("/deny", "/tuchoi") and arg:
+            req_id = arg.split()[0]
+            if req_id.startswith("rd_"):
+                try:
+                    res = await decide_reward_redemption(
+                        self.app_state, req_id, "reject", decided_by="telegram"
+                    )
+                    await self.send_message(
+                        f"↩️ Đã hủy đổi {res['reward_title']} và hoàn {res['refunded_stars']} ⭐ cho {res['child_name']}."
+                    )
+                except Exception as exc:
+                    await self.send_message(f"❌ Lỗi: {exc}")
+            else:
+                try:
+                    res = await decide_overtime_request(
+                        self.app_state, req_id, "deny", None, decided_by="telegram"
+                    )
+                    await self.send_message(f"❌ Đã từ chối yêu cầu của {res.get('child_name', '')}.")
+                except Exception as exc:
+                    await self.send_message(f"❌ Lỗi: {exc}")
+        elif cmd in ("/trao", "/fulfill") and arg:
+            rd_id = arg.split()[0]
+            try:
+                res = await decide_reward_redemption(
+                    self.app_state, rd_id, "fulfill", decided_by="telegram"
+                )
+                await self.send_message(
+                    f"✅ Đã trao {res['reward_icon']} {res['reward_title']} cho {res['child_name']}!"
+                )
+            except Exception as exc:
+                await self.send_message(f"❌ Không xác nhận được: {exc}")
+        elif cmd in ("/huyqua", "/refund") and arg:
+            rd_id = arg.split()[0]
+            try:
+                res = await decide_reward_redemption(
+                    self.app_state, rd_id, "reject", decided_by="telegram"
+                )
+                await self.send_message(
+                    f"↩️ Đã hủy đổi {res['reward_title']} và hoàn {res['refunded_stars']} ⭐ cho {res['child_name']}."
+                )
+            except Exception as exc:
+                await self.send_message(f"❌ Lỗi: {exc}")
+        elif cmd in ("/add", "/them") and arg:
+            try:
+                toks = shlex.split(arg)
+            except ValueError:
+                toks = arg.split()
+            if len(toks) >= 2 and toks[-1].isdigit():
+                target = " ".join(toks[:-1]).strip().lower()
+                mins = int(toks[-1])
+                if not (1 <= mins <= 180):
+                    await self.send_message("Số phút cộng thêm phải từ 1 đến 180.")
+                    return
+                profiles = await self.app_state.db.fetch_all(
+                    "SELECT id, name FROM child_profiles WHERE archived = 0"
+                )
+                matched = next(
+                    (
+                        p
+                        for p in profiles
+                        if p["id"].lower() == target or p["name"].strip().lower() == target
+                    ),
+                    None,
+                )
+                if not matched:
+                    await self.send_message(f"Không tìm thấy hồ sơ bé '{' '.join(toks[:-1])}'.")
+                    return
+                await grant_bonus_minutes(self.app_state, matched["id"], mins)
+                await self.app_state.hub.broadcast_to_parents("config_updated", {"scope": "usage"})
+                await self.send_message(f"🎁 Đã cộng +{mins} phút cho {matched['name']}!")
+            else:
+                await self.send_message('Cú pháp: /them "Tên bé" <số_phút>')

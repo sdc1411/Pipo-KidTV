@@ -2,19 +2,21 @@ import { useState } from "react";
 import { Clock, MessageSquare, Plus, Send, Volume2 } from "lucide-react";
 import { api } from "../lib/api";
 import { useAlert } from "../contexts/AlertContext";
-import type { MessageTemplate, TvMessage } from "../types";
+import type { ManagedDevice, MessageTemplate, TvMessage } from "../types";
 import { Modal } from "./Modal";
 
 interface MessagesTabProps {
   messages: TvMessage[];
   templates: MessageTemplate[];
+  devices?: ManagedDevice[];
   onRefresh: () => void;
 }
 
-export function MessagesTab({ messages, templates, onRefresh }: MessagesTabProps) {
+export function MessagesTab({ messages, templates, devices = [], onRefresh }: MessagesTabProps) {
   const { showAlert } = useAlert();
   const [text, setText] = useState("");
   const [displayType, setDisplayType] = useState<"banner" | "popup">("banner");
+  const [targetDeviceId, setTargetDeviceId] = useState("");
   const [tts, setTts] = useState(true);
   const [durationSec, setDurationSec] = useState(20);
   const [sending, setSending] = useState(false);
@@ -41,9 +43,15 @@ export function MessagesTab({ messages, templates, onRefresh }: MessagesTabProps
         display_type: displayType,
         tts,
         duration_sec: displayType === "popup" ? 0 : durationSec,
+        ...(targetDeviceId ? { device_id: targetDeviceId } : {}),
       });
       setText("");
-      showAlert("Đã phát thông báo lên màn hình TV FPT Play 650!", { type: "success" });
+      const targetName = targetDeviceId
+        ? (devices.find((d) => d.id === targetDeviceId)?.name ?? "thiết bị đã chọn")
+        : devices.length > 1
+          ? "tất cả thiết bị"
+          : "TV FPT Play 650";
+      showAlert(`Đã phát thông báo lên ${targetName}!`, { type: "success" });
       onRefresh();
     } catch (err) {
       showAlert(err instanceof Error ? err.message : "Gửi tin thất bại", { type: "error" });
@@ -114,6 +122,33 @@ export function MessagesTab({ messages, templates, onRefresh }: MessagesTabProps
             Popup bắt OK
           </button>
         </div>
+
+        {devices.length > 1 ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            <span style={{ fontSize: "0.72rem", fontWeight: 700, color: "var(--text-muted)" }}>
+              Gửi tới
+            </span>
+            <div className="scroll-x">
+              <button
+                type="button"
+                className={`chip ${targetDeviceId === "" ? "chip-active" : ""}`}
+                onClick={() => setTargetDeviceId("")}
+              >
+                Tất cả thiết bị
+              </button>
+              {devices.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  className={`chip ${targetDeviceId === d.id ? "chip-active" : ""}`}
+                  onClick={() => setTargetDeviceId(d.id)}
+                >
+                  {d.device_type === "tv" ? "📺" : d.device_type === "tablet" ? "📲" : "📱"} {d.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         <div className="row-between" style={{ padding: "2px 0" }}>
           <div style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
@@ -247,9 +282,16 @@ export function MessagesTab({ messages, templates, onRefresh }: MessagesTabProps
                 style={{ flexDirection: "column", alignItems: "stretch", gap: 4 }}
               >
                 <div className="row-between">
-                  <span className={`badge ${m.display_type === "popup" ? "badge-pink" : "badge-blue"}`}>
-                    {m.display_type === "popup" ? "Popup OK" : `Banner ${m.duration_sec}s`}
-                  </span>
+                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center" }}>
+                    <span className={`badge ${m.display_type === "popup" ? "badge-pink" : "badge-blue"}`}>
+                      {m.display_type === "popup" ? "Popup OK" : `Banner ${m.duration_sec}s`}
+                    </span>
+                    {m.device_id ? (
+                      <span className="badge badge-muted">
+                        {devices.find((d) => d.id === m.device_id)?.name ?? m.device_id}
+                      </span>
+                    ) : null}
+                  </div>
                   <span style={{ fontSize: "0.7rem", color: "var(--text-muted)", fontWeight: 700 }}>
                     {m.created_at.slice(11, 16)}
                   </span>

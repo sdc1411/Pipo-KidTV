@@ -1,0 +1,3218 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PIPO KidTV — Mockup Cửa hàng đổi thưởng (TV &amp; PWA)</title>
+    <style>
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Regular.woff2") format("woff2");
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Medium.woff2") format("woff2");
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-SemiBold.woff2") format("woff2");
+        font-weight: 600;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Bold.woff2") format("woff2");
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-XBold.woff2") format("woff2");
+        font-weight: 800;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Black.woff2") format("woff2");
+        font-weight: 900;
+        font-style: normal;
+        font-display: swap;
+      }
+
+      :root {
+        --pipo-pink: #E41E66;
+        --primary-hover: #D81B60;
+        --pipo-pink-soft: rgba(228, 30, 102, 0.09);
+        --pipo-green: #48B158;
+        --pipo-green-soft: rgba(72, 177, 88, 0.14);
+        --pipo-orange: #F97316;
+        --pipo-orange-soft: rgba(249, 115, 22, 0.13);
+        --pipo-blue: #0284C7;
+        --pipo-blue-soft: rgba(2, 132, 199, 0.12);
+        --pipo-amber: #D97706;
+        --pipo-amber-soft: #FEF3C7;
+        --pipo-rose: #BE123C;
+        --pipo-rose-soft: #FFF1F2;
+        --background: #F8FAFC;
+        --surface: #FFFFFF;
+        --text-strong: #0F172A;
+        --text-main: #334155;
+        --text-muted: #64748B;
+        --border: #E2E8F0;
+        --divider: #F1F5F9;
+        --readonly-bg: #F1F5F9;
+        --shadow-std: 0 20px 50px rgba(15, 23, 42, 0.06);
+        --shadow-lg: 0 20px 60px rgba(15, 23, 42, 0.08);
+        --shadow-pink: 0 10px 24px rgba(228, 30, 102, 0.24);
+        --shadow-green: 0 10px 22px rgba(72, 177, 88, 0.22);
+        --tv-bg: linear-gradient(135deg, #FFFDF7 0%, #F0F9FF 52%, #FFF5F8 100%);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body,
+      button,
+      input,
+      select,
+      textarea {
+        font-family: "SVN-Gilroy", system-ui, -apple-system, sans-serif;
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background: #EEF2F7;
+        color: var(--text-main);
+        -webkit-font-smoothing: antialiased;
+        min-height: 100vh;
+      }
+
+      button {
+        cursor: pointer;
+        border: none;
+        background: none;
+        color: inherit;
+      }
+
+      .pink-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        background: var(--pipo-pink);
+        box-shadow: 0 4px 12px rgba(228, 30, 102, 0.35);
+        flex-shrink: 0;
+        display: inline-block;
+      }
+
+      .brand-title {
+        font-weight: 900;
+        letter-spacing: -0.02em;
+        color: var(--text-strong);
+      }
+
+      .brand-title span {
+        color: var(--pipo-pink);
+      }
+
+      /* ===== Mockup Top Toolbar ===== */
+      .studio-bar {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(14px);
+        border-bottom: 1px solid var(--border);
+        padding: 12px 20px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+      }
+
+      .studio-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .studio-brand .badge {
+        font-size: 0.7rem;
+        font-weight: 800;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--pipo-pink-soft);
+        color: var(--pipo-pink);
+      }
+
+      .studio-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .seg-group {
+        display: inline-flex;
+        background: var(--readonly-bg);
+        padding: 4px;
+        border-radius: 14px;
+        gap: 2px;
+      }
+
+      .seg-btn {
+        padding: 7px 13px;
+        border-radius: 10px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: var(--text-muted);
+        transition: all 0.16s ease;
+        white-space: nowrap;
+      }
+
+      .seg-btn:hover {
+        color: var(--text-strong);
+      }
+
+      .seg-btn.active {
+        background: var(--surface);
+        color: var(--pipo-pink);
+        box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+      }
+
+      .profile-switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: var(--surface);
+        border: 1.5px solid var(--border);
+        border-radius: 14px;
+        padding: 4px 6px;
+      }
+
+      .profile-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 10px;
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: var(--text-muted);
+        transition: all 0.15s ease;
+      }
+
+      .profile-chip.active {
+        background: var(--pipo-pink-soft);
+        color: var(--pipo-pink);
+      }
+
+      .dpad-hint {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--text-muted);
+        background: var(--background);
+        border: 1px dashed var(--border);
+        padding: 6px 10px;
+        border-radius: 10px;
+      }
+
+      .reset-btn {
+        font-size: 0.74rem;
+        font-weight: 700;
+        padding: 7px 11px;
+        border-radius: 12px;
+        background: var(--surface);
+        border: 1.5px solid var(--border);
+        color: var(--text-main);
+        transition: all 0.15s ease;
+      }
+      .reset-btn:hover {
+        border-color: var(--pipo-pink);
+        color: var(--pipo-pink);
+      }
+
+      /* ===== Workspace Stage ===== */
+      .stage {
+        padding: 20px;
+        max-width: 1580px;
+        margin: 0 auto;
+        display: grid;
+        gap: 22px;
+        align-items: start;
+      }
+
+      .stage.mode-split {
+        grid-template-columns: minmax(0, 1fr) 412px;
+      }
+
+      .stage.mode-tv {
+        grid-template-columns: minmax(0, 1180px);
+        justify-content: center;
+      }
+
+      .stage.mode-pwa {
+        grid-template-columns: 412px;
+        justify-content: center;
+      }
+
+      .stage.mode-tv .pwa-column {
+        display: none;
+      }
+      .stage.mode-pwa .tv-column {
+        display: none;
+      }
+
+      @media (max-width: 1180px) {
+        .stage.mode-split {
+          grid-template-columns: minmax(0, 1fr);
+          justify-items: center;
+        }
+        .tv-column {
+          width: 100%;
+          max-width: 1040px;
+        }
+      }
+
+      .pane-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+
+      .pane-label {
+        font-size: 0.84rem;
+        font-weight: 800;
+        color: var(--text-strong);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .pane-label small {
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+
+      .tv-subnav {
+        display: inline-flex;
+        background: rgba(255, 255, 255, 0.85);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 3px;
+        gap: 3px;
+      }
+
+      .tv-subnav button {
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: var(--text-muted);
+        padding: 5px 10px;
+        border-radius: 9px;
+        transition: all 0.15s ease;
+      }
+
+      .tv-subnav button.active {
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        box-shadow: 0 4px 10px rgba(228, 30, 102, 0.22);
+      }
+
+      /* ===== TV Bezel & 16:9 Canvas ===== */
+      .tv-bezel {
+        background: #111827;
+        padding: 12px;
+        border-radius: 26px;
+        box-shadow: 0 28px 70px rgba(15, 23, 42, 0.26);
+        position: relative;
+      }
+
+      .tv-bezel::after {
+        content: "";
+        display: block;
+        width: 96px;
+        height: 4px;
+        background: #334155;
+        border-radius: 999px;
+        margin: 8px auto 0;
+      }
+
+      .tv-viewport {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        border-radius: 16px;
+        overflow: hidden;
+        background: var(--tv-bg);
+        container-type: inline-size;
+      }
+
+      .tv-screen {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 2.4cqw 3.2cqw;
+        overflow: hidden;
+      }
+
+      .tv-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.2cqw;
+        flex-shrink: 0;
+      }
+
+      .tv-topbar-left,
+      .tv-topbar-right {
+        display: flex;
+        align-items: center;
+        gap: 1cqw;
+        min-width: 0;
+      }
+
+      .tv-brand-pill {
+        background: #FFFFFF;
+        border-radius: 999px;
+        padding: 0.7cqw 1.5cqw;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.7cqw;
+        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+        font-size: 1.45cqw;
+        font-weight: 900;
+        color: var(--text-strong);
+      }
+
+      .tv-brand-pill .pink-dot {
+        width: 1.1cqw;
+        height: 1.1cqw;
+      }
+
+      .tv-status-pill {
+        background: rgba(72, 177, 88, 0.14);
+        color: #166534;
+        border-radius: 999px;
+        padding: 0.55cqw 1.2cqw;
+        font-size: 1.15cqw;
+        font-weight: 800;
+        white-space: nowrap;
+      }
+
+      .tv-clock {
+        font-size: 2.2cqw;
+        font-weight: 900;
+        color: var(--text-strong);
+        letter-spacing: -0.02em;
+      }
+
+      .tv-pill-btn {
+        background: #FFFFFF;
+        border: 2px solid var(--border);
+        border-radius: 999px;
+        padding: 0.65cqw 1.45cqw;
+        font-size: 1.22cqw;
+        font-weight: 800;
+        color: var(--text-strong);
+        display: inline-flex;
+        align-items: center;
+        gap: 0.55cqw;
+        box-shadow: 0 6px 16px rgba(15, 23, 42, 0.05);
+        transition: all 0.15s ease;
+        white-space: nowrap;
+      }
+
+      .tv-pill-btn:hover,
+      .tv-pill-btn.dpad-focus {
+        border-color: var(--pipo-pink);
+        box-shadow: 0 0 0 3px rgba(228, 30, 102, 0.2), 0 10px 24px rgba(228, 30, 102, 0.18);
+        transform: translateY(-2px);
+      }
+
+      .tv-pill-btn.primary {
+        background: var(--pipo-pink);
+        border-color: var(--pipo-pink);
+        color: #FFFFFF;
+        box-shadow: 0 8px 20px rgba(228, 30, 102, 0.26);
+      }
+
+      .tv-pill-btn.primary:hover,
+      .tv-pill-btn.primary.dpad-focus {
+        background: var(--primary-hover);
+      }
+
+      .tv-pill-btn.orange {
+        background: linear-gradient(135deg, #F97316, #EA580C);
+        border-color: #EA580C;
+        color: #FFFFFF;
+        box-shadow: 0 8px 20px rgba(249, 115, 22, 0.28);
+      }
+
+      /* TV Screen 1: Home Profile Picker */
+      .tv-home-center {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1.6cqw;
+        min-height: 0;
+      }
+
+      .tv-home-title {
+        text-align: center;
+      }
+
+      .tv-home-title h2 {
+        margin: 0;
+        font-size: 2.35cqw;
+        font-weight: 900;
+        color: var(--text-strong);
+        letter-spacing: -0.02em;
+      }
+
+      .tv-home-title p {
+        margin: 0.4cqw 0 0;
+        font-size: 1.2cqw;
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+
+      .tv-profile-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 2.4cqw;
+        width: 72%;
+        max-width: 76cqw;
+      }
+
+      .tv-profile-card {
+        background: #FFFFFF;
+        border-radius: 2.4cqw;
+        padding: 1.8cqw 1.8cqw 1.5cqw;
+        border: 3px solid transparent;
+        box-shadow: 0 18px 42px rgba(15, 23, 42, 0.08);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        transition: all 0.16s ease;
+        min-width: 0;
+      }
+
+      .tv-profile-card.selected {
+        border-color: var(--pipo-pink);
+        box-shadow: 0 0 0 4px rgba(228, 30, 102, 0.16), 0 22px 48px rgba(228, 30, 102, 0.16);
+        transform: translateY(-3px);
+      }
+
+      .tv-avatar {
+        width: 6.2cqw;
+        height: 6.2cqw;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+        font-size: 3.4cqw;
+        margin-bottom: 0.7cqw;
+      }
+
+      .tv-profile-name {
+        font-size: 1.85cqw;
+        font-weight: 900;
+        color: var(--text-strong);
+      }
+
+      .tv-profile-grade {
+        font-size: 1.2cqw;
+        font-weight: 800;
+        margin-top: 0.15cqw;
+      }
+
+      .tv-quota-pill {
+        margin-top: 0.7cqw;
+        background: #F8FAFC;
+        border: 1px solid var(--divider);
+        border-radius: 1cqw;
+        padding: 0.45cqw 1.1cqw;
+        font-size: 1.15cqw;
+        font-weight: 800;
+        color: var(--pipo-green);
+      }
+
+      .tv-stats-line {
+        margin-top: 0.55cqw;
+        display: flex;
+        align-items: center;
+        gap: 0.7cqw;
+        font-size: 1.12cqw;
+        font-weight: 800;
+      }
+
+      .tv-profile-actions {
+        margin-top: 1.15cqw;
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr 1.25fr;
+        gap: 0.75cqw;
+      }
+
+      .tv-action-btn {
+        border-radius: 1.25cqw;
+        padding: 0.75cqw 0.8cqw;
+        font-size: 1.05cqw;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.4cqw;
+        transition: all 0.14s ease;
+        border: 2px solid transparent;
+        white-space: nowrap;
+      }
+
+      .tv-action-btn.watch {
+        background: var(--pipo-green-soft);
+        color: #166534;
+        border-color: rgba(72, 177, 88, 0.25);
+      }
+
+      .tv-action-btn.watch:hover {
+        background: var(--pipo-green);
+        color: #FFFFFF;
+      }
+
+      .tv-action-btn.store {
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        box-shadow: 0 8px 18px rgba(228, 30, 102, 0.26);
+      }
+
+      .tv-action-btn.store:hover {
+        background: var(--primary-hover);
+        transform: translateY(-1px);
+      }
+
+      .tv-bottom-hint {
+        text-align: center;
+        font-size: 1.05cqw;
+        font-weight: 700;
+        color: var(--text-muted);
+      }
+
+      /* TV Screen 2: Reward Store */
+      .tv-wallet-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.7cqw;
+        background: linear-gradient(135deg, #FEF3C7, #FDE68A);
+        border: 2px solid #F59E0B;
+        color: #92400E;
+        border-radius: 999px;
+        padding: 0.55cqw 1.35cqw;
+        font-size: 1.35cqw;
+        font-weight: 900;
+        box-shadow: 0 6px 18px rgba(245, 158, 11, 0.22);
+      }
+
+      .tv-child-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.75cqw;
+        background: #FFFFFF;
+        border-radius: 999px;
+        padding: 0.4cqw 1.2cqw 0.4cqw 0.5cqw;
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+        font-size: 1.28cqw;
+        font-weight: 900;
+        color: var(--text-strong);
+      }
+
+      .tv-child-chip .mini-av {
+        width: 2.8cqw;
+        height: 2.8cqw;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+        font-size: 1.6cqw;
+      }
+
+      .tv-store-subbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1cqw;
+        margin: 1.1cqw 0 1cqw;
+        flex-shrink: 0;
+      }
+
+      .tv-store-tabs {
+        display: inline-flex;
+        gap: 0.8cqw;
+      }
+
+      .tv-tab-btn {
+        background: rgba(255, 255, 255, 0.85);
+        border: 2px solid var(--border);
+        border-radius: 999px;
+        padding: 0.6cqw 1.4cqw;
+        font-size: 1.18cqw;
+        font-weight: 800;
+        color: var(--text-main);
+        display: inline-flex;
+        align-items: center;
+        gap: 0.55cqw;
+        transition: all 0.14s ease;
+      }
+
+      .tv-tab-btn.active {
+        background: var(--text-strong);
+        border-color: var(--text-strong);
+        color: #FFFFFF;
+      }
+
+      .tv-tab-badge {
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        border-radius: 999px;
+        min-width: 1.8cqw;
+        height: 1.8cqw;
+        display: inline-grid;
+        place-items: center;
+        font-size: 0.95cqw;
+        font-weight: 900;
+        padding: 0 0.4cqw;
+      }
+
+      .tv-store-note {
+        font-size: 1.05cqw;
+        font-weight: 700;
+        color: var(--text-muted);
+      }
+
+      .tv-gift-grid {
+        flex: 1;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-auto-rows: minmax(0, 1fr);
+        gap: 1.35cqw;
+        min-height: 0;
+      }
+
+      .tv-gift-card {
+        background: #FFFFFF;
+        border-radius: 1.8cqw;
+        padding: 1.25cqw 1.35cqw;
+        border: 3px solid transparent;
+        box-shadow: 0 12px 28px rgba(15, 23, 42, 0.06);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        min-width: 0;
+        min-height: 0;
+        text-align: left;
+        transition: all 0.15s ease;
+        position: relative;
+        overflow: hidden;
+      }
+
+      .tv-gift-card:hover,
+      .tv-gift-card.dpad-focus {
+        border-color: var(--pipo-pink);
+        transform: translateY(-3px);
+        box-shadow: 0 0 0 4px rgba(228, 30, 102, 0.15), 0 18px 36px rgba(228, 30, 102, 0.16);
+      }
+
+      .tv-gift-card.locked {
+        background: rgba(255, 255, 255, 0.88);
+      }
+
+      .tv-gift-top {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.7cqw;
+      }
+
+      .tv-gift-icon {
+        width: 4.1cqw;
+        height: 4.1cqw;
+        border-radius: 1.2cqw;
+        display: grid;
+        place-items: center;
+        font-size: 2.35cqw;
+        flex-shrink: 0;
+      }
+
+      .tv-gift-type-badge {
+        font-size: 0.88cqw;
+        font-weight: 800;
+        padding: 0.3cqw 0.75cqw;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+
+      .tv-gift-type-badge.digital {
+        background: var(--pipo-green-soft);
+        color: #166534;
+      }
+
+      .tv-gift-type-badge.physical {
+        background: var(--pipo-blue-soft);
+        color: #0369A1;
+      }
+
+      .tv-gift-title {
+        font-size: 1.32cqw;
+        font-weight: 900;
+        color: var(--text-strong);
+        margin-top: 0.7cqw;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .tv-gift-desc {
+        font-size: 0.96cqw;
+        font-weight: 600;
+        color: var(--text-muted);
+        margin-top: 0.25cqw;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .tv-gift-foot {
+        margin-top: 0.75cqw;
+        display: flex;
+        flex-direction: column;
+        gap: 0.45cqw;
+      }
+
+      .tv-gift-cost-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.6cqw;
+      }
+
+      .tv-gift-cost {
+        font-size: 1.28cqw;
+        font-weight: 900;
+        color: #B45309;
+      }
+
+      .tv-gift-cta {
+        font-size: 0.96cqw;
+        font-weight: 800;
+        padding: 0.38cqw 0.85cqw;
+        border-radius: 0.8cqw;
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        white-space: nowrap;
+      }
+
+      .tv-gift-cta.earn {
+        background: var(--pipo-orange-soft);
+        color: #C2410C;
+      }
+
+      .tv-progress {
+        width: 100%;
+        height: 0.6cqw;
+        background: #F1F5F9;
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .tv-progress > span {
+        display: block;
+        height: 100%;
+        background: linear-gradient(90deg, #F59E0B, #F97316);
+        border-radius: 999px;
+        transition: width 0.28s ease;
+      }
+
+      .tv-progress-text {
+        font-size: 0.88cqw;
+        font-weight: 700;
+        color: var(--text-muted);
+      }
+
+      /* TV My Gifts List */
+      .tv-my-gifts {
+        flex: 1;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 0.9cqw;
+        padding-right: 0.4cqw;
+        min-height: 0;
+      }
+
+      .tv-redeem-row {
+        background: #FFFFFF;
+        border-radius: 1.5cqw;
+        padding: 1.05cqw 1.4cqw;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1.2cqw;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.05);
+      }
+
+      .tv-redeem-left {
+        display: flex;
+        align-items: center;
+        gap: 1.1cqw;
+        min-width: 0;
+      }
+
+      .tv-redeem-icon {
+        width: 3.6cqw;
+        height: 3.6cqw;
+        border-radius: 1cqw;
+        background: var(--background);
+        display: grid;
+        place-items: center;
+        font-size: 2cqw;
+        flex-shrink: 0;
+      }
+
+      .tv-status-badge {
+        font-size: 1cqw;
+        font-weight: 800;
+        padding: 0.45cqw 1cqw;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+
+      .tv-status-badge.pending {
+        background: var(--pipo-amber-soft);
+        color: #B45309;
+      }
+
+      .tv-status-badge.fulfilled {
+        background: var(--pipo-green-soft);
+        color: #166534;
+      }
+
+      .tv-status-badge.rejected {
+        background: var(--pipo-rose-soft);
+        color: var(--pipo-rose);
+      }
+
+      /* TV Screen 3: Quiz Earn Stars Complete */
+      .tv-complete-card {
+        margin: auto;
+        width: 72%;
+        background: #FFFFFF;
+        border-radius: 2.6cqw;
+        padding: 2.2cqw 2.8cqw;
+        box-shadow: 0 22px 54px rgba(15, 23, 42, 0.1);
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.9cqw;
+      }
+
+      .tv-earn-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.55cqw;
+        background: linear-gradient(135deg, #FEF3C7, #FDE68A);
+        border: 2px solid #F59E0B;
+        color: #92400E;
+        padding: 0.65cqw 1.6cqw;
+        border-radius: 999px;
+        font-size: 2cqw;
+        font-weight: 900;
+      }
+
+      .tv-mode-note {
+        background: var(--pipo-blue-soft);
+        color: #0369A1;
+        border-radius: 1cqw;
+        padding: 0.55cqw 1.15cqw;
+        font-size: 1.05cqw;
+        font-weight: 800;
+      }
+
+      .tv-goal-box {
+        width: 100%;
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        border-radius: 1.4cqw;
+        padding: 1cqw 1.3cqw;
+        text-align: left;
+      }
+
+      .tv-complete-actions {
+        margin-top: 0.6cqw;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 1cqw;
+      }
+
+      /* TV Toast & Overlay Modal */
+      .tv-toast {
+        position: absolute;
+        bottom: 1.8cqw;
+        left: 50%;
+        transform: translateX(-50%) translateY(16px);
+        background: #0F172A;
+        color: #FFFFFF;
+        padding: 0.75cqw 1.6cqw;
+        border-radius: 999px;
+        font-size: 1.15cqw;
+        font-weight: 800;
+        box-shadow: 0 14px 32px rgba(15, 23, 42, 0.28);
+        opacity: 0;
+        pointer-events: none;
+        transition: all 0.22s ease;
+        z-index: 25;
+        white-space: nowrap;
+      }
+
+      .tv-toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+
+      .tv-modal-overlay,
+      .pwa-modal-overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.52);
+        backdrop-filter: blur(4px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 2cqw;
+        z-index: 30;
+      }
+
+      .tv-modal-card {
+        width: 56%;
+        background: #FFFFFF;
+        border-radius: 2.2cqw;
+        padding: 2cqw 2.2cqw;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+        text-align: center;
+        position: relative;
+      }
+
+      .tv-modal-close {
+        position: absolute;
+        top: 1.1cqw;
+        right: 1.2cqw;
+        width: 2.6cqw;
+        height: 2.6cqw;
+        border-radius: 999px;
+        background: var(--readonly-bg);
+        color: var(--text-main);
+        font-size: 1.2cqw;
+        font-weight: 900;
+        display: grid;
+        place-items: center;
+      }
+
+      .tv-math-box {
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        border-radius: 1.2cqw;
+        padding: 0.9cqw 1.2cqw;
+        margin: 1cqw 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 1cqw;
+        font-size: 1.35cqw;
+        font-weight: 900;
+      }
+
+      /* ===== Parent Web PWA Mobile Frame ===== */
+      .pwa-column {
+        width: 100%;
+        max-width: 412px;
+      }
+
+      .phone-bezel {
+        background: #0F172A;
+        padding: 11px;
+        border-radius: 38px;
+        box-shadow: 0 28px 64px rgba(15, 23, 42, 0.25);
+        position: relative;
+      }
+
+      .phone-screen {
+        position: relative;
+        background: var(--background);
+        border-radius: 28px;
+        overflow: hidden;
+        height: 760px;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .pwa-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 15px;
+        background: rgba(255, 255, 255, 0.96);
+        border-bottom: 1px solid var(--divider);
+        flex-shrink: 0;
+      }
+
+      .pwa-brand-wrap {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+
+      .pwa-brand-sub {
+        font-size: 0.68rem;
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+
+      .box-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        background: var(--pipo-green-soft);
+        color: #166534;
+        font-size: 0.68rem;
+        font-weight: 800;
+        white-space: nowrap;
+      }
+
+      .box-pill .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--pipo-green);
+      }
+
+      .pwa-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 14px 14px 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .pwa-card {
+        background: var(--surface);
+        border-radius: 22px;
+        padding: 15px;
+        box-shadow: 0 10px 28px rgba(15, 23, 42, 0.05);
+        border: 1px solid rgba(226, 232, 240, 0.7);
+      }
+
+      .pwa-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 11px;
+      }
+
+      .pwa-card-title {
+        font-size: 0.88rem;
+        font-weight: 900;
+        color: var(--text-strong);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .count-pill {
+        font-size: 0.68rem;
+        font-weight: 800;
+        padding: 3px 8px;
+        border-radius: 999px;
+        background: var(--pipo-pink-soft);
+        color: var(--pipo-pink);
+      }
+
+      .count-pill.green {
+        background: var(--pipo-green-soft);
+        color: #166534;
+      }
+
+      .req-item {
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        border-radius: 16px;
+        padding: 11px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .req-item + .req-item {
+        margin-top: 9px;
+      }
+
+      .req-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .req-info {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+      }
+
+      .req-icon {
+        width: 38px;
+        height: 38px;
+        border-radius: 12px;
+        background: #FFFFFF;
+        display: grid;
+        place-items: center;
+        font-size: 1.35rem;
+        flex-shrink: 0;
+        border: 1px solid var(--divider);
+      }
+
+      .req-title {
+        font-size: 0.82rem;
+        font-weight: 800;
+        color: var(--text-strong);
+      }
+
+      .req-meta {
+        font-size: 0.68rem;
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+
+      .req-stars {
+        font-size: 0.76rem;
+        font-weight: 900;
+        color: #B45309;
+        background: var(--pipo-amber-soft);
+        padding: 4px 8px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+
+      .req-actions {
+        display: grid;
+        grid-template-columns: 1.15fr 1fr;
+        gap: 8px;
+      }
+
+      .pwa-btn {
+        border-radius: 12px;
+        padding: 9px 11px;
+        font-size: 0.75rem;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        transition: all 0.14s ease;
+      }
+
+      .pwa-btn.primary {
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        box-shadow: 0 6px 14px rgba(228, 30, 102, 0.22);
+      }
+      .pwa-btn.primary:hover {
+        background: var(--primary-hover);
+      }
+
+      .pwa-btn.green {
+        background: var(--pipo-green);
+        color: #FFFFFF;
+        box-shadow: 0 6px 14px rgba(72, 177, 88, 0.22);
+      }
+
+      .pwa-btn.soft {
+        background: #FFFFFF;
+        color: var(--text-main);
+        border: 1.5px solid var(--border);
+      }
+
+      .pwa-btn.danger-soft {
+        background: var(--pipo-rose-soft);
+        color: var(--pipo-rose);
+        border: 1px solid #FECDD3;
+      }
+
+      .preset-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 7px;
+        margin-top: 9px;
+      }
+
+      .preset-chip {
+        text-align: left;
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        border-radius: 12px;
+        padding: 8px 9px;
+        font-size: 0.72rem;
+        font-weight: 800;
+        color: var(--text-strong);
+        transition: all 0.14s ease;
+      }
+
+      .preset-chip:hover {
+        border-color: var(--pipo-pink);
+        background: var(--pipo-pink-soft);
+      }
+
+      .preset-chip.minus {
+        color: var(--pipo-rose);
+      }
+
+      .pwa-input,
+      .pwa-select {
+        width: 100%;
+        min-width: 0;
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        border-radius: 12px;
+        padding: 9px 11px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--text-strong);
+        outline: none;
+        transition: border-color 0.14s ease, box-shadow 0.14s ease;
+      }
+
+      .pwa-input:focus,
+      .pwa-select:focus {
+        border-color: var(--pipo-pink);
+        box-shadow: 0 0 0 3px rgba(228, 30, 102, 0.12);
+        background: #FFFFFF;
+      }
+
+      .custom-star-row {
+        display: grid;
+        grid-template-columns: 74px minmax(0, 1fr) auto;
+        gap: 7px;
+        margin-top: 9px;
+      }
+
+      .catalog-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 9px;
+        padding: 9px 0;
+        border-bottom: 1px solid var(--divider);
+      }
+
+      .catalog-item:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+      }
+
+      .catalog-main {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .catalog-emoji {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        background: var(--background);
+        display: grid;
+        place-items: center;
+        font-size: 1.2rem;
+        flex-shrink: 0;
+      }
+
+      .catalog-name {
+        font-size: 0.78rem;
+        font-weight: 800;
+        color: var(--text-strong);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .catalog-sub {
+        font-size: 0.67rem;
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+
+      .catalog-tools {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+      }
+
+      .icon-btn {
+        width: 26px;
+        height: 26px;
+        border-radius: 8px;
+        background: var(--background);
+        border: 1px solid var(--border);
+        display: grid;
+        place-items: center;
+        font-size: 0.72rem;
+        font-weight: 800;
+      }
+
+      .icon-btn:hover {
+        border-color: var(--pipo-pink);
+        color: var(--pipo-pink);
+      }
+
+      .toggle {
+        width: 34px;
+        height: 20px;
+        border-radius: 999px;
+        background: #CBD5E1;
+        position: relative;
+        transition: background 0.16s ease;
+        flex-shrink: 0;
+      }
+
+      .toggle.on {
+        background: var(--pipo-green);
+      }
+
+      .toggle::after {
+        content: "";
+        position: absolute;
+        width: 14px;
+        height: 14px;
+        border-radius: 999px;
+        background: #FFFFFF;
+        top: 3px;
+        left: 3px;
+        transition: transform 0.16s ease;
+      }
+
+      .toggle.on::after {
+        transform: translateX(14px);
+      }
+
+      .log-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 0;
+        border-bottom: 1px solid var(--divider);
+        font-size: 0.73rem;
+      }
+
+      .log-row:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+      }
+
+      .log-delta {
+        font-weight: 900;
+        white-space: nowrap;
+      }
+      .log-delta.plus {
+        color: var(--pipo-green);
+      }
+      .log-delta.minus {
+        color: var(--pipo-pink);
+      }
+
+      .pwa-bottom-nav {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        background: #FFFFFF;
+        border-top: 1px solid var(--border);
+        padding: 6px 6px 10px;
+        flex-shrink: 0;
+      }
+
+      .pwa-subtabs {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 4px;
+        padding: 4px;
+        background: var(--readonly-bg);
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+
+      .pwa-subtab {
+        padding: 8px 10px;
+        border-radius: 10px;
+        font-size: 0.74rem;
+        font-weight: 800;
+        color: var(--text-muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        transition: all 0.15s ease;
+        white-space: nowrap;
+      }
+
+      .pwa-subtab.active {
+        background: var(--surface);
+        color: var(--pipo-pink);
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+      }
+
+      .pwa-subtab-badge {
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        font-size: 0.62rem;
+        font-weight: 900;
+        min-width: 17px;
+        height: 17px;
+        border-radius: 999px;
+        display: inline-grid;
+        place-items: center;
+        padding: 0 4px;
+      }
+
+      .star-stat-card {
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        border-radius: 16px;
+        padding: 11px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .star-stat-card + .star-stat-card {
+        margin-top: 9px;
+      }
+
+      .star-stat-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .star-stat-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 0.67rem;
+        font-weight: 700;
+        color: var(--text-muted);
+      }
+
+      .pwa-progress {
+        width: 100%;
+        height: 7px;
+        background: #E2E8F0;
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .pwa-progress > span {
+        display: block;
+        height: 100%;
+        background: linear-gradient(90deg, #F59E0B, #F97316);
+        border-radius: 999px;
+        transition: width 0.25s ease;
+      }
+
+      .tv-live-box {
+        background: linear-gradient(135deg, #FFF5F8, #F0F9FF);
+        border: 1.5px solid #FBCFE8;
+        border-radius: 18px;
+        padding: 14px;
+      }
+
+      .tv-quick-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        margin-top: 12px;
+      }
+
+      .pending-callout {
+        width: 100%;
+        text-align: left;
+        background: #FFFBEB;
+        border: 1.5px solid #FCD34D;
+        border-radius: 16px;
+        padding: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 0.76rem;
+        font-weight: 800;
+        color: #92400E;
+      }
+
+      .tv-profile-card.clickable {
+        cursor: pointer;
+      }
+
+      .tv-profile-tap-hint {
+        margin-top: 0.95cqw;
+        width: 100%;
+        background: var(--pipo-pink-soft);
+        color: var(--pipo-pink);
+        border-radius: 1cqw;
+        padding: 0.52cqw 0.8cqw;
+        font-size: 1.02cqw;
+        font-weight: 800;
+      }
+
+      .tv-action-modal-card {
+        width: 78%;
+        max-width: 78cqw;
+        background: #FFFFFF;
+        border-radius: 2.3cqw;
+        padding: 2cqw 2.2cqw;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+        text-align: center;
+        position: relative;
+      }
+
+      .tv-action-choice-grid {
+        margin-top: 1.4cqw;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1.15cqw;
+      }
+
+      .tv-choice-btn {
+        border-radius: 1.7cqw;
+        padding: 1.35cqw 1.05cqw;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 0.45cqw;
+        border: 2.5px solid var(--border);
+        background: #FFFFFF;
+        transition: all 0.15s ease;
+        min-width: 0;
+        position: relative;
+      }
+
+      .tv-choice-btn:hover,
+      .tv-choice-btn.dpad-focus {
+        transform: translateY(-3px);
+        box-shadow: 0 14px 28px rgba(15, 23, 42, 0.12);
+      }
+
+      .tv-choice-btn.watch {
+        background: #F0FDF4;
+        border-color: rgba(72, 177, 88, 0.4);
+      }
+
+      .tv-choice-btn.earn {
+        background: linear-gradient(160deg, #FFF7ED, #FFEDD5);
+        border-color: #F97316;
+        box-shadow: 0 10px 24px rgba(249, 115, 22, 0.2);
+      }
+
+      .tv-choice-btn.store {
+        background: #FFF5F8;
+        border-color: rgba(228, 30, 102, 0.35);
+      }
+
+      .tv-choice-badge {
+        font-size: 0.82cqw;
+        font-weight: 900;
+        padding: 0.22cqw 0.65cqw;
+        border-radius: 999px;
+        background: #EA580C;
+        color: #FFFFFF;
+      }
+
+      .tv-choice-title {
+        font-size: 1.24cqw;
+        font-weight: 900;
+        color: var(--text-strong);
+      }
+
+      .tv-choice-desc {
+        font-size: 0.9cqw;
+        font-weight: 700;
+        color: var(--text-muted);
+        line-height: 1.28;
+      }
+
+      .pwa-nav-item {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        font-size: 0.58rem;
+        font-weight: 700;
+        color: var(--text-muted);
+        position: relative;
+        padding: 4px 2px;
+        border-radius: 10px;
+      }
+
+      .pwa-nav-item .nav-ico {
+        font-size: 0.95rem;
+      }
+
+      .pwa-nav-item.active {
+        color: var(--pipo-pink);
+        background: var(--pipo-pink-soft);
+      }
+
+      .pwa-nav-badge {
+        position: absolute;
+        top: 0;
+        right: 8px;
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        font-size: 0.56rem;
+        font-weight: 900;
+        min-width: 15px;
+        height: 15px;
+        border-radius: 999px;
+        display: grid;
+        place-items: center;
+        padding: 0 3px;
+      }
+
+      .pwa-modal-overlay {
+        padding: 16px;
+      }
+
+      .pwa-modal-card {
+        width: 100%;
+        background: #FFFFFF;
+        border-radius: 24px;
+        padding: 18px 20px 18px 18px;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+        max-height: 90%;
+        overflow-y: auto;
+      }
+
+      .pwa-modal-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+      }
+
+      .pwa-modal-head h3 {
+        margin: 0;
+        font-size: 0.96rem;
+        font-weight: 900;
+        color: var(--text-strong);
+      }
+
+      .pwa-close-x {
+        width: 30px;
+        height: 30px;
+        border-radius: 999px;
+        background: var(--readonly-bg);
+        font-weight: 900;
+        font-size: 0.85rem;
+      }
+
+      .form-grid {
+        display: grid;
+        gap: 10px;
+      }
+
+      .form-row-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+
+      .field label {
+        font-size: 0.7rem;
+        font-weight: 800;
+        color: var(--text-main);
+      }
+
+      .onboard-hint {
+        font-size: 0.7rem;
+        font-style: italic;
+        color: var(--text-muted);
+      }
+
+      .empty-box {
+        text-align: center;
+        padding: 14px 10px;
+        color: var(--text-muted);
+        font-size: 0.74rem;
+        font-weight: 600;
+        background: var(--background);
+        border-radius: 14px;
+        border: 1px dashed var(--border);
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      .pwa-toast {
+        position: absolute;
+        left: 50%;
+        bottom: 68px;
+        transform: translateX(-50%) translateY(10px);
+        background: #0F172A;
+        color: #FFFFFF;
+        padding: 8px 14px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 800;
+        opacity: 0;
+        pointer-events: none;
+        transition: all 0.2s ease;
+        white-space: nowrap;
+        z-index: 25;
+      }
+
+      .pwa-toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Top Studio Controls -->
+    <header class="studio-bar">
+      <div class="studio-brand">
+        <span class="pink-dot" aria-hidden="true"></span>
+        <div class="brand-title">PIPO <span>KidTV</span></div>
+        <span class="badge">Mockup · Cửa hàng đổi thưởng</span>
+      </div>
+
+      <div class="studio-controls">
+        <div class="seg-group" role="tablist" aria-label="Chế độ xem mockup">
+          <button type="button" class="seg-btn active" data-view="split">🔗 Xem song song (TV + PWA)</button>
+          <button type="button" class="seg-btn" data-view="tv">📺 Chỉ xem TV (16:9)</button>
+          <button type="button" class="seg-btn" data-view="pwa">📱 Chỉ xem PWA (Mobile)</button>
+        </div>
+
+        <div class="profile-switch" id="profileSwitch" aria-label="Chọn bé mẫu"></div>
+        <span class="dpad-hint">⌨️ Phím ← ↑ → ↓ + Enter trên màn TV</span>
+        <button type="button" class="reset-btn" id="resetDemoBtn">↺ Đặt lại dữ liệu mẫu</button>
+      </div>
+    </header>
+
+    <!-- Main Interactive Stage -->
+    <main class="stage mode-split" id="stage">
+      <!-- ===== TV COLUMN ===== -->
+      <section class="tv-column">
+        <div class="pane-head">
+          <div class="pane-label">
+            📺 Giao diện TV (16:9) <small>• Khoảng cách nhìn 3m, hỗ trợ remote D-pad</small>
+          </div>
+          <div class="tv-subnav" id="tvSubnav">
+            <button type="button" data-screen="home">1. Chọn bé (Home)</button>
+            <button type="button" data-screen="store" class="active">2. Cửa hàng quà</button>
+            <button type="button" data-screen="complete">3. Hoàn thành bài (+25⭐)</button>
+          </div>
+        </div>
+
+        <div class="tv-bezel">
+          <div class="tv-viewport" id="tvViewport">
+            <div class="tv-screen" id="tvScreenRoot"></div>
+            <div class="tv-toast" id="tvToast"></div>
+            <div id="tvModalHost"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== PWA COLUMN ===== -->
+      <aside class="pwa-column">
+        <div class="pane-head">
+          <div class="pane-label">
+            📱 Parent Web PWA <small>• Đồng bộ trực tiếp với TV</small>
+          </div>
+        </div>
+
+        <div class="phone-bezel">
+          <div class="phone-screen" id="pwaRoot">
+            <div class="pwa-header">
+              <div class="pwa-brand-wrap">
+                <span class="pink-dot" aria-hidden="true"></span>
+                <div>
+                  <div class="brand-title" style="font-size: 0.96rem; line-height: 1.05;">PIPO <span>KidTV</span></div>
+                  <div class="pwa-brand-sub">Theo dõi trực tiếp</div>
+                </div>
+              </div>
+              <span class="box-pill"><span class="dot"></span>Box 650</span>
+            </div>
+
+            <div class="pwa-body" id="pwaBody"></div>
+
+            <nav class="pwa-bottom-nav" aria-label="Điều hướng PWA">
+              <button type="button" class="pwa-nav-item active" id="pwaLiveNav">
+                <span class="nav-ico">📺</span><span>Live</span>
+                <span class="pwa-nav-badge hidden" id="pwaNavBadge">0</span>
+              </button>
+              <button type="button" class="pwa-nav-item"><span class="nav-ico">💬</span><span>Nhắn TV</span></button>
+              <button type="button" class="pwa-nav-item"><span class="nav-ico">👧</span><span>Hồ sơ</span></button>
+              <button type="button" class="pwa-nav-item"><span class="nav-ico">📚</span><span>Bài tập</span></button>
+              <button type="button" class="pwa-nav-item"><span class="nav-ico">⚙️</span><span>Hệ thống</span></button>
+            </nav>
+
+            <div class="pwa-toast" id="pwaToast"></div>
+            <div id="pwaModalHost"></div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <script>
+      (function () {
+        "use strict";
+
+        function createInitialState() {
+          return {
+            viewMode: "split",
+            activeChildId: "bong",
+            tvScreen: "store", // home | store | complete
+            tvStoreTab: "catalog", // catalog | my_gifts
+            tvFocusIndex: 0,
+            tvActionChildId: null,
+            tvModalGiftId: null,
+            pwaLiveSubtab: "rewards", // control | rewards
+            pwaModalOpen: false,
+            pwaEditGiftId: null,
+            pwaStarChildId: "bong",
+            lastQuizBonusClaimed: 25,
+            children: [
+              {
+                id: "bong",
+                name: "Bé Bông",
+                avatar: "🐰",
+                grade: "Lớp 3",
+                accent: "#E41E66",
+                bgSoft: "#FCE7F3",
+                stars: 125,
+                totalEarned: 205,
+                totalSpent: 80,
+                streak: 5,
+                remainingMin: 45,
+                limitMin: 60,
+              },
+              {
+                id: "bap",
+                name: "Bé Bắp",
+                avatar: "🐻",
+                grade: "Lớp 1",
+                accent: "#0284C7",
+                bgSoft: "#E0F2FE",
+                stars: 45,
+                totalEarned: 85,
+                totalSpent: 40,
+                streak: 3,
+                remainingMin: 30,
+                limitMin: 45,
+              },
+            ],
+            gifts: [
+              {
+                id: "g_tv15",
+                icon: "⏱️",
+                title: "+15 phút xem TV",
+                cost: 50,
+                type: "digital",
+                minutes: 15,
+                desc: "Tự động cộng vào quỹ giờ xem hôm nay",
+                bg: "#DCFCE7",
+                scope: "all",
+                enabled: true,
+              },
+              {
+                id: "g_cream",
+                icon: "🍦",
+                title: "1 cây kem mát lạnh",
+                cost: 40,
+                type: "physical",
+                minutes: 0,
+                desc: "Đổi thưởng ngoài đời thực cùng Bố Mẹ",
+                bg: "#FEF3C7",
+                scope: "all",
+                enabled: true,
+              },
+              {
+                id: "g_book",
+                icon: "📖",
+                title: "1 cuốn truyện tranh",
+                cost: 80,
+                type: "physical",
+                minutes: 0,
+                desc: "Tự chọn 1 cuốn truyện bé thích cuối tuần",
+                bg: "#DBEAFE",
+                scope: "all",
+                enabled: true,
+              },
+              {
+                id: "g_park",
+                icon: "🎡",
+                title: "Đi công viên cuối tuần",
+                cost: 120,
+                type: "physical",
+                minutes: 0,
+                desc: "Cả nhà cùng đi chơi công viên",
+                bg: "#FCE7F3",
+                scope: "all",
+                enabled: true,
+              },
+              {
+                id: "g_lego",
+                icon: "🧱",
+                title: "Bộ Lego mini",
+                cost: 200,
+                type: "physical",
+                minutes: 0,
+                desc: "Quà lớn cho bé chăm chỉ tích sao",
+                bg: "#FFEDD5",
+                scope: "all",
+                enabled: true,
+              },
+              {
+                id: "g_cinema",
+                icon: "🎬",
+                title: "Chọn phim rạp gia đình",
+                cost: 180,
+                type: "physical",
+                minutes: 0,
+                desc: "Bé được chọn bộ phim tối thứ 7",
+                bg: "#EDE9FE",
+                scope: "all",
+                enabled: true,
+              },
+            ],
+            redemptions: [
+              {
+                id: "rd_seed_1",
+                childId: "bap",
+                giftId: "g_cream",
+                icon: "🍦",
+                title: "1 cây kem mát lạnh",
+                cost: 40,
+                type: "physical",
+                status: "pending", // pending | fulfilled | rejected
+                time: "15:40",
+              },
+              {
+                id: "rd_seed_2",
+                childId: "bong",
+                giftId: "g_book",
+                icon: "📖",
+                title: "1 cuốn truyện tranh",
+                cost: 80,
+                type: "physical",
+                status: "fulfilled",
+                time: "Hôm qua",
+              },
+            ],
+            starLogs: [
+              { id: "lg_1", childId: "bap", text: "Đổi 1 cây kem mát lạnh (chờ trao)", delta: -40, time: "15:40" },
+              { id: "lg_2", childId: "bong", text: "Làm bài tích sao (5/5 câu đúng)", delta: 25, time: "15:10" },
+              { id: "lg_3", childId: "bong", text: "Bố Mẹ thưởng: Dọn đồ chơi gọn gàng", delta: 10, time: "14:20" },
+            ],
+          };
+        }
+
+        let state = createInitialState();
+        let tvToastTimer = null;
+        let pwaToastTimer = null;
+        let nextId = 100;
+
+        function esc(str) {
+          return String(str == null ? "" : str)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+        }
+
+        function nowTime() {
+          const d = new Date();
+          return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+        }
+
+        function getChild(id) {
+          return state.children.find((c) => c.id === id) || state.children[0];
+        }
+
+        function visibleGiftsFor(childId) {
+          return state.gifts.filter((g) => g.enabled && (g.scope === "all" || g.scope === childId));
+        }
+
+        function showTvToast(msg) {
+          const el = document.getElementById("tvToast");
+          el.textContent = msg;
+          el.classList.add("show");
+          clearTimeout(tvToastTimer);
+          tvToastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+        }
+
+        function showPwaToast(msg) {
+          const el = document.getElementById("pwaToast");
+          el.textContent = msg;
+          el.classList.add("show");
+          clearTimeout(pwaToastTimer);
+          pwaToastTimer = setTimeout(() => el.classList.remove("show"), 2500);
+        }
+
+        function addLog(childId, text, delta) {
+          state.starLogs.unshift({
+            id: "lg_" + ++nextId,
+            childId,
+            text,
+            delta,
+            time: nowTime(),
+          });
+          if (state.starLogs.length > 16) state.starLogs.pop();
+        }
+
+        function getGoalGift(child) {
+          const avail = visibleGiftsFor(child.id).filter((g) => g.cost > child.stars);
+          if (avail.length > 0) {
+            avail.sort((a, b) => a.cost - b.cost);
+            return avail[0];
+          }
+          const all = visibleGiftsFor(child.id);
+          return all.length ? all[all.length - 1] : null;
+        }
+
+        /* ===== Render Studio Bar ===== */
+        function renderStudioBar() {
+          const stage = document.getElementById("stage");
+          stage.className = "stage mode-" + state.viewMode;
+
+          document.querySelectorAll(".seg-btn[data-view]").forEach((btn) => {
+            btn.classList.toggle("active", btn.getAttribute("data-view") === state.viewMode);
+          });
+
+          const sw = document.getElementById("profileSwitch");
+          sw.innerHTML = state.children
+            .map(
+              (c) => `
+              <button type="button" class="profile-chip ${c.id === state.activeChildId ? "active" : ""}" data-pick-child="${c.id}">
+                <span>${c.avatar}</span>
+                <span>${esc(c.name)} (${c.grade} — ${c.stars} ⭐)</span>
+              </button>
+            `
+            )
+            .join("");
+
+            sw.querySelectorAll("[data-pick-child]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.activeChildId = btn.getAttribute("data-pick-child");
+              state.pwaStarChildId = state.activeChildId;
+              state.tvFocusIndex = 0;
+              state.tvActionChildId = null;
+              state.tvModalGiftId = null;
+              renderAll();
+            });
+          });
+
+          document.querySelectorAll("#tvSubnav button[data-screen]").forEach((btn) => {
+            btn.classList.toggle("active", btn.getAttribute("data-screen") === state.tvScreen);
+          });
+        }
+
+        /* ===== Render TV Screen ===== */
+        function renderTvHome(root) {
+          root.innerHTML = `
+            <div class="tv-topbar">
+              <div class="tv-topbar-left">
+                <div class="tv-brand-pill"><span class="pink-dot"></span> PIPO KidTV</div>
+                <div class="tv-status-pill">● Đã kết nối LXC</div>
+              </div>
+              <div class="tv-topbar-right">
+                <div class="tv-clock">${nowTime()}</div>
+                <button type="button" class="tv-pill-btn" id="tvParentPinBtn">🔐 Bố Mẹ (PIN)</button>
+              </div>
+            </div>
+
+            <div class="tv-home-center">
+              <div class="tv-home-title">
+                <h2>Chào buổi chiều! Chọn tên của con nhé</h2>
+                <p>Nhấn OK vào tên con để chọn: Xem TV • Làm bài tích sao (không mở TV) • Cửa hàng quà</p>
+              </div>
+
+              <div class="tv-profile-row">
+                ${state.children
+                  .map(
+                    (c) => `
+                    <button type="button" class="tv-profile-card clickable ${c.id === state.activeChildId ? "selected" : ""}" data-select-home-child="${c.id}">
+                      <div class="tv-avatar" style="background:${c.bgSoft};">${c.avatar}</div>
+                      <div class="tv-profile-name">${esc(c.name)}</div>
+                      <div class="tv-profile-grade" style="color:${c.accent};">${esc(c.grade)}</div>
+                      <div class="tv-quota-pill">Còn ${c.remainingMin}/${c.limitMin} phút</div>
+                      <div class="tv-stats-line">
+                        <span style="color:#B45309;">⭐ ${c.stars}</span>
+                        <span style="color:#94A3B8;">•</span>
+                        <span style="color:var(--pipo-orange);">🔥 ${c.streak} ngày</span>
+                      </div>
+                      <div class="tv-profile-tap-hint">Nhấn OK để chọn →</div>
+                    </button>
+                  `
+                  )
+                  .join("")}
+              </div>
+            </div>
+
+            <div class="tv-bottom-hint">Chọn tên con → chọn “Làm bài tích sao” nếu chỉ muốn học kiếm sao, không xem TV</div>
+          `;
+
+          root.querySelector("#tvParentPinBtn").addEventListener("click", () => {
+            showTvToast("🔐 Chế độ mô phỏng: Mở khóa PIN phụ huynh");
+          });
+
+          root.querySelectorAll("[data-select-home-child]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.activeChildId = btn.getAttribute("data-select-home-child");
+              state.pwaStarChildId = state.activeChildId;
+              state.tvActionChildId = state.activeChildId;
+              renderAll();
+            });
+          });
+        }
+
+        function renderTvStore(root) {
+          const child = getChild(state.activeChildId);
+          const gifts = visibleGiftsFor(child.id);
+          const myRedemptions = state.redemptions.filter((r) => r.childId === child.id);
+          const myPending = myRedemptions.filter((r) => r.status === "pending").length;
+
+          if (state.tvFocusIndex >= gifts.length) state.tvFocusIndex = Math.max(0, gifts.length - 1);
+
+          const bodyHtml =
+            state.tvStoreTab === "catalog"
+              ? `
+                <div class="tv-gift-grid">
+                  ${
+                    gifts.length === 0
+                      ? `<div class="empty-box" style="grid-column: 1 / -1; align-self:center; font-size:1.25cqw;">Chưa có món quà nào hiển thị cho ${esc(child.name)}. Bố Mẹ hãy bật hoặc thêm quà bên PWA nhé!</div>`
+                      : gifts
+                          .map((g, idx) => {
+                            const canAfford = child.stars >= g.cost;
+                            const pct = Math.min(100, Math.round((child.stars / g.cost) * 100));
+                            const remain = Math.max(0, g.cost - child.stars);
+                            const isFocus = idx === state.tvFocusIndex;
+                            return `
+                              <button type="button" class="tv-gift-card ${canAfford ? "" : "locked"} ${isFocus ? "dpad-focus" : ""}" data-gift-id="${g.id}" data-gift-idx="${idx}">
+                                <div>
+                                  <div class="tv-gift-top">
+                                    <div class="tv-gift-icon" style="background:${g.bg || "#F8FAFC"};">${esc(g.icon)}</div>
+                                    <span class="tv-gift-type-badge ${g.type === "digital" ? "digital" : "physical"}">
+                                      ${g.type === "digital" ? "Tự động cộng ngay" : "Chờ Bố Mẹ trao"}
+                                    </span>
+                                  </div>
+                                  <div class="tv-gift-title">${esc(g.title)}</div>
+                                  <div class="tv-gift-desc">${esc(g.desc || (g.type === "digital" ? "Áp dụng ngay hôm nay" : "Bố Mẹ sẽ nhận thông báo"))}</div>
+                                </div>
+                                <div class="tv-gift-foot">
+                                  ${
+                                    canAfford
+                                      ? `
+                                        <div class="tv-gift-cost-row">
+                                          <span class="tv-gift-cost">⭐ ${g.cost} sao</span>
+                                          <span class="tv-gift-cta">Đổi ngay</span>
+                                        </div>
+                                      `
+                                      : `
+                                        <div class="tv-gift-cost-row">
+                                          <span class="tv-gift-cost" style="color:var(--text-muted);">⭐ ${child.stars} / ${g.cost}</span>
+                                          <span class="tv-gift-cta earn">Làm bài kiếm thêm</span>
+                                        </div>
+                                        <div class="tv-progress"><span style="width:${pct}%;"></span></div>
+                                        <div class="tv-progress-text">Còn thiếu ${remain} ⭐ để đổi quà này</div>
+                                      `
+                                  }
+                                </div>
+                              </button>
+                            `;
+                          })
+                          .join("")
+                  }
+                </div>
+              `
+              : `
+                <div class="tv-my-gifts">
+                  ${
+                    myRedemptions.length === 0
+                      ? `<div class="empty-box" style="font-size:1.25cqw; padding:3cqw;">${esc(child.name)} chưa đổi món quà nào. Chọn quà bên tab “Đổi quà” nhé!</div>`
+                      : myRedemptions
+                          .map((r) => {
+                            const statusLabel =
+                              r.status === "pending"
+                                ? "⏳ Chờ Bố Mẹ trao"
+                                : r.status === "fulfilled"
+                                  ? "✅ Đã nhận"
+                                  : "↩ Đã hủy & hoàn sao";
+                            return `
+                              <div class="tv-redeem-row">
+                                <div class="tv-redeem-left">
+                                  <div class="tv-redeem-icon">${esc(r.icon)}</div>
+                                  <div>
+                                    <div style="font-size:1.35cqw; font-weight:900; color:var(--text-strong);">${esc(r.title)}</div>
+                                    <div style="font-size:1cqw; font-weight:700; color:var(--text-muted);">
+                                      Đã đổi ${r.cost} ⭐ • lúc ${esc(r.time)} ${r.type === "digital" ? "• Cộng thẳng vào giờ xem TV" : ""}
+                                    </div>
+                                  </div>
+                                </div>
+                                <span class="tv-status-badge ${r.status}">${statusLabel}</span>
+                              </div>
+                            `;
+                          })
+                          .join("")
+                  }
+                </div>
+              `;
+
+          root.innerHTML = `
+            <div class="tv-topbar">
+              <div class="tv-topbar-left">
+                <button type="button" class="tv-pill-btn" id="tvBackHomeBtn">← Quay lại</button>
+                <div class="tv-child-chip">
+                  <span class="mini-av" style="background:${child.bgSoft};">${child.avatar}</span>
+                  <span>${esc(child.name)}</span>
+                </div>
+                <div class="tv-wallet-badge">⭐ ${child.stars} sao</div>
+              </div>
+              <div class="tv-topbar-right">
+                <button type="button" class="tv-pill-btn orange" id="tvEarnQuizBtn">📝 Làm bài tích sao (+5⭐/câu)</button>
+              </div>
+            </div>
+
+            <div class="tv-store-subbar">
+              <div class="tv-store-tabs">
+                <button type="button" class="tv-tab-btn ${state.tvStoreTab === "catalog" ? "active" : ""}" data-store-tab="catalog">
+                  🎁 Đổi quà (${gifts.length})
+                </button>
+                <button type="button" class="tv-tab-btn ${state.tvStoreTab === "my_gifts" ? "active" : ""}" data-store-tab="my_gifts">
+                  🎟️ Quà của con ${myPending > 0 ? `<span class="tv-tab-badge">${myPending}</span>` : ""}
+                </button>
+              </div>
+              <div class="tv-store-note">Quà ngoài đời thực gửi thẳng tới điện thoại Bố Mẹ • Quỹ TV còn ${child.remainingMin}/${child.limitMin}p</div>
+            </div>
+
+            ${bodyHtml}
+          `;
+
+          root.querySelector("#tvBackHomeBtn").addEventListener("click", () => {
+            state.tvScreen = "home";
+            renderAll();
+          });
+
+          root.querySelector("#tvEarnQuizBtn").addEventListener("click", () => {
+            const c = getChild(state.activeChildId);
+            c.stars += 25;
+            c.totalEarned += 25;
+            state.lastQuizBonusClaimed = 25;
+            addLog(c.id, "Làm bài tích sao (5/5 câu — không mở TV)", 25);
+            state.tvScreen = "complete";
+            renderAll();
+            showTvToast("🎉 +" + 25 + " ⭐ đã cộng vào ví của " + c.name + "!");
+          });
+
+          root.querySelectorAll("[data-store-tab]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.tvStoreTab = btn.getAttribute("data-store-tab");
+              renderAll();
+            });
+          });
+
+          root.querySelectorAll("[data-gift-id]").forEach((card) => {
+            card.addEventListener("click", () => {
+              const gId = card.getAttribute("data-gift-id");
+              state.tvFocusIndex = Number(card.getAttribute("data-gift-idx")) || 0;
+              const gift = state.gifts.find((x) => x.id === gId);
+              if (!gift) return;
+              if (child.stars >= gift.cost) {
+                state.tvModalGiftId = gift.id;
+                renderTvModal();
+              } else {
+                const c = getChild(state.activeChildId);
+                c.stars += 25;
+                c.totalEarned += 25;
+                state.lastQuizBonusClaimed = 25;
+                addLog(c.id, "Làm bài tích sao kiếm thêm (5/5 câu)", 25);
+                state.tvScreen = "complete";
+                renderAll();
+                showTvToast("📝 Vừa làm nhanh 5 câu (+25 ⭐) để đổi " + gift.title + "!");
+              }
+            });
+          });
+        }
+
+        function renderTvComplete(root) {
+          const child = getChild(state.activeChildId);
+          const goal = getGoalGift(child);
+          const goalPct = goal ? Math.min(100, Math.round((child.stars / goal.cost) * 100)) : 100;
+          const goalRemain = goal ? Math.max(0, goal.cost - child.stars) : 0;
+
+          root.innerHTML = `
+            <div class="tv-topbar">
+              <div class="tv-topbar-left">
+                <div class="tv-brand-pill"><span class="pink-dot"></span> PIPO KidTV</div>
+                <div class="tv-child-chip">
+                  <span class="mini-av" style="background:${child.bgSoft};">${child.avatar}</span>
+                  <span>${esc(child.name)}</span>
+                </div>
+              </div>
+              <div class="tv-topbar-right">
+                <div class="tv-wallet-badge">⭐ ${child.stars} sao</div>
+              </div>
+            </div>
+
+            <div class="tv-complete-card">
+              <div style="font-size:4cqw; line-height:1;">🎉</div>
+              <div style="font-size:2.25cqw; font-weight:900; color:var(--text-strong);">Giỏi quá! Đúng 5/5 câu</div>
+              <div class="tv-earn-badge">+${state.lastQuizBonusClaimed} ⭐ vào ví sao</div>
+              <div class="tv-mode-note">Chế độ tích sao (grant_session = false) • Không mở TV, không trừ giờ xem hôm nay</div>
+              <div style="font-size:0.98cqw; font-weight:700; color:var(--text-muted);">Không giới hạn số sao mỗi ngày — Bố Mẹ tùy chỉnh độ khó theo giá sao từng món quà</div>
+
+              ${
+                goal
+                  ? `
+                    <div class="tv-goal-box">
+                      <div style="display:flex; align-items:center; justify-content:space-between; gap:1cqw; margin-bottom:0.5cqw;">
+                        <span style="font-size:1.18cqw; font-weight:900; color:var(--text-strong);">
+                          ${esc(goal.icon)} Mục tiêu: ${esc(goal.title)}
+                        </span>
+                        <span style="font-size:1.08cqw; font-weight:800; color:#B45309;">
+                          ${child.stars} / ${goal.cost} ⭐
+                        </span>
+                      </div>
+                      <div class="tv-progress" style="height:0.8cqw;"><span style="width:${goalPct}%;"></span></div>
+                      <div class="tv-progress-text" style="margin-top:0.4cqw; font-size:0.98cqw;">
+                        ${goalRemain > 0 ? "Còn thiếu " + goalRemain + " ⭐ nữa là đổi được rồi!" : "🎉 Đủ sao rồi! Vào cửa hàng đổi quà ngay thôi!"}
+                      </div>
+                    </div>
+                  `
+                  : ""
+              }
+
+              <div class="tv-complete-actions">
+                <button type="button" class="tv-pill-btn primary dpad-focus" id="tvGoStoreFromComplete">🎁 Vào Cửa hàng đổi quà</button>
+                <button type="button" class="tv-pill-btn orange" id="tvMoreQuizBtn">📝 Làm thêm 5 câu (+25⭐)</button>
+                <button type="button" class="tv-pill-btn" id="tvCompleteHomeBtn">🏠 Về màn hình chính</button>
+              </div>
+            </div>
+
+            <div class="tv-bottom-hint">Số sao tích lũy được lưu trên LXC và đồng bộ ngay sang điện thoại Bố Mẹ</div>
+          `;
+
+          root.querySelector("#tvGoStoreFromComplete").addEventListener("click", () => {
+            state.tvScreen = "store";
+            state.tvStoreTab = "catalog";
+            renderAll();
+          });
+
+          root.querySelector("#tvMoreQuizBtn").addEventListener("click", () => {
+            child.stars += 25;
+            child.totalEarned += 25;
+            state.lastQuizBonusClaimed = 25;
+            addLog(child.id, "Làm thêm bài tích sao (5/5 câu — không mở TV)", 25);
+            renderAll();
+            showTvToast("⭐ +25 sao nữa! Tổng ví: " + child.stars + " ⭐");
+          });
+
+          root.querySelector("#tvCompleteHomeBtn").addEventListener("click", () => {
+            state.tvScreen = "home";
+            renderAll();
+          });
+        }
+
+        function renderTvModal() {
+          const host = document.getElementById("tvModalHost");
+          if (state.tvScreen === "home" && state.tvActionChildId) {
+            const c = getChild(state.tvActionChildId);
+            // Modal Safety: clicking overlay MUST NOT close modal
+            host.innerHTML = `
+              <div class="tv-modal-overlay" role="dialog" aria-modal="true" aria-label="Chọn hoạt động cho ${esc(c.name)}">
+                <div class="tv-action-modal-card">
+                  <button type="button" class="tv-modal-close" id="tvActionCloseX" aria-label="Đóng">✕</button>
+                  <div style="display:inline-flex; align-items:center; gap:0.8cqw; margin-bottom:0.3cqw;">
+                    <span style="width:3.4cqw; height:3.4cqw; border-radius:999px; background:${c.bgSoft}; display:grid; place-items:center; font-size:2cqw;">${c.avatar}</span>
+                    <div style="text-align:left;">
+                      <div style="font-size:1.7cqw; font-weight:900; color:var(--text-strong);">${esc(c.name)} muốn làm gì?</div>
+                      <div style="font-size:1cqw; font-weight:700; color:var(--text-muted);">Đang có <span style="color:#B45309;">⭐ ${c.stars} sao</span> • Quỹ TV còn <span style="color:var(--pipo-green);">${c.remainingMin}/${c.limitMin} phút</span></div>
+                    </div>
+                  </div>
+
+                  <div class="tv-action-choice-grid">
+                    <button type="button" class="tv-choice-btn watch" id="tvChoiceWatch">
+                      <span style="font-size:2.8cqw;">📺</span>
+                      <div class="tv-choice-title">Xem TV</div>
+                      <div class="tv-choice-desc">Mở khóa xem TV như hiện tại (vẫn được +5⭐/câu nếu cần làm bài)</div>
+                    </button>
+
+                    <button type="button" class="tv-choice-btn earn dpad-focus" id="tvChoiceEarnQuiz">
+                      <span class="tv-choice-badge">Không mở TV</span>
+                      <span style="font-size:2.6cqw;">📝</span>
+                      <div class="tv-choice-title">Làm bài tích sao</div>
+                      <div class="tv-choice-desc">Chỉ học kiếm +5⭐/câu, không mở TV &amp; không trừ giờ xem hôm nay</div>
+                    </button>
+
+                    <button type="button" class="tv-choice-btn store" id="tvChoiceStore">
+                      <span style="font-size:2.8cqw;">🎁</span>
+                      <div class="tv-choice-title">Cửa hàng quà</div>
+                      <div class="tv-choice-desc">Đổi quà ngoài đời, đổi + phút xem TV &amp; xem quà đã đổi</div>
+                    </button>
+                  </div>
+
+                  <div style="margin-top:1.3cqw;">
+                    <button type="button" class="tv-pill-btn" id="tvActionBackBtn">← Quay lại chọn bé khác</button>
+                  </div>
+                </div>
+              </div>
+            `;
+            const closeAction = () => {
+              state.tvActionChildId = null;
+              renderTvModal();
+            };
+            host.querySelector("#tvActionCloseX").addEventListener("click", closeAction);
+            host.querySelector("#tvActionBackBtn").addEventListener("click", closeAction);
+            host.querySelector("#tvChoiceWatch").addEventListener("click", () => {
+              state.tvActionChildId = null;
+              renderTvModal();
+              showTvToast("📺 " + c.name + ": Mở khóa xem TV như hiện tại (+5⭐/câu)");
+            });
+            host.querySelector("#tvChoiceEarnQuiz").addEventListener("click", () => {
+              state.tvActionChildId = null;
+              c.stars += 25;
+              c.totalEarned += 25;
+              state.lastQuizBonusClaimed = 25;
+              addLog(c.id, "Làm bài tích sao (5/5 câu — không mở TV)", 25);
+              state.tvScreen = "complete";
+              renderAll();
+              showTvToast("📝 Không mở TV! Đã cộng +25 ⭐ vào ví của " + c.name);
+            });
+            host.querySelector("#tvChoiceStore").addEventListener("click", () => {
+              state.tvActionChildId = null;
+              state.tvScreen = "store";
+              state.tvStoreTab = "catalog";
+              state.tvFocusIndex = 0;
+              renderAll();
+            });
+            return;
+          }
+
+          const gift = state.gifts.find((g) => g.id === state.tvModalGiftId);
+          if (!gift) {
+            host.innerHTML = "";
+            return;
+          }
+          const child = getChild(state.activeChildId);
+          const after = child.stars - gift.cost;
+
+          // Modal Safety: clicking overlay MUST NOT close modal
+          host.innerHTML = `
+            <div class="tv-modal-overlay" role="dialog" aria-modal="true" aria-label="Xác nhận đổi quà">
+              <div class="tv-modal-card">
+                <button type="button" class="tv-modal-close" id="tvModalCloseX" aria-label="Đóng">✕</button>
+                <div style="font-size:3.6cqw; line-height:1;">${esc(gift.icon)}</div>
+                <div style="font-size:1.85cqw; font-weight:900; color:var(--text-strong); margin-top:0.7cqw;">
+                  Đổi “${esc(gift.title)}”?
+                </div>
+                <div class="tv-math-box">
+                  <span style="color:#B45309;">⭐ ${child.stars}</span>
+                  <span style="color:var(--text-muted);">− ${gift.cost} →</span>
+                  <span style="color:var(--pipo-green);">còn ${after} ⭐</span>
+                </div>
+                <div style="font-size:1.05cqw; font-weight:700; color:var(--text-muted); margin-bottom:1.4cqw;">
+                  ${
+                    gift.type === "digital"
+                      ? "✅ Quà kỹ thuật số: sẽ cộng ngay +" + (gift.minutes || 15) + " phút vào quỹ giờ xem hôm nay."
+                      : "📩 Quà ngoài đời thực: sẽ gửi thông báo để Bố Mẹ xác nhận & trao quà."
+                  }
+                </div>
+                <div style="display:flex; justify-content:center; gap:1cqw;">
+                  <button type="button" class="tv-pill-btn" id="tvModalCancel">Hủy bỏ</button>
+                  <button type="button" class="tv-pill-btn primary" id="tvModalConfirm">✓ Xác nhận đổi quà</button>
+                </div>
+              </div>
+            </div>
+          `;
+
+          const closeModal = () => {
+            state.tvModalGiftId = null;
+            renderTvModal();
+          };
+          host.querySelector("#tvModalCloseX").addEventListener("click", closeModal);
+          host.querySelector("#tvModalCancel").addEventListener("click", closeModal);
+          host.querySelector("#tvModalConfirm").addEventListener("click", () => {
+            if (child.stars < gift.cost) {
+              closeModal();
+              return;
+            }
+            child.stars -= gift.cost;
+            child.totalSpent += gift.cost;
+            const time = nowTime();
+            const isDigital = gift.type === "digital";
+            if (isDigital) {
+              const addMin = gift.minutes || 15;
+              child.remainingMin += addMin;
+              child.limitMin += addMin;
+            }
+            state.redemptions.unshift({
+              id: "rd_" + ++nextId,
+              childId: child.id,
+              giftId: gift.id,
+              icon: gift.icon,
+              title: gift.title,
+              cost: gift.cost,
+              type: gift.type,
+              status: isDigital ? "fulfilled" : "pending",
+              time,
+            });
+            addLog(
+              child.id,
+              (isDigital ? "Đổi tự động: " : "Đổi quà (chờ trao): ") + gift.title,
+              -gift.cost
+            );
+            state.tvModalGiftId = null;
+            state.tvStoreTab = "my_gifts";
+            renderAll();
+            showTvToast(
+              isDigital
+                ? "🎉 Đã cộng +" + (gift.minutes || 15) + " phút cho " + child.name + "!"
+                : "🎁 Đã gửi yêu cầu đổi quà tới Bố Mẹ!"
+            );
+            showPwaToast(
+              isDigital
+                ? "📺 " + child.name + " vừa đổi " + gift.title
+                : "🔔 " + child.name + " vừa xin đổi " + gift.title
+            );
+          });
+        }
+
+        function renderTv() {
+          const root = document.getElementById("tvScreenRoot");
+          if (state.tvScreen === "home") renderTvHome(root);
+          else if (state.tvScreen === "complete") renderTvComplete(root);
+          else renderTvStore(root);
+          renderTvModal();
+        }
+
+        /* ===== Render Parent Web PWA ===== */
+        function renderPwa() {
+          const body = document.getElementById("pwaBody");
+          const pending = state.redemptions.filter((r) => r.status === "pending");
+          const navBadge = document.getElementById("pwaNavBadge");
+          navBadge.textContent = String(pending.length);
+          navBadge.classList.toggle("hidden", pending.length === 0);
+
+          const pendingHtml =
+            pending.length === 0
+              ? `<div class="empty-box">Chưa có yêu cầu nào đang chờ trao. Hãy thử đổi 1 món quà trên màn hình TV bên cạnh!</div>`
+              : pending
+                  .map((r) => {
+                    const c = getChild(r.childId);
+                    return `
+                      <div class="req-item">
+                        <div class="req-top">
+                          <div class="req-info">
+                            <div class="req-icon">${esc(r.icon)}</div>
+                            <div style="min-width:0;">
+                              <div class="req-title">${esc(c.avatar)} ${esc(c.name)} · ${esc(r.title)}</div>
+                              <div class="req-meta">Yêu cầu lúc ${esc(r.time)} · Sao đã tạm giữ</div>
+                            </div>
+                          </div>
+                          <span class="req-stars">⭐ ${r.cost}</span>
+                        </div>
+                        <div class="req-actions">
+                          <button type="button" class="pwa-btn green" data-fulfill="${r.id}">✓ Đã trao quà</button>
+                          <button type="button" class="pwa-btn danger-soft" data-reject="${r.id}">✕ Hủy &amp; hoàn sao</button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join("");
+
+          const starChild = getChild(state.pwaStarChildId);
+
+          const subtabsHtml = `
+            <div class="pwa-subtabs" role="tablist" aria-label="Mục con trong tab Live">
+              <button type="button" class="pwa-subtab ${state.pwaLiveSubtab === "control" ? "active" : ""}" data-live-subtab="control">
+                📺 Điều khiển TV
+              </button>
+              <button type="button" class="pwa-subtab ${state.pwaLiveSubtab === "rewards" ? "active" : ""}" data-live-subtab="rewards">
+                🎁 Quà tặng &amp; Sao ${pending.length > 0 ? `<span class="pwa-subtab-badge">${pending.length}</span>` : ""}
+              </button>
+            </div>
+          `;
+
+          if (state.pwaLiveSubtab === "control") {
+            const activeChild = getChild(state.activeChildId);
+            body.innerHTML = `
+              ${subtabsHtml}
+              <section class="pwa-card">
+                <div class="pwa-card-head">
+                  <div class="pwa-card-title">📺 FPT Play 650</div>
+                  <span class="count-pill green">● Online</span>
+                </div>
+                <div class="tv-live-box">
+                  <div style="font-size:0.7rem; font-weight:800; color:var(--pipo-pink);">ĐANG HIỂN THỊ</div>
+                  <div style="font-size:0.95rem; font-weight:900; color:var(--text-strong); margin-top:3px;">
+                    ${activeChild.avatar} ${esc(activeChild.name)} · Còn ${activeChild.remainingMin}/${activeChild.limitMin} phút
+                  </div>
+                  <div style="font-size:0.72rem; font-weight:700; color:var(--text-muted); margin-top:3px;">
+                    Ví sao hiện có: <span style="color:#B45309;">⭐ ${activeChild.stars} sao</span> · Chuỗi ${activeChild.streak} ngày
+                  </div>
+                  <div class="tv-quick-grid">
+                    <button type="button" class="pwa-btn soft" id="ctrlLockBtn">🔒 Khóa TV</button>
+                    <button type="button" class="pwa-btn soft" id="ctrlAdultBtn">🛡 Bố Mẹ</button>
+                    <button type="button" class="pwa-btn primary" id="ctrlPlusBtn">+15 phút</button>
+                  </div>
+                </div>
+              </section>
+              ${
+                pending.length > 0
+                  ? `
+                    <button type="button" class="pending-callout" id="jumpToRewardsBtn">
+                      <span>🔔 Có ${pending.length} yêu cầu đổi quà đang chờ Bố Mẹ trao</span>
+                      <span style="color:var(--pipo-pink); white-space:nowrap;">Xem →</span>
+                    </button>
+                  `
+                  : `<div class="empty-box">Chưa có yêu cầu đổi quà chờ trao. Bấm tab “Quà tặng &amp; Sao” để quản lý quà &amp; thưởng sao.</div>`
+              }
+            `;
+            body.querySelectorAll("[data-live-subtab]").forEach((btn) => {
+              btn.addEventListener("click", () => {
+                state.pwaLiveSubtab = btn.getAttribute("data-live-subtab");
+                renderPwa();
+              });
+            });
+            body.querySelector("#ctrlLockBtn").addEventListener("click", () => showPwaToast("🔒 Đã gửi lệnh khóa TV (mô phỏng)"));
+            body.querySelector("#ctrlAdultBtn").addEventListener("click", () => showPwaToast("🛡 Chuyển chế độ Bố Mẹ (mô phỏng)"));
+            body.querySelector("#ctrlPlusBtn").addEventListener("click", () => {
+              activeChild.remainingMin += 15;
+              activeChild.limitMin += 15;
+              renderAll();
+              showPwaToast("➕ Đã cộng +15 phút cho " + activeChild.name);
+            });
+            const jump = body.querySelector("#jumpToRewardsBtn");
+            if (jump) {
+              jump.addEventListener("click", () => {
+                state.pwaLiveSubtab = "rewards";
+                renderPwa();
+              });
+            }
+            renderPwaModal();
+            return;
+          }
+
+          const statsHtml = state.children
+            .map((c) => {
+              const goal = getGoalGift(c);
+              const pct = goal ? Math.min(100, Math.round((c.stars / goal.cost) * 100)) : 100;
+              return `
+                <div class="star-stat-card">
+                  <div class="star-stat-top">
+                    <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                      <span style="width:32px; height:32px; border-radius:999px; background:${c.bgSoft}; display:grid; place-items:center; font-size:1.1rem; flex-shrink:0;">${c.avatar}</span>
+                      <div style="min-width:0;">
+                        <div style="font-size:0.82rem; font-weight:900; color:var(--text-strong);">${esc(c.name)} <span style="font-size:0.68rem; font-weight:700; color:${c.accent};">· ${esc(c.grade)}</span></div>
+                        <div class="star-stat-meta">
+                          <span>🔥 ${c.streak} ngày</span>
+                          <span>Đã kiếm: <b style="color:var(--pipo-green);">${c.totalEarned}</b></span>
+                          <span>Đã đổi: <b style="color:var(--pipo-pink);">${c.totalSpent}</b></span>
+                        </div>
+                      </div>
+                    </div>
+                    <span class="req-stars">⭐ ${c.stars}</span>
+                  </div>
+                  ${
+                    goal
+                      ? `
+                        <div>
+                          <div style="display:flex; justify-content:space-between; font-size:0.66rem; font-weight:700; color:var(--text-muted); margin-bottom:4px;">
+                            <span>Mục tiêu gần nhất: ${esc(goal.icon)} ${esc(goal.title)}</span>
+                            <span>${c.stars}/${goal.cost} ⭐</span>
+                          </div>
+                          <div class="pwa-progress"><span style="width:${pct}%;"></span></div>
+                        </div>
+                      `
+                      : ""
+                  }
+                </div>
+              `;
+            })
+            .join("");
+
+          const catalogHtml = state.gifts
+            .map((g) => {
+              const scopeTxt =
+                g.scope === "all" ? "Tất cả bé" : "Chỉ " + getChild(g.scope).name;
+              const typeTxt = g.type === "digital" ? "Cộng phút TV" : "Quà ngoài đời";
+              return `
+                <div class="catalog-item">
+                  <div class="catalog-main">
+                    <div class="catalog-emoji">${esc(g.icon)}</div>
+                    <div style="min-width:0;">
+                      <div class="catalog-name">${esc(g.title)}</div>
+                      <div class="catalog-sub">⭐ ${g.cost} · ${typeTxt} · ${esc(scopeTxt)}</div>
+                    </div>
+                  </div>
+                  <div class="catalog-tools">
+                    <button type="button" class="icon-btn" title="Sửa nhanh" data-edit-gift="${g.id}">✎</button>
+                    <button type="button" class="icon-btn" title="Xóa" data-del-gift="${g.id}">🗑</button>
+                    <button type="button" class="toggle ${g.enabled ? "on" : ""}" title="Ẩn/hiện trên TV" data-toggle-gift="${g.id}" aria-label="Bật tắt ${esc(g.title)}"></button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+
+          const logsHtml = state.starLogs
+            .slice(0, 6)
+            .map((l) => {
+              const c = getChild(l.childId);
+              return `
+                <div class="log-row">
+                  <div style="min-width:0;">
+                    <div style="font-weight:700; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                      ${esc(c.avatar)} ${esc(c.name)} — ${esc(l.text)}
+                    </div>
+                    <div style="font-size:0.65rem; color:var(--text-muted);">${esc(l.time)}</div>
+                  </div>
+                  <span class="log-delta ${l.delta >= 0 ? "plus" : "minus"}">${l.delta >= 0 ? "+" : ""}${l.delta} ⭐</span>
+                </div>
+              `;
+            })
+            .join("");
+
+          body.innerHTML = `
+            ${subtabsHtml}
+
+            <!-- Block 0: Star stats per child -->
+            <section class="pwa-card">
+              <div class="pwa-card-head">
+                <div class="pwa-card-title">📊 Thống kê sao từng bé</div>
+                <span class="count-pill green">Không giới hạn/ngày</span>
+              </div>
+              ${statsHtml}
+            </section>
+
+            <!-- Block 1: Pending redemptions -->
+            <section class="pwa-card">
+              <div class="pwa-card-head">
+                <div class="pwa-card-title">🎟️ Yêu cầu đổi quà chờ trao</div>
+                <span class="count-pill ${pending.length === 0 ? "green" : ""}">${pending.length} chờ</span>
+              </div>
+              ${pendingHtml}
+            </section>
+
+            <!-- Block 2: Quick star grant / deduct -->
+            <section class="pwa-card">
+              <div class="pwa-card-head">
+                <div class="pwa-card-title">⭐ Thưởng / Trừ sao nhanh</div>
+                <span class="count-pill green">${esc(starChild.name)}: ${starChild.stars} ⭐</span>
+              </div>
+              <select class="pwa-select" id="pwaStarChildSelect" aria-label="Chọn bé nhận sao">
+                ${state.children
+                  .map(
+                    (c) => `<option value="${c.id}" ${c.id === state.pwaStarChildId ? "selected" : ""}>${c.avatar} ${esc(c.name)} (${c.grade} — đang có ${c.stars} ⭐)</option>`
+                  )
+                  .join("")}
+              </select>
+              <div class="preset-grid">
+                <button type="button" class="preset-chip" data-star-delta="10" data-star-reason="Dọn đồ chơi">+10 ⭐ Dọn đồ chơi</button>
+                <button type="button" class="preset-chip" data-star-delta="15" data-star-reason="Phụ việc nhà">+15 ⭐ Phụ việc nhà</button>
+                <button type="button" class="preset-chip" data-star-delta="20" data-star-reason="Đọc sách hay">+20 ⭐ Đọc sách</button>
+                <button type="button" class="preset-chip minus" data-star-delta="-10" data-star-reason="Nhắc nhở chưa ngoan">−10 ⭐ Nhắc nhở</button>
+              </div>
+              <div class="custom-star-row">
+                <input type="number" class="pwa-input" id="customStarVal" value="5" min="-200" max="200" aria-label="Số sao" />
+                <input type="text" class="pwa-input" id="customStarReason" placeholder="Lý do (vd: tự giác học)" />
+                <button type="button" class="pwa-btn primary" id="applyCustomStarBtn">Ghi</button>
+              </div>
+            </section>
+
+            <!-- Block 3: Catalog CRUD -->
+            <section class="pwa-card">
+              <div class="pwa-card-head">
+                <div class="pwa-card-title">🛍️ Danh mục Cửa hàng quà</div>
+                <button type="button" class="pwa-btn primary" id="openAddGiftModal" style="padding:6px 10px; font-size:0.7rem;">+ Thêm món quà</button>
+              </div>
+              ${catalogHtml || `<div class="empty-box">Chưa có món quà nào.</div>`}
+            </section>
+
+            <!-- Block 4: Star & redemption history -->
+            <section class="pwa-card">
+              <div class="pwa-card-head">
+                <div class="pwa-card-title">🕒 Biến động sao gần đây</div>
+              </div>
+              ${logsHtml}
+            </section>
+          `;
+
+          // Wire actions
+          body.querySelectorAll("[data-live-subtab]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.pwaLiveSubtab = btn.getAttribute("data-live-subtab");
+              renderPwa();
+            });
+          });
+
+          body.querySelectorAll("[data-fulfill]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const rd = state.redemptions.find((x) => x.id === btn.getAttribute("data-fulfill"));
+              if (!rd) return;
+              rd.status = "fulfilled";
+              renderAll();
+              showPwaToast("✅ Đã xác nhận trao: " + rd.title);
+              showTvToast("🎉 Bố Mẹ đã trao quà: " + rd.title + "!");
+            });
+          });
+
+          body.querySelectorAll("[data-reject]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const rd = state.redemptions.find((x) => x.id === btn.getAttribute("data-reject"));
+              if (!rd) return;
+              rd.status = "rejected";
+              const c = getChild(rd.childId);
+              c.stars += rd.cost;
+              c.totalSpent = Math.max(0, c.totalSpent - rd.cost);
+              addLog(c.id, "Hoàn sao do hủy đổi: " + rd.title, rd.cost);
+              renderAll();
+              showPwaToast("↩ Đã hủy & hoàn +" + rd.cost + " ⭐ cho " + c.name);
+              showTvToast("↩ Đã hoàn +" + rd.cost + " ⭐ vào ví của " + c.name);
+            });
+          });
+
+          body.querySelector("#pwaStarChildSelect").addEventListener("change", (e) => {
+            state.pwaStarChildId = e.target.value;
+            renderPwa();
+          });
+
+          body.querySelectorAll("[data-star-delta]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const delta = Number(btn.getAttribute("data-star-delta"));
+              const reason = btn.getAttribute("data-star-reason");
+              applyStarDelta(state.pwaStarChildId, delta, reason);
+            });
+          });
+
+          body.querySelector("#applyCustomStarBtn").addEventListener("click", () => {
+            const delta = parseInt(body.querySelector("#customStarVal").value, 10);
+            const reason = body.querySelector("#customStarReason").value.trim() || "Điều chỉnh sao thủ công";
+            if (!delta || Number.isNaN(delta)) {
+              showPwaToast("Nhập số sao khác 0 nhé!");
+              return;
+            }
+            applyStarDelta(state.pwaStarChildId, delta, reason);
+          });
+
+          body.querySelector("#openAddGiftModal").addEventListener("click", () => {
+            state.pwaEditGiftId = null;
+            state.pwaModalOpen = true;
+            renderPwaModal();
+          });
+
+          body.querySelectorAll("[data-edit-gift]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              state.pwaEditGiftId = btn.getAttribute("data-edit-gift");
+              state.pwaModalOpen = true;
+              renderPwaModal();
+            });
+          });
+
+          body.querySelectorAll("[data-del-gift]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const id = btn.getAttribute("data-del-gift");
+              state.gifts = state.gifts.filter((g) => g.id !== id);
+              renderAll();
+              showPwaToast("🗑 Đã xóa món quà khỏi danh mục");
+            });
+          });
+
+          body.querySelectorAll("[data-toggle-gift]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const g = state.gifts.find((x) => x.id === btn.getAttribute("data-toggle-gift"));
+              if (!g) return;
+              g.enabled = !g.enabled;
+              renderAll();
+              showPwaToast((g.enabled ? "Hiện" : "Ẩn") + " trên TV: " + g.title);
+            });
+          });
+
+          renderPwaModal();
+        }
+
+        function applyStarDelta(childId, delta, reason) {
+          const c = getChild(childId);
+          c.stars = Math.max(0, c.stars + delta);
+          if (delta > 0) c.totalEarned += delta;
+          addLog(c.id, "Bố Mẹ: " + reason, delta);
+          renderAll();
+          const sign = delta > 0 ? "+" : "";
+          showPwaToast(c.name + " " + sign + delta + " ⭐ (" + reason + ")");
+          showTvToast("⭐ " + c.name + " " + sign + delta + " sao: " + reason);
+        }
+
+        function renderPwaModal() {
+          const host = document.getElementById("pwaModalHost");
+          if (!state.pwaModalOpen) {
+            host.innerHTML = "";
+            return;
+          }
+          const editing = state.pwaEditGiftId
+            ? state.gifts.find((g) => g.id === state.pwaEditGiftId)
+            : null;
+
+          // Modal Safety: overlay click does NOT close modal
+          host.innerHTML = `
+            <div class="pwa-modal-overlay" role="dialog" aria-modal="true" aria-label="${editing ? "Sửa món quà" : "Thêm món quà mới"}">
+              <div class="pwa-modal-card">
+                <div class="pwa-modal-head">
+                  <h3>${editing ? "✎ Sửa món quà" : "🎁 Thêm món quà mới"}</h3>
+                  <button type="button" class="pwa-close-x" id="pwaModalCloseX" aria-label="Đóng">✕</button>
+                </div>
+                <div class="form-grid">
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="gmIcon">Icon (emoji)</label>
+                      <input id="gmIcon" class="pwa-input" value="${esc(editing ? editing.icon : "🧸")}" maxlength="4" />
+                    </div>
+                    <div class="field">
+                      <label for="gmCost">Giá đổi (⭐)</label>
+                      <input id="gmCost" type="number" class="pwa-input" value="${editing ? editing.cost : 60}" min="5" max="2000" />
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="gmTitle">Tên món quà</label>
+                    <input id="gmTitle" class="pwa-input" value="${esc(editing ? editing.title : "")}" placeholder="Ví dụ: Gấu bông nhỏ / Đi bơi" />
+                  </div>
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="gmType">Loại quà</label>
+                      <select id="gmType" class="pwa-select">
+                        <option value="physical" ${!editing || editing.type === "physical" ? "selected" : ""}>Quà ngoài đời</option>
+                        <option value="digital" ${editing && editing.type === "digital" ? "selected" : ""}>Cộng phút TV</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="gmScope">Áp dụng cho</label>
+                      <select id="gmScope" class="pwa-select">
+                        <option value="all" ${!editing || editing.scope === "all" ? "selected" : ""}>Tất cả bé</option>
+                        ${state.children
+                          .map(
+                            (c) => `<option value="${c.id}" ${editing && editing.scope === c.id ? "selected" : ""}>Chỉ ${esc(c.name)}</option>`
+                          )
+                          .join("")}
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field ${editing && editing.type === "digital" ? "" : "hidden"}" id="gmMinutesWrap">
+                    <label for="gmMinutes">Số phút TV cộng thêm</label>
+                    <input id="gmMinutes" type="number" class="pwa-input" value="${editing && editing.minutes ? editing.minutes : 15}" min="5" max="120" />
+                  </div>
+                  <div class="field">
+                    <label for="gmDesc">Mô tả ngắn</label>
+                    <input id="gmDesc" class="pwa-input" value="${esc(editing ? editing.desc : "")}" placeholder="Hiện nhỏ bên dưới tên quà trên TV" />
+                  </div>
+                  <div class="onboard-hint">Mẹo: Modal không tự đóng khi chạm ra ngoài để tránh mất dữ liệu đang nhập.</div>
+                  <div class="req-actions" style="margin-top:4px;">
+                    <button type="button" class="pwa-btn soft" id="pwaModalCancel">Hủy bỏ</button>
+                    <button type="button" class="pwa-btn primary" id="pwaModalSave">${editing ? "Lưu thay đổi" : "Thêm lên TV"}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+
+          const closeModal = () => {
+            state.pwaModalOpen = false;
+            state.pwaEditGiftId = null;
+            renderPwaModal();
+          };
+          host.querySelector("#pwaModalCloseX").addEventListener("click", closeModal);
+          host.querySelector("#pwaModalCancel").addEventListener("click", closeModal);
+
+          const typeSel = host.querySelector("#gmType");
+          const minWrap = host.querySelector("#gmMinutesWrap");
+          typeSel.addEventListener("change", () => {
+            minWrap.classList.toggle("hidden", typeSel.value !== "digital");
+          });
+
+          host.querySelector("#pwaModalSave").addEventListener("click", () => {
+            const title = host.querySelector("#gmTitle").value.trim();
+            const icon = host.querySelector("#gmIcon").value.trim() || "🎁";
+            const cost = Math.max(1, parseInt(host.querySelector("#gmCost").value, 10) || 50);
+            const type = host.querySelector("#gmType").value;
+            const scope = host.querySelector("#gmScope").value;
+            const minutes = type === "digital" ? Math.max(5, parseInt(host.querySelector("#gmMinutes").value, 10) || 15) : 0;
+            const desc = host.querySelector("#gmDesc").value.trim() || (type === "digital" ? "Cộng ngay vào giờ xem TV hôm nay" : "Đổi thưởng ngoài đời thực cùng Bố Mẹ");
+
+            if (!title) {
+              showPwaToast("Vui lòng nhập tên món quà!");
+              return;
+            }
+
+            if (editing) {
+              editing.icon = icon;
+              editing.title = title;
+              editing.cost = cost;
+              editing.type = type;
+              editing.scope = scope;
+              editing.minutes = minutes;
+              editing.desc = desc;
+              showPwaToast("✅ Đã cập nhật: " + title);
+            } else {
+              state.gifts.push({
+                id: "g_" + ++nextId,
+                icon,
+                title,
+                cost,
+                type,
+                minutes,
+                desc,
+                bg: type === "digital" ? "#DCFCE7" : "#FCE7F3",
+                scope,
+                enabled: true,
+              });
+              showPwaToast("🎉 Đã thêm quà mới lên TV!");
+              showTvToast("🆕 Có món quà mới: " + icon + " " + title);
+            }
+            state.pwaModalOpen = false;
+            state.pwaEditGiftId = null;
+            renderAll();
+          });
+        }
+
+        function renderAll() {
+          renderStudioBar();
+          renderTv();
+          renderPwa();
+        }
+
+        /* ===== Global Events ===== */
+        document.querySelectorAll(".seg-btn[data-view]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.viewMode = btn.getAttribute("data-view");
+            renderStudioBar();
+          });
+        });
+
+        document.querySelectorAll("#tvSubnav button[data-screen]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.tvScreen = btn.getAttribute("data-screen");
+            state.tvActionChildId = null;
+            state.tvModalGiftId = null;
+            renderAll();
+          });
+        });
+
+        document.getElementById("resetDemoBtn").addEventListener("click", () => {
+          state = createInitialState();
+          renderAll();
+          showTvToast("↺ Đã đặt lại dữ liệu mẫu");
+          showPwaToast("↺ Đã đặt lại dữ liệu mẫu");
+        });
+
+        // Keyboard D-pad support for TV Reward Store
+        document.addEventListener("keydown", (e) => {
+          const tag = (e.target && e.target.tagName) || "";
+          if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+          if (state.pwaModalOpen) return;
+
+          if (e.key === "Escape" && (state.tvModalGiftId || state.tvActionChildId)) {
+            state.tvModalGiftId = null;
+            state.tvActionChildId = null;
+            renderTvModal();
+            return;
+          }
+
+          if (state.tvScreen !== "store" || state.tvStoreTab !== "catalog" || state.tvModalGiftId || state.tvActionChildId) return;
+          const child = getChild(state.activeChildId);
+          const gifts = visibleGiftsFor(child.id);
+          if (gifts.length === 0) return;
+
+          let next = state.tvFocusIndex;
+          if (e.key === "ArrowRight") next = Math.min(gifts.length - 1, next + 1);
+          else if (e.key === "ArrowLeft") next = Math.max(0, next - 1);
+          else if (e.key === "ArrowDown") next = Math.min(gifts.length - 1, next + 3);
+          else if (e.key === "ArrowUp") next = Math.max(0, next - 3);
+          else if (e.key === "Enter") {
+            const g = gifts[state.tvFocusIndex];
+            if (!g) return;
+            e.preventDefault();
+            if (child.stars >= g.cost) {
+              state.tvModalGiftId = g.id;
+              renderTvModal();
+            } else {
+              child.stars += 25;
+              state.lastQuizBonusClaimed = 25;
+              addLog(child.id, "Làm bài tích sao kiếm thêm (5/5 câu)", 25);
+              state.tvScreen = "complete";
+              renderAll();
+            }
+            return;
+          } else {
+            return;
+          }
+
+          if (next !== state.tvFocusIndex) {
+            e.preventDefault();
+            state.tvFocusIndex = next;
+            renderTv();
+          }
+        });
+
+        renderAll();
+      })();
+    </script>
+  </body>
+</html>

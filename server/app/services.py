@@ -8,10 +8,242 @@ from datetime import timedelta
 from typing import Any
 
 from app.integrations.web_push import notify_web_push
-from app.quiz.engine import get_or_create_daily_usage
+from app.quiz.engine import compute_daily_limit_min, get_or_create_daily_usage
 from app.timeutil import now_iso, now_local, today_str
 
 logger = logging.getLogger(__name__)
+
+
+async def send_lock_command(app_state: Any, *, device_id: str | None = None) -> int:
+    hub = app_state.hub
+    clean_id = (device_id or "").strip() or None
+    targets = [clean_id] if clean_id else list(hub.device_states.keys() or ["dev_default"])
+    for tid in targets:
+        hub.update_live(device_id=tid, mode="lock", adult_mode=False, adult_expires_at=None)
+    if clean_id:
+        sent = await hub.broadcast_to_tv("control_command", {"command": "lock"}, device_id=clean_id)
+    else:
+        sent = await hub.broadcast_to_tv("control_command", {"command": "lock"})
+    await hub.broadcast_to_parents("live_update", hub.snapshot_live(clean_id))
+    return sent
+
+
+async def send_adult_mode_command(
+    app_state: Any,
+    enabled: bool,
+    duration_min: int | None = 120,
+    *,
+    device_id: str | None = None,
+) -> dict[str, Any]:
+    hub = app_state.hub
+    tz = app_state.db.settings.timezone
+    clean_id = (device_id or "").strip() or None
+    exp = None
+    if enabled and duration_min:
+        exp = (now_local(tz) + timedelta(minutes=duration_min)).isoformat(timespec="seconds")
+    targets = [clean_id] if clean_id else list(hub.device_states.keys() or ["dev_default"])
+    for tid in targets:
+        hub.update_live(
+            device_id=tid,
+            mode="adult" if enabled else "lock",
+            adult_mode=enabled,
+            adult_expires_at=exp,
+        )
+    adult_payload = {
+        "command": "adult_mode",
+        "enabled": enabled,
+        "duration_min": duration_min,
+        "expires_at": exp,
+    }
+    if clean_id:
+        await hub.broadcast_to_tv("control_command", adult_payload, device_id=clean_id)
+    else:
+        await hub.broadcast_to_tv("control_command", adult_payload)
+    await hub.broadcast_to_parents("live_update", hub.snapshot_live(clean_id))
+    return {"ok": True, "adult_mode": enabled, "expires_at": exp, "device_id": clean_id}
+
+
+async def send_standby_command(app_state: Any, *, device_id: str | None = None) -> int:
+    hub = app_state.hub
+    clean_id = (device_id or "").strip() or None
+    targets = [clean_id] if clean_id else list(hub.device_states.keys() or ["dev_default"])
+    for tid in targets:
+        hub.update_live(device_id=tid, mode="timeout", adult_mode=False, adult_expires_at=None)
+    if clean_id:
+        sent = await hub.broadcast_to_tv("control_command", {"command": "standby"}, device_id=clean_id)
+    else:
+        sent = await hub.broadcast_to_tv("control_command", {"command": "standby"})
+    await hub.broadcast_to_parents("live_update", hub.snapshot_live(clean_id))
+    return sent
+
+
+async def redeem_child_stars(
+    app_state: Any, child_id: str, *, notify_tv: bool = True
+) -> dict[str, Any]:
+    db = app_state.db
+    profile = await db.fetch_one(
+        "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (child_id,)
+    )
+    if not profile:
+        raise KeyError("Không tìm thấy hồ sơ bé.")
+
+    target = int(profile["star_reward_target"])
+    reward_min = int(profile["star_reward_min"])
+
+    cur = await db.conn.execute(
+        """
+        UPDATE child_profiles
+        SET stars = stars - ?
+        WHERE id = ? AND archived = 0 AND stars >= ?
+        """,
+        (target, child_id, target),
+    )
+    claimed = cur.rowcount == 1
+    await cur.close()
+    await db.conn.commit()
+    if not claimed:
+        raise ValueError(f"Bé cần ít nhất {target} sao để đổi +{reward_min} phút thưởng.")
+
+    updated = await db.fetch_one("SELECT stars FROM child_profiles WHERE id = ?", (child_id,))
+    remaining_stars = int(updated["stars"]) if updated else 0
+    ts = now_iso(db.settings.timezone)
+    await db.conn.execute(
+        """
+        INSERT INTO star_transactions (id, child_id, delta, balance_after, source, reason, ref_id, created_at)
+        VALUES (?, ?, ?, ?, 'redeem', ?, '', ?)
+        """,
+        (
+            f"stx_{uuid.uuid4().hex[:12]}",
+            child_id,
+            -target,
+            remaining_stars,
+            f"Đổi +{reward_min} phút xem TV",
+            ts,
+        ),
+    )
+    await db.conn.commit()
+    bonus = await grant_bonus_minutes(app_state, child_id, reward_min, notify_tv=notify_tv)
+    return {
+        "ok": True,
+        "child_name": profile["name"],
+        "stars_spent": target,
+        "remaining_stars": remaining_stars,
+        "granted_seconds": reward_min * 60,
+        **bonus,
+    }
+
+
+async def redeem_reward_item(
+    app_state: Any,
+    child_id: str,
+    reward_id: str,
+    *,
+    device_id: str = "",
+) -> dict[str, Any]:
+    db = app_state.db
+    profile = await db.fetch_one(
+        "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (child_id,)
+    )
+    if not profile:
+        raise KeyError("Không tìm thấy hồ sơ bé.")
+
+    reward = await db.fetch_one(
+        "SELECT * FROM reward_items WHERE id = ? AND enabled = 1", (reward_id,)
+    )
+    if not reward:
+        raise KeyError("Không tìm thấy món quà hoặc quà đã tạm ẩn.")
+    if reward["child_id"] and reward["child_id"] != child_id:
+        raise ValueError("Món quà này không dành cho bé hiện tại.")
+
+    cost = int(reward["star_cost"])
+    cur = await db.conn.execute(
+        """
+        UPDATE child_profiles
+        SET stars = stars - ?
+        WHERE id = ? AND archived = 0 AND stars >= ?
+        """,
+        (cost, child_id, cost),
+    )
+    claimed = cur.rowcount == 1
+    await cur.close()
+    if not claimed:
+        await db.conn.commit()
+        raise ValueError(f"Bé cần ít nhất {cost} sao để đổi \"{reward['title']}\".")
+
+    updated = await db.fetch_one("SELECT stars FROM child_profiles WHERE id = ?", (child_id,))
+    remaining_stars = int(updated["stars"]) if updated else 0
+    ts = now_iso(db.settings.timezone)
+    rd_id = f"rd_{uuid.uuid4().hex[:10]}"
+    rtype = str(reward["reward_type"])
+    mins = int(reward["minutes_value"] or 0) if rtype == "tv_minutes" else 0
+    status_val = "fulfilled" if rtype == "tv_minutes" else "pending"
+    decided_by = "auto_system" if rtype == "tv_minutes" else None
+    decided_at = ts if rtype == "tv_minutes" else None
+
+    await db.conn.execute(
+        """
+        INSERT INTO reward_redemptions (
+            id, child_id, reward_id, device_id, reward_title, reward_icon,
+            reward_type, star_cost, minutes_value, status, decided_by, created_at, decided_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            rd_id,
+            child_id,
+            reward_id,
+            (device_id or "").strip(),
+            reward["title"],
+            reward["icon"],
+            rtype,
+            cost,
+            mins,
+            status_val,
+            decided_by,
+            ts,
+            decided_at,
+        ),
+    )
+    await db.conn.execute(
+        """
+        INSERT INTO star_transactions (id, child_id, delta, balance_after, source, reason, ref_id, created_at)
+        VALUES (?, ?, ?, ?, 'redeem', ?, ?, ?)
+        """,
+        (
+            f"stx_{uuid.uuid4().hex[:12]}",
+            child_id,
+            -cost,
+            remaining_stars,
+            f"Đổi quà: {reward['title']}",
+            rd_id,
+            ts,
+        ),
+    )
+    await db.conn.commit()
+
+    granted_seconds = 0
+    session_expires_at = None
+    if rtype == "tv_minutes" and mins > 0:
+        bonus = await grant_bonus_minutes(app_state, child_id, mins, notify_tv=True)
+        granted_seconds = mins * 60
+        session_expires_at = bonus.get("session_expires_at")
+
+    return {
+        "ok": True,
+        "id": rd_id,
+        "child_id": child_id,
+        "child_name": profile["name"],
+        "reward_id": reward_id,
+        "reward_title": reward["title"],
+        "reward_icon": reward["icon"],
+        "reward_type": rtype,
+        "star_cost": cost,
+        "minutes_value": mins,
+        "status": status_val,
+        "remaining_stars": remaining_stars,
+        "granted_seconds": granted_seconds,
+        "session_expires_at": session_expires_at,
+        "created_at": ts,
+    }
 
 
 def run_in_background(app_state: Any, *jobs: Coroutine[Any, Any, Any]) -> None:
@@ -47,25 +279,28 @@ async def send_tv_message(
     tts: bool = True,
     duration_sec: int = 20,
     sender: str = "Bố Mẹ",
+    device_id: str | None = None,
 ) -> dict[str, Any]:
     db = app_state.db
     msg_id = f"msg_{uuid.uuid4().hex[:10]}"
     ts = now_iso(db.settings.timezone)
     dtype = "popup" if display_type == "popup" else "banner"
     dur = 0 if dtype == "popup" else max(5, min(120, int(duration_sec or 20)))
+    target_dev = (device_id or "").strip()
 
     await db.conn.execute(
         """
-        INSERT INTO tv_messages (id, sender, text, display_type, tts, duration_sec, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'sent', ?)
+        INSERT INTO tv_messages (id, sender, device_id, text, display_type, tts, duration_sec, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'sent', ?)
         """,
-        (msg_id, sender, text.strip(), dtype, 1 if tts else 0, dur, ts),
+        (msg_id, sender, target_dev, text.strip(), dtype, 1 if tts else 0, dur, ts),
     )
     await db.conn.commit()
 
     payload = {
         "id": msg_id,
         "sender": sender,
+        "device_id": target_dev,
         "text": text.strip(),
         "display_type": dtype,
         "tts": bool(tts),
@@ -75,7 +310,10 @@ async def send_tv_message(
         "created_at": ts,
         "acked_at": None,
     }
-    await app_state.hub.broadcast_to_tv("tv_message", payload)
+    if target_dev:
+        await app_state.hub.broadcast_to_tv("tv_message", payload, device_id=target_dev)
+    else:
+        await app_state.hub.broadcast_to_tv("tv_message", payload)
     await app_state.hub.broadcast_to_parents("tv_message", payload)
     return payload
 
@@ -198,3 +436,162 @@ async def decide_overtime_request(
         f"Đã duyệt +{mins} phút cho {payload['child_name']}" if status == "approved" else f"Đã từ chối yêu cầu của {payload['child_name']}",
     )
     return payload
+
+
+async def decide_reward_redemption(
+    app_state: Any,
+    redemption_id: str,
+    decision: str,
+    *,
+    decided_by: str = "parent_pwa",
+) -> dict[str, Any]:
+    if decision not in ("fulfill", "reject"):
+        raise ValueError("Quyết định phải là 'fulfill' hoặc 'reject'.")
+    db = app_state.db
+    row = await db.fetch_one(
+        """
+        SELECT r.*, p.name AS child_name
+        FROM reward_redemptions r
+        LEFT JOIN child_profiles p ON p.id = r.child_id
+        WHERE r.id = ?
+        """,
+        (redemption_id,),
+    )
+    if not row:
+        raise KeyError("Không tìm thấy yêu cầu đổi quà.")
+    if row["status"] != "pending":
+        raise ValueError("Yêu cầu này đã được xử lý trước đó.")
+
+    next_status = "fulfilled" if decision == "fulfill" else "rejected"
+    ts = now_iso(db.settings.timezone)
+    cur = await db.conn.execute(
+        """
+        UPDATE reward_redemptions
+        SET status = ?, decided_by = ?, decided_at = ?
+        WHERE id = ? AND status = 'pending'
+        """,
+        (next_status, decided_by, ts, redemption_id),
+    )
+    claimed = cur.rowcount == 1
+    await cur.close()
+    if not claimed:
+        await db.conn.commit()
+        raise ValueError("Yêu cầu này đã được xử lý trước đó.")
+
+    refunded_stars = 0
+    if next_status == "rejected":
+        cost = int(row["star_cost"])
+        refunded_stars = cost
+        await db.conn.execute(
+            "UPDATE child_profiles SET stars = stars + ? WHERE id = ?",
+            (cost, row["child_id"]),
+        )
+        updated = await db.fetch_one("SELECT stars FROM child_profiles WHERE id = ?", (row["child_id"],))
+        bal = int(updated["stars"]) if updated else cost
+        await db.conn.execute(
+            """
+            INSERT INTO star_transactions (id, child_id, delta, balance_after, source, reason, ref_id, created_at)
+            VALUES (?, ?, ?, ?, 'refund', ?, ?, ?)
+            """,
+            (
+                f"stx_{uuid.uuid4().hex[:12]}",
+                row["child_id"],
+                cost,
+                bal,
+                f"Hoàn sao do hủy đổi: {row['reward_title']}",
+                redemption_id,
+                ts,
+            ),
+        )
+    await db.conn.commit()
+
+    payload = {
+        "ok": True,
+        "id": redemption_id,
+        "child_id": row["child_id"],
+        "child_name": row.get("child_name") or row["child_id"],
+        "reward_title": row["reward_title"],
+        "reward_icon": row["reward_icon"],
+        "star_cost": int(row["star_cost"]),
+        "status": next_status,
+        "refunded_stars": refunded_stars,
+        "decided_by": decided_by,
+        "decided_at": ts,
+    }
+    await app_state.hub.broadcast_to_tv("reward_decided", payload)
+    await app_state.hub.broadcast_to_parents("reward_decided", payload)
+    await app_state.hub.broadcast_to_tv("config_updated", {"scope": "rewards"})
+    await app_state.hub.broadcast_to_parents("config_updated", {"scope": "rewards"})
+    push_body = (
+        f"Đã trao {payload['reward_icon']} {payload['reward_title']} cho {payload['child_name']}"
+        if next_status == "fulfilled"
+        else f"Đã hủy đổi {payload['reward_title']} và hoàn {refunded_stars} ⭐ cho {payload['child_name']}"
+    )
+    await notify_web_push(db, "Pipo KidTV — Đổi quà", push_body)
+    return payload
+
+
+async def build_daily_report_text(db: Any, date_s: str | None = None) -> str:
+    tz_name = db.settings.timezone
+    d = date_s or today_str(tz_name)
+    profiles = await db.fetch_all(
+        "SELECT * FROM child_profiles WHERE archived = 0 ORDER BY sort_order, created_at"
+    )
+    lines = [f"📊 TỔNG KẾT PIPO KIDTV ({d})"]
+    if not profiles:
+        lines.append("• Chưa có hồ sơ bé nào.")
+        return "\n".join(lines)
+
+    day_start = f"{d}T00:00:00"
+    day_end = f"{d}T23:59:59"
+    for p in profiles:
+        usage = await get_or_create_daily_usage(db, p["id"], d)
+        used_min = int(usage["used_seconds"]) // 60
+        limit_min = compute_daily_limit_min(p, usage, tz_name)
+        att = await db.fetch_one(
+            """
+            SELECT COUNT(*) AS total, SUM(is_correct) AS correct
+            FROM quiz_attempts
+            WHERE child_id = ? AND created_at >= ? AND created_at <= ?
+            """,
+            (p["id"], day_start, day_end),
+        )
+        total_q = int(att["total"] or 0) if att else 0
+        correct_q = int(att["correct"] or 0) if att else 0
+        acc = round((correct_q / total_q) * 100) if total_q > 0 else 0
+
+        top_app = await db.fetch_one(
+            """
+            SELECT app_label, used_seconds
+            FROM daily_app_usage
+            WHERE date_str = ? AND child_id = ?
+            ORDER BY used_seconds DESC
+            LIMIT 1
+            """,
+            (d, p["id"]),
+        )
+        weak = await db.fetch_one(
+            """
+            SELECT topic, SUM(CASE WHEN is_correct = 0 THEN 1 ELSE 0 END) AS wrong
+            FROM quiz_attempts
+            WHERE child_id = ? AND created_at >= ? AND created_at <= ? AND topic != ''
+            GROUP BY topic
+            HAVING wrong > 0
+            ORDER BY wrong DESC
+            LIMIT 1
+            """,
+            (p["id"], day_start, day_end),
+        )
+
+        parts = [f"• {p['avatar']} {p['name']}: xem {used_min}/{limit_min}p"]
+        if total_q > 0:
+            parts.append(f"làm bài {correct_q}/{total_q} đúng ({acc}%)")
+        else:
+            parts.append("chưa làm bài hôm nay")
+        if top_app and int(top_app["used_seconds"]) >= 60:
+            parts.append(f"app nhiều nhất: {top_app['app_label']} ({int(top_app['used_seconds']) // 60}p)")
+        if weak:
+            parts.append(f"hay sai: {weak['topic']}")
+        lines.append(" · ".join(parts))
+
+    return "\n".join(lines)

@@ -3,7 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 from app.quiz.seed_packs import (
+    GRADE1_EXTRA_V1,
     GRADE1_V1,
+    GRADE2_EXTRA_V1,
     GRADE2_V1,
     GRADE3_EXTRA_V1,
     GRADE3_V1,
@@ -11,7 +13,9 @@ from app.quiz.seed_packs import (
     GRADE4_V1,
     GRADE5_EXTRA_V1,
     GRADE5_V1,
+    GRADE6_STEM_V1,
     GRADE6_V1,
+    GRADE7_STEM_V1,
     GRADE7_V1,
     GRADE8_STEM_V1,
     GRADE8_V2,
@@ -245,4 +249,8 @@ SEED_PACKS: dict[str, list[dict[str, Any]]] = {
     "grade3_extra_v1": GRADE3_EXTRA_V1,
     "grade4_extra_v1": GRADE4_EXTRA_V1,
     "grade5_extra_v1": GRADE5_EXTRA_V1,
+    "grade1_extra_v1": GRADE1_EXTRA_V1,
+    "grade2_extra_v1": GRADE2_EXTRA_V1,
+    "grade6_stem_v1": GRADE6_STEM_V1,
+    "grade7_stem_v1": GRADE7_STEM_V1,
 }

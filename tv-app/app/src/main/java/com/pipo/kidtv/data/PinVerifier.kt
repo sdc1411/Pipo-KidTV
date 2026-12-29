@@ -45,4 +45,7 @@ object PinEntryRules {
         parentAttemptFailed || parentPinLength !in 4..MAX_LENGTH -> null
         else -> parentPinLength
     }
+
+    fun autoSubmitLengthByCount(expectedLen: Int, attemptFailed: Boolean): Int? =
+        if (attemptFailed || expectedLen !in 4..MAX_LENGTH) null else expectedLen
 }
