@@ -253,3 +253,36 @@ def test_reclassify_exam_pack_and_bulk_questions(auth_client: TestClient) -> Non
         ).json()["total"]
         == 2
     )
+
+
+def test_quiz_start_excludes_recent_ids_even_with_pinned_exam_pack(
+    auth_client: TestClient, tv_headers: dict[str, str]
+) -> None:
+    for i in range(6):
+        auth_client.post(
+            "/api/questions",
+            json={
+                "subject_id": "math",
+                "grade_group": "Lớp 4",
+                "topic": "Ghim test",
+                "prompt": f"Câu ghim chống lặp số {i}?",
+                "options": ["1", "2", "3", "4"],
+                "answer_index": 0,
+                "explain": "OK",
+                "exam_pack": "Bộ đề ghim 6 câu",
+            },
+        )
+    auth_client.patch("/api/profiles/na", json={"pinned_exam_packs": ["Bộ đề ghim 6 câu"]})
+
+    first = auth_client.post(
+        "/api/tv/quiz/start", headers=tv_headers, json={"child_id": "na", "count": 3}
+    ).json()["questions"]
+    first_ids = [q["id"] for q in first]
+
+    second = auth_client.post(
+        "/api/tv/quiz/start",
+        headers=tv_headers,
+        json={"child_id": "na", "count": 3, "exclude_ids": first_ids},
+    ).json()["questions"]
+    second_ids = [q["id"] for q in second]
+    assert set(first_ids).isdisjoint(set(second_ids))

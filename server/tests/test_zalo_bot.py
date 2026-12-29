@@ -394,3 +394,67 @@ async def test_zalo_reward_redemption_private_and_group(
         "SELECT stars FROM child_profiles WHERE id = 'na'"
     )
     assert int(na_row["stars"]) == 60
+
+    # Two pending items -> /qua lists both; /trao 1 and /huyqua 1 (remaining becomes #1)
+    rd3 = auth_client.post(
+        "/api/tv/rewards/redeem",
+        headers=tv_headers,
+        json={"child_id": "na", "reward_id": gift["id"]},
+    ).json()["id"]
+    auth_client.post(
+        "/api/rewards/stars/adjust",
+        json={"child_id": "na", "delta": 40, "reason": "Bù"},
+    )
+    rd4 = auth_client.post(
+        "/api/tv/rewards/redeem",
+        headers=tv_headers,
+        json={"child_id": "na", "reward_id": gift["id"]},
+    ).json()["id"]
+
+    await worker._handle_update(
+        {
+            "message": {
+                "message_id": "rwm3",
+                "chat": {"id": "grp_parents", "chat_type": "GROUP", "title": "Gia đình Pipo"},
+                "from": {"display_name": "Mẹ"},
+                "text": "@PipoBot /qua",
+            }
+        },
+        {"grp_parents"},
+        dummy,  # type: ignore[arg-type]
+        "tok",
+    )
+    assert "1. Bé Na" in replies[-1] and rd3 in replies[-1] and rd4 in replies[-1]
+
+    await worker._handle_update(
+        {
+            "message": {
+                "message_id": "rwm4",
+                "chat": {"id": "grp_parents", "chat_type": "GROUP", "title": "Gia đình Pipo"},
+                "from": {"display_name": "Mẹ"},
+                "text": "@PipoBot /trao 1",
+            }
+        },
+        {"grp_parents"},
+        dummy,  # type: ignore[arg-type]
+        "tok",
+    )
+    assert "Mẹ đã trao" in replies[-1]
+    assert (await app_instance.state.db.fetch_one("SELECT status FROM reward_redemptions WHERE id = ?", (rd3,)))["status"] == "fulfilled"
+
+    # Now only rd4 left -> bare /huyqua works without code or number
+    await worker._handle_update(
+        {
+            "message": {
+                "message_id": "rwm5",
+                "chat": {"id": "grp_parents", "chat_type": "GROUP", "title": "Gia đình Pipo"},
+                "from": {"display_name": "Bố"},
+                "text": "@PipoBot /huyqua",
+            }
+        },
+        {"grp_parents"},
+        dummy,  # type: ignore[arg-type]
+        "tok",
+    )
+    assert "Bố đã hủy đổi" in replies[-1]
+    assert (await app_instance.state.db.fetch_one("SELECT status FROM reward_redemptions WHERE id = ?", (rd4,)))["status"] == "rejected"

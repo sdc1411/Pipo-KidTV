@@ -531,6 +531,55 @@ async def decide_reward_redemption(
     return payload
 
 
+async def list_pending_redemptions(db: Any) -> list[dict[str, Any]]:
+    return await db.fetch_all(
+        """
+        SELECT r.*, p.name AS child_name
+        FROM reward_redemptions r
+        LEFT JOIN child_profiles p ON p.id = r.child_id
+        WHERE r.status = 'pending'
+        ORDER BY r.created_at ASC, r.rowid ASC
+        """
+    )
+
+
+def format_pending_redemptions_text(rows: list[dict[str, Any]]) -> str:
+    if not rows:
+        return "🎁 Hiện không có yêu cầu đổi quà nào đang chờ trao."
+    lines = ["🎁 DANH SÁCH ĐỔI QUÀ ĐANG CHỜ TRAO:"]
+    for idx, r in enumerate(rows, start=1):
+        lines.append(
+            f"{idx}. {r.get('child_name') or r['child_id']} · {r.get('reward_icon') or '🎁'} "
+            f"{r['reward_title']} ({r['star_cost']} ⭐) · mã {r['id']}"
+        )
+    lines.append("💡 Trả lời nhanh: /trao <số> hoặc /huyqua <số> (vd: /trao 1)")
+    return "\n".join(lines)
+
+
+async def resolve_pending_redemption_id(db: Any, raw_arg: str) -> tuple[str | None, str]:
+    """Resolve an explicit rd_xxx id, a 1-based queue index, or empty arg (when exactly 1 pending)."""
+    arg = (raw_arg or "").strip()
+    if arg:
+        tok = arg.split()[0]
+        if tok.isdigit():
+            rows = await list_pending_redemptions(db)
+            idx = int(tok)
+            if 1 <= idx <= len(rows):
+                return str(rows[idx - 1]["id"]), ""
+            return None, format_pending_redemptions_text(rows)
+        return tok, ""
+
+    rows = await list_pending_redemptions(db)
+    if len(rows) == 1:
+        return str(rows[0]["id"]), ""
+    if len(rows) == 0:
+        return None, "🎁 Hiện không có yêu cầu đổi quà nào đang chờ trao."
+    return None, (
+        "Có nhiều yêu cầu đang chờ, vui lòng chọn số thứ tự:\n"
+        + format_pending_redemptions_text(rows)
+    )
+
+
 async def build_daily_report_text(db: Any, date_s: str | None = None) -> str:
     tz_name = db.settings.timezone
     d = date_s or today_str(tz_name)

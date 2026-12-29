@@ -22,6 +22,7 @@ import com.pipo.kidtv.data.OvertimeStatus
 import com.pipo.kidtv.data.PendingQuizSubmission
 import com.pipo.kidtv.data.PinLockedException
 import com.pipo.kidtv.data.PinVerifier
+import com.pipo.kidtv.data.QuestionImageLoader
 import com.pipo.kidtv.data.QuizQuestion
 import com.pipo.kidtv.data.QuizSummaryData
 import com.pipo.kidtv.data.RewardItem
@@ -53,10 +54,24 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var store: LocalStore
     private lateinit var api: KidTvApi
+    private val recentShownIdsByChild = mutableMapOf<String, ArrayDeque<String>>()
+    private var hasQuizQuestions = false
+
+    private fun recordShownQuestion(childId: String, questionId: String) {
+        if (questionId.isBlank()) return
+        val deque = recentShownIdsByChild.getOrPut(childId) { ArrayDeque() }
+        deque.remove(questionId)
+        deque.addLast(questionId)
+        while (deque.size > 40) deque.removeFirst()
+    }
+
+    private fun recentShownIds(childId: String): List<String> =
+        recentShownIdsByChild[childId]?.toList().orEmpty()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = LocalStore(this)
+        QuestionImageLoader.init(this)
         api = KidTvApi(
             baseUrlProvider = { GuardStateHolder.current.serverUrl },
             tokenProvider = { GuardStateHolder.current.tvToken }
@@ -68,11 +83,13 @@ class MainActivity : ComponentActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     val m = GuardStateHolder.current.mode
-                    if (m == TvMode.QUIZ || m == TvMode.REWARD_STORE || m == TvMode.QUIZ_SUMMARY) {
+                    if (m == TvMode.REWARD_STORE || m == TvMode.QUIZ_SUMMARY) {
+                        GuardStateHolder.update { it.copy(mode = TvMode.LOCK) }
+                    } else if (m == TvMode.QUIZ && !hasQuizQuestions) {
                         GuardStateHolder.update { it.copy(mode = TvMode.LOCK) }
                     }
                     if (m == TvMode.WATCH) KidTvGuardService.instance?.continueWatching()
-                    // LOCK, TIMEOUT, BEDTIME deliberately ignore Back
+                    // LOCK, TIMEOUT, BEDTIME deliberately ignore Back; active QUIZ uses BackHandler confirm dialog
                 }
             }
         )
@@ -92,6 +109,11 @@ class MainActivity : ComponentActivity() {
                 var quizSubjectId by remember { mutableStateOf<String?>(null) }
                 var storeNotice by remember { mutableStateOf<String?>(null) }
                 var redeemingStars by remember { mutableStateOf(false) }
+                var openingQuiz by remember { mutableStateOf(false) }
+
+                LaunchedEffect(quizQuestions) {
+                    hasQuizQuestions = quizQuestions.isNotEmpty()
+                }
 
                 LaunchedEffect(ui.mode) {
                     if (ui.mode != TvMode.SETUP) {
@@ -108,18 +130,35 @@ class MainActivity : ComponentActivity() {
                     studyOnly: Boolean = false,
                     subjectId: String? = null
                 ) {
-                    quizEarnBonus = earnBonus
-                    quizStudyOnly = studyOnly
-                    quizSubjectId = subjectId
-                    quizQuestions = runCatching {
-                        api.startQuiz(
-                            childId = profile.id,
-                            count = initialQuizFetchCount(profile.questionsToUnlock),
-                            subjectId = subjectId
-                        )
-                    }.getOrDefault(GuardStateHolder.offlineQuestionsMap[profile.id].orEmpty())
-                    quizSessionKey += 1
-                    GuardStateHolder.update { it.copy(activeChildId = profile.id, mode = TvMode.QUIZ) }
+                    if (openingQuiz) return
+                    openingQuiz = true
+                    try {
+                        quizEarnBonus = earnBonus
+                        quizStudyOnly = studyOnly
+                        quizSubjectId = subjectId
+                        val exclude = recentShownIds(profile.id)
+                        val fetched = runCatching {
+                            api.startQuiz(
+                                childId = profile.id,
+                                count = initialQuizFetchCount(profile.questionsToUnlock),
+                                excludeIds = exclude,
+                                subjectId = subjectId
+                            )
+                        }.getOrNull()
+                        quizQuestions = if (!fetched.isNullOrEmpty()) {
+                            fetched
+                        } else {
+                            val offlineAll = GuardStateHolder.offlineQuestionsMap[profile.id].orEmpty()
+                            val excludeSet = exclude.toSet()
+                            val fresh = offlineAll.filter { it.id !in excludeSet }.shuffled()
+                            val stale = offlineAll.filter { it.id in excludeSet }.shuffled()
+                            fresh + stale
+                        }
+                        quizSessionKey += 1
+                        GuardStateHolder.update { it.copy(activeChildId = profile.id, mode = TvMode.QUIZ) }
+                    } finally {
+                        openingQuiz = false
+                    }
                 }
 
                 fun handleRedeemRewardItem(profile: TvProfile, item: RewardItem) {
@@ -277,9 +316,13 @@ class MainActivity : ComponentActivity() {
                                 onSpeakEnglishSlow = { text -> KidTvGuardService.instance?.speakEnglish(text, slow = true) },
                                 onSpeakVietnamese = { text -> KidTvGuardService.instance?.speakVietnamese(text) },
                                 onNeedMoreQuestions = { excludeIds ->
+                                    val merged = (recentShownIds(active.id) + excludeIds).distinct()
                                     runCatching {
-                                        api.startQuiz(active.id, 15, excludeIds, subjectId = quizSubjectId)
+                                        api.startQuiz(active.id, 15, merged, subjectId = quizSubjectId)
                                     }.getOrDefault(emptyList())
+                                },
+                                onQuestionShown = { qid ->
+                                    recordShownQuestion(active.id, qid)
                                 },
                                 onBack = {
                                     KidTvGuardService.instance?.stopSpeaking()

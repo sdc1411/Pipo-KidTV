@@ -1,6 +1,7 @@
 package com.pipo.kidtv.ui.screens
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +85,7 @@ fun QuizGateScreen(
     onSpeakEnglishSlow: (String) -> Unit = {},
     onSpeakVietnamese: (String) -> Unit = {},
     onNeedMoreQuestions: suspend (excludeIds: List<String>) -> List<QuizQuestion> = { emptyList() },
+    onQuestionShown: (String) -> Unit = {},
     onBack: () -> Unit,
     onComplete: (List<QuizResultItem>) -> Unit
 ) {
@@ -121,6 +123,7 @@ fun QuizGateScreen(
     var submitted by remember(profile.id, sessionKey) { mutableStateOf(false) }
     var lockRemainingSec by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
     var loadingMore by remember(profile.id, sessionKey) { mutableStateOf(false) }
+    var showExitConfirm by remember(profile.id, sessionKey) { mutableStateOf(false) }
     val results = remember(profile.id, sessionKey) { mutableStateListOf<QuizResultItem>() }
     val answeredCorrectIds = remember(profile.id, sessionKey) { mutableSetOf<String>() }
     val wrongPool = remember(profile.id, sessionKey) { mutableStateListOf<QuizQuestion>() }
@@ -130,6 +133,27 @@ fun QuizGateScreen(
 
     val optionAFocus = remember { FocusRequester() }
     val nextBtnFocus = remember { FocusRequester() }
+    val stayBtnFocus = remember { FocusRequester() }
+
+    BackHandler(enabled = !submitted) {
+        showExitConfirm = !showExitConfirm
+    }
+
+    LaunchedEffect(showExitConfirm) {
+        if (showExitConfirm) {
+            withFrameNanos {}
+            delay(60L)
+            runCatching { stayBtnFocus.requestFocus() }
+        } else if (selectedOpt != null && lockRemainingSec == 0) {
+            withFrameNanos {}
+            delay(60L)
+            runCatching { nextBtnFocus.requestFocus() }
+        } else {
+            withFrameNanos {}
+            delay(60L)
+            runCatching { optionAFocus.requestFocus() }
+        }
+    }
 
     val q = currentQuestion
     val subject = subjects.firstOrNull { it.id == q.subjectId }
@@ -198,9 +222,12 @@ fun QuizGateScreen(
     }
 
     LaunchedEffect(stepCounter) {
+        onQuestionShown(q.id)
         withFrameNanos {}
         delay(80L)
-        runCatching { optionAFocus.requestFocus() }
+        if (!showExitConfirm) {
+            runCatching { optionAFocus.requestFocus() }
+        }
         fetchMoreIfNeeded()
         if (!q.ttsText.isNullOrBlank()) {
             delay(200L)
@@ -273,7 +300,7 @@ fun QuizGateScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    DpadFocusableCard(onClick = onBack, cornerRadius = 999.dp) {
+                    DpadFocusableCard(onClick = { showExitConfirm = true }, cornerRadius = 999.dp) {
                         Text(
                             "← Đổi bé",
                             fontSize = 14.sp,
@@ -806,6 +833,99 @@ fun QuizGateScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+
+        if (showExitConfirm) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x990F172A)),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier.widthIn(max = 460.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    color = Color.White,
+                    shadowElevation = 20.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("🤔", fontSize = 44.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Thoát bài tập đang làm?",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                            color = PipoTextMain,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "Con đang làm dở bài tập (đã đúng $solvedCount/$baseGoal câu). " +
+                                "Thoát bây giờ sẽ không được cộng sao lượt này!",
+                            fontSize = 15.sp,
+                            color = PipoTextMuted,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 22.sp
+                        )
+                        Spacer(Modifier.height(20.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            DpadFocusableCard(
+                                onClick = {
+                                    showExitConfirm = false
+                                    onBack()
+                                },
+                                modifier = Modifier.weight(1f),
+                                containerColor = Color(0xFFF1F5F9),
+                                normalBorderColor = Color(0xFFCBD5E1),
+                                cornerRadius = 16.dp
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "Thoát bài tập",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFBE123C)
+                                    )
+                                }
+                            }
+                            DpadFocusableCard(
+                                onClick = { showExitConfirm = false },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(stayBtnFocus),
+                                containerColor = PipoPink,
+                                normalBorderColor = PipoPink,
+                                cornerRadius = 16.dp
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "Tiếp tục làm bài",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

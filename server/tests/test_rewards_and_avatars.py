@@ -487,3 +487,63 @@ def test_badges_computed_and_newly_unlocked(
     unlocked_ids = {b["id"] for b in na_boot["badges"] if b["unlocked"]}
     assert {"first_quiz", "perfect_quiz", "stars_100", "first_gift"}.issubset(unlocked_ids)
     assert na_boot["badges_unlocked"] == len(unlocked_ids)
+
+
+def test_telegram_quick_reward_commands_without_code(
+    auth_client: TestClient, tv_headers: dict[str, str]
+) -> None:
+    from unittest.mock import patch
+
+    from app.integrations.telegram_bot import TelegramBotWorker
+
+    app_instance = auth_client.app
+    auth_client.post(
+        "/api/rewards/stars/adjust",
+        json={"child_id": "na", "delta": 120, "reason": "Thưởng"},
+    )
+    gift = auth_client.post(
+        "/api/rewards/items",
+        json={
+            "title": "Que kem dâu",
+            "icon": "🍦",
+            "star_cost": 40,
+            "reward_type": "physical",
+            "enabled": True,
+        },
+    ).json()
+    rd1 = auth_client.post(
+        "/api/tv/rewards/redeem",
+        headers=tv_headers,
+        json={"child_id": "na", "reward_id": gift["id"]},
+    ).json()["id"]
+
+    worker = TelegramBotWorker(app_instance.state)
+    sent: list[str] = []
+
+    async def fake_send(text: str, reply_markup: dict | None = None) -> bool:
+        sent.append(text)
+        return True
+
+    async def run_checks() -> None:
+        with patch.object(worker, "send_message", new=fake_send):
+            await worker._handle_update(
+                {"message": {"chat": {"id": "123"}, "text": "/qua"}},
+                {"123"},
+                None,  # type: ignore[arg-type]
+                "tok",
+            )
+            assert "1. Bé Na" in sent[-1]
+            # Bare /trao when only 1 pending
+            await worker._handle_update(
+                {"message": {"chat": {"id": "123"}, "text": "/trao"}},
+                {"123"},
+                None,  # type: ignore[arg-type]
+                "tok",
+            )
+            assert "Đã trao" in sent[-1]
+            row1 = await app_instance.state.db.fetch_one(
+                "SELECT status FROM reward_redemptions WHERE id = ?", (rd1,)
+            )
+            assert row1 is not None and row1["status"] == "fulfilled"
+
+    auth_client.portal.call(run_checks)

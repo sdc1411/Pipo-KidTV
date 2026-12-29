@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 ZALO_API_BASE = "https://bot-api.zaloplatforms.com"
 
 _CMD_PATTERN = re.compile(
-    r"(?:^|\s)(/(?:help|huongdan|status|trangthai|report|baocao|msg|nhan|popup|lock|khoa|adult|nguoilon|standby|approve|duyet|deny|tuchoi|trao|fulfill|huyqua|refund|add|them)(?:@\S+)?(?:\s+[\s\S]*)?)$",
+    r"(?:^|\s)(/(?:help|huongdan|status|trangthai|report|baocao|msg|nhan|popup|lock|khoa|adult|nguoilon|standby|approve|duyet|deny|tuchoi|qua|quatang|trao|fulfill|huyqua|refund|add|them)(?:@\S+)?(?:\s+[\s\S]*)?)$",
     re.IGNORECASE,
 )
 
@@ -261,9 +261,10 @@ class ZaloBotWorker:
             f"• Số sao trừ: -{cost} ⭐{rem_line}\n"
             f"• Mã: {rd_id}\n"
             f"Xử lý nhanh:\n"
-            f"• /trao {rd_id}\n"
-            f"• /huyqua {rd_id}\n"
-            f"💡 Trong nhóm chung nhớ @tag Bot trước lệnh (VD: @Bot /trao {rd_id})"
+            f"• /trao (hoặc /trao {rd_id})\n"
+            f"• /huyqua (hoặc /huyqua {rd_id})\n"
+            f"• /qua để xem tất cả yêu cầu chờ trao\n"
+            f"💡 Trong nhóm chung nhớ @tag Bot trước lệnh (VD: @Bot /trao)"
         )
         await self.send_message(text)
 
@@ -313,7 +314,10 @@ class ZaloBotWorker:
             build_daily_report_text,
             decide_overtime_request,
             decide_reward_redemption,
+            format_pending_redemptions_text,
             grant_bonus_minutes,
+            list_pending_redemptions,
+            resolve_pending_redemption_id,
             send_adult_mode_command,
             send_lock_command,
             send_standby_command,
@@ -368,8 +372,9 @@ class ZaloBotWorker:
                 "• /baocao — xem báo cáo tổng kết hôm nay\n"
                 "• /duyet <mã> [phút] — duyệt xin thêm giờ\n"
                 "• /tuchoi <mã> — từ chối xin thêm giờ\n"
-                "• /trao <mã_quà> — xác nhận đã trao quà\n"
-                "• /huyqua <mã_quà> — hủy đổi quà & hoàn sao\n"
+                "• /qua — xem danh sách đổi quà đang chờ\n"
+                "• /trao [mã|số] — xác nhận đã trao quà\n"
+                "• /huyqua [mã|số] — hủy đổi quà & hoàn sao\n"
                 "• /nhan <nội dung> — gửi banner + TTS lên TV\n"
                 "• /popup <nội dung> — gửi popup bắt bé bấm OK\n"
                 "• /them <tên bé> <phút> — cộng thêm phút\n"
@@ -496,8 +501,14 @@ class ZaloBotWorker:
                     )
                 except Exception as exc:
                     await self._reply(client, token, chat_id, f"❌ Lỗi: {exc}")
-        elif cmd in ("/trao", "/fulfill") and arg:
-            rd_id = arg.split()[0]
+        elif cmd in ("/qua", "/quatang"):
+            pending = await list_pending_redemptions(self.app_state.db)
+            await self._reply(client, token, chat_id, format_pending_redemptions_text(pending))
+        elif cmd in ("/trao", "/fulfill"):
+            rd_id, err_msg = await resolve_pending_redemption_id(self.app_state.db, arg)
+            if not rd_id:
+                await self._reply(client, token, chat_id, err_msg)
+                return
             try:
                 res = await decide_reward_redemption(
                     self.app_state, rd_id, "fulfill", decided_by=decided_by
@@ -510,8 +521,11 @@ class ZaloBotWorker:
                 )
             except Exception as exc:
                 await self._reply(client, token, chat_id, f"❌ Không xác nhận được: {exc}")
-        elif cmd in ("/huyqua", "/refund") and arg:
-            rd_id = arg.split()[0]
+        elif cmd in ("/huyqua", "/refund"):
+            rd_id, err_msg = await resolve_pending_redemption_id(self.app_state.db, arg)
+            if not rd_id:
+                await self._reply(client, token, chat_id, err_msg)
+                return
             try:
                 res = await decide_reward_redemption(
                     self.app_state, rd_id, "reject", decided_by=decided_by

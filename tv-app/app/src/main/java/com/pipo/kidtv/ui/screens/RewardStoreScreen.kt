@@ -233,7 +233,7 @@ fun RewardStoreScreen(
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 12.dp),
+                        contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp, start = 8.dp, end = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -354,7 +354,7 @@ fun RewardStoreScreen(
                 } else {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 12.dp)
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp, start = 6.dp, end = 6.dp)
                     ) {
                         items(myRedemptions, key = { it.id }) { rd ->
                             val (label, bg, fg) = when (rd.status) {

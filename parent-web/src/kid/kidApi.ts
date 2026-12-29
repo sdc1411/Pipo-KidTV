@@ -207,13 +207,20 @@ export const kidApi = {
   fetchBootstrap: (token: string) =>
     kidFetch<KidBootstrap>("/api/tv/bootstrap", token),
 
-  startQuiz: (token: string, childId: string, count: number, subjectId?: string) =>
+  startQuiz: (
+    token: string,
+    childId: string,
+    count: number,
+    subjectId?: string,
+    excludeIds: string[] = [],
+  ) =>
     kidFetch<{ child_id: string; questions: KidQuestion[] }>("/api/tv/quiz/start", token, {
       method: "POST",
       body: JSON.stringify({
         child_id: childId,
         count,
         ...(subjectId ? { subject_id: subjectId } : {}),
+        ...(excludeIds.length > 0 ? { exclude_ids: excludeIds } : {}),
       }),
     }),
 

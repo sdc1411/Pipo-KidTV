@@ -33,6 +33,7 @@ import com.pipo.kidtv.data.LocalStore
 import com.pipo.kidtv.data.OvertimeStatus
 import com.pipo.kidtv.data.PendingQuizQueue
 import com.pipo.kidtv.data.PendingQuizSubmission
+import com.pipo.kidtv.data.QuestionImageLoader
 import com.pipo.kidtv.data.BlockedSchedule
 import com.pipo.kidtv.data.TvMode
 import com.pipo.kidtv.data.TvProfile
@@ -144,6 +145,7 @@ class KidTvGuardService : Service() {
         super.onCreate()
         instance = this
         store = LocalStore(this)
+        QuestionImageLoader.init(this)
         tts = TvTtsSpeaker(this)
         sfx = KidTvSfxPlayer(this)
         overlay = TvOverlayManager(this)
@@ -279,6 +281,17 @@ class KidTvGuardService : Service() {
                 ledger.setServerRemaining(parsed.serverDate, it.id, it.todayLimitMin * 60 - it.todayUsedSec)
             }
             GuardStateHolder.offlineQuestionsMap = parsed.offlineQuestions
+            val mediaToPrefetch = buildList<String?> {
+                parsed.profiles.forEach { add(it.avatarUrl) }
+                parsed.offlineQuestions.values.forEach { qs ->
+                    qs.forEach { add(it.imageUrl) }
+                }
+            }
+            val baseUrl = GuardStateHolder.current.serverUrl
+            val tok = GuardStateHolder.current.tvToken
+            scope.launch {
+                QuestionImageLoader.prefetch(baseUrl, mediaToPrefetch, tok)
+            }
             GuardStateHolder.update { st ->
                 st.copy(
                     online = true,

@@ -145,8 +145,10 @@ export function KidWebApp() {
   const [confirmGift, setConfirmGift] = useState<RewardItem | null>(null);
   const [redeeming, setRedeeming] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [exitQuizConfirmOpen, setExitQuizConfirmOpen] = useState(false);
 
   const waitTimerRef = useRef<number | null>(null);
+  const recentShownIdsRef = useRef<Record<string, string[]>>({});
   const profiles = bootstrap?.profiles ?? [];
   const activeProfile: KidProfile | null =
     profiles.find((p) => p.id === activeChildId) ?? profiles[0] ?? null;
@@ -274,11 +276,25 @@ export function KidWebApp() {
     }
   };
 
+  const recordShownKidQuestion = (childId: string, questionId: string) => {
+    if (!questionId) return;
+    const prev = recentShownIdsRef.current[childId] ?? [];
+    const next = [...prev.filter((id) => id !== questionId), questionId].slice(-40);
+    recentShownIdsRef.current[childId] = next;
+  };
+
+  useEffect(() => {
+    if (screen === "quiz" && quiz && activeProfile) {
+      recordShownKidQuestion(activeProfile.id, quiz.current.id);
+    }
+  }, [screen, quiz?.current.id, activeProfile]);
+
   const startQuizRound = async () => {
     if (!activeProfile || !token) return;
     setLoadingQuiz(true);
     try {
       const baseGoal = Math.max(1, activeProfile.questions_to_unlock || 5);
+      const exclude = recentShownIdsRef.current[activeProfile.id] ?? [];
       let questions: KidQuestion[] = [];
       try {
         const resp = await kidApi.startQuiz(
@@ -286,11 +302,16 @@ export function KidWebApp() {
           activeProfile.id,
           Math.max(15, baseGoal * 3),
           selectedSubjectId || undefined,
+          exclude,
         );
         questions = resp.questions;
         setOnline(true);
       } catch {
-        questions = bootstrap?.offline_questions?.[activeProfile.id] ?? [];
+        const offlineAll = bootstrap?.offline_questions?.[activeProfile.id] ?? [];
+        const exSet = new Set(exclude);
+        const fresh = offlineAll.filter((x) => !exSet.has(x.id));
+        const stale = offlineAll.filter((x) => exSet.has(x.id));
+        questions = [...fresh, ...stale];
         setOnline(false);
       }
       if (questions.length === 0) {
@@ -861,9 +882,19 @@ export function KidWebApp() {
         ) : screen === "quiz" && quiz ? (
           <>
             <div className="row-between">
-              <span className="badge badge-blue">
-                Hoàn thành {solvedCount}/{quiz.baseGoal} câu
-              </span>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  aria-label="Thoát bài tập"
+                  onClick={() => setExitQuizConfirmOpen(true)}
+                >
+                  <X size={14} />
+                </button>
+                <span className="badge badge-blue">
+                  Hoàn thành {solvedCount}/{quiz.baseGoal} câu
+                </span>
+              </div>
               <span className="badge" style={{ background: "#FEF3C7", color: "#92400E" }}>
                 Lượt này: +{liveScore?.starsEarned ?? 0} ⭐
               </span>
@@ -1298,6 +1329,19 @@ export function KidWebApp() {
         confirmLabel="Ngắt kết nối"
         onConfirm={handleUnpair}
         onCancel={() => setLogoutConfirmOpen(false)}
+      />
+
+      <ConfirmModal
+        open={exitQuizConfirmOpen}
+        title="Thoát bài tập đang làm?"
+        message="Thoát bây giờ sẽ không được cộng sao lượt bài tập này. Con chắc chắn muốn thoát không?"
+        confirmLabel="Thoát bài tập"
+        onConfirm={() => {
+          setExitQuizConfirmOpen(false);
+          setQuiz(null);
+          setScreen("home");
+        }}
+        onCancel={() => setExitQuizConfirmOpen(false)}
       />
     </div>
   );

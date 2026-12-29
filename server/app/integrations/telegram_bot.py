@@ -126,7 +126,7 @@ class TelegramBotWorker:
             f"• Quà: {icon} {title}\n"
             f"• Số sao trừ: -{cost} ⭐{rem_line}\n"
             f"• Mã: {rd_id}\n"
-            f"💡 Lệnh nhanh: /trao {rd_id} hoặc /huyqua {rd_id}"
+            f"💡 Bấm nút bên dưới hoặc gõ nhanh: /trao (không cần mã) · /huyqua"
         )
         markup = {
             "inline_keyboard": [
@@ -175,7 +175,10 @@ class TelegramBotWorker:
             build_daily_report_text,
             decide_overtime_request,
             decide_reward_redemption,
+            format_pending_redemptions_text,
             grant_bonus_minutes,
+            list_pending_redemptions,
+            resolve_pending_redemption_id,
             send_adult_mode_command,
             send_lock_command,
             send_standby_command,
@@ -259,8 +262,9 @@ class TelegramBotWorker:
                 "• /report (hoặc /baocao) — xem báo cáo tổng kết hôm nay\n"
                 "• /duyet <mã> [phút] — duyệt xin thêm giờ\n"
                 "• /tuchoi <mã> — từ chối xin thêm giờ\n"
-                "• /trao <mã_quà> — xác nhận đã trao quà cho bé\n"
-                "• /huyqua <mã_quà> — hủy đổi quà & hoàn sao\n"
+                "• /qua — xem danh sách yêu cầu đổi quà đang chờ\n"
+                "• /trao [mã|số] — xác nhận đã trao quà cho bé\n"
+                "• /huyqua [mã|số] — hủy đổi quà & hoàn sao\n"
                 "• /msg (hoặc /nhan) <nội dung> — gửi banner + TTS\n"
                 "• /popup <nội dung> — gửi popup bắt bé bấm OK\n"
                 "• /add (hoặc /them) \"Tên bé\" <phút> — cộng phút thưởng\n"
@@ -369,8 +373,14 @@ class TelegramBotWorker:
                     await self.send_message(f"❌ Đã từ chối yêu cầu của {res.get('child_name', '')}.")
                 except Exception as exc:
                     await self.send_message(f"❌ Lỗi: {exc}")
-        elif cmd in ("/trao", "/fulfill") and arg:
-            rd_id = arg.split()[0]
+        elif cmd in ("/qua", "/quatang"):
+            pending = await list_pending_redemptions(self.app_state.db)
+            await self.send_message(format_pending_redemptions_text(pending))
+        elif cmd in ("/trao", "/fulfill"):
+            rd_id, err_msg = await resolve_pending_redemption_id(self.app_state.db, arg)
+            if not rd_id:
+                await self.send_message(err_msg)
+                return
             try:
                 res = await decide_reward_redemption(
                     self.app_state, rd_id, "fulfill", decided_by="telegram"
@@ -380,8 +390,11 @@ class TelegramBotWorker:
                 )
             except Exception as exc:
                 await self.send_message(f"❌ Không xác nhận được: {exc}")
-        elif cmd in ("/huyqua", "/refund") and arg:
-            rd_id = arg.split()[0]
+        elif cmd in ("/huyqua", "/refund"):
+            rd_id, err_msg = await resolve_pending_redemption_id(self.app_state.db, arg)
+            if not rd_id:
+                await self.send_message(err_msg)
+                return
             try:
                 res = await decide_reward_redemption(
                     self.app_state, rd_id, "reject", decided_by="telegram"
