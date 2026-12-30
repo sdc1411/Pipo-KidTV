@@ -2,14 +2,29 @@ from __future__ import annotations
 
 import asyncio
 import re
+import secrets
 import sqlite3
 import uuid
 from datetime import timedelta
 from typing import Any
+from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
+from app.api.google_oauth import (
+    GOOGLE_ACTIVATE_COOKIE,
+    GOOGLE_AUTH_URL,
+    OAUTH_STATE_COOKIE,
+    build_google_redirect_uri,
+    derive_unique_username,
+    exchange_google_code,
+    get_auth_methods,
+    get_google_oauth_config,
+    make_pkce_pair,
+    normalize_email,
+)
 from app.db.database import OWNER_USER_ID, OWNER_USERNAME
 from app.licensing import seed_new_family_defaults
 from app.security import (
@@ -22,8 +37,10 @@ from app.security import (
     is_secure_request,
     password_fingerprint,
     require_principal,
+    sign_short_token,
     verify_parent_token,
     verify_secret,
+    verify_short_token,
 )
 from app.timeutil import now_iso, now_local, today_str
 
@@ -74,6 +91,7 @@ def _start_session(request: Request, response: Response, user_row: dict[str, Any
         "user": {
             "id": str(user_row["id"]),
             "username": str(user_row["username"]),
+            "email": str(user_row.get("email") or ""),
             "display_name": str(user_row["display_name"]),
             "avatar_emoji": str(user_row.get("avatar_emoji") or "👤"),
             "role": str(user_row["role"]),
@@ -100,6 +118,7 @@ async def _build_me_payload(db: Any, principal: Principal) -> dict[str, Any]:
         "user": {
             "id": principal.user_id,
             "username": principal.username,
+            "email": principal.email,
             "display_name": principal.display_name,
             "avatar_emoji": principal.avatar_emoji,
             "role": principal.role,
@@ -123,6 +142,11 @@ async def _build_me_payload(db: Any, principal: Principal) -> dict[str, Any]:
         },
         "permissions": principal.permissions_dict(),
     }
+
+
+@router.get("/methods")
+async def auth_methods(request: Request) -> dict[str, bool]:
+    return await get_auth_methods(request.app.state.db)
 
 
 @router.get("/status")
@@ -166,6 +190,14 @@ async def update_me(
 
 @router.post("/login")
 async def login(body: LoginRequest, request: Request, response: Response) -> dict:
+    db = request.app.state.db
+    methods = await get_auth_methods(db)
+    if not methods["password_enabled"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Hệ thống chỉ cho phép đăng nhập bằng Google.",
+        )
+
     ip = get_client_ip(request)
     username = body.username.strip().lower()
     limiter = request.app.state.login_limiter
@@ -176,8 +208,10 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
             detail="Quá nhiều lần đăng nhập sai. Vui lòng thử lại sau 5 phút.",
         )
 
-    db = request.app.state.db
-    user = await db.fetch_one("SELECT * FROM users WHERE lower(username) = ?", (username,))
+    user = await db.fetch_one(
+        "SELECT * FROM users WHERE lower(username) = ? OR (email IS NOT NULL AND lower(email) = ?)",
+        (username, username),
+    )
     if not user or not verify_secret(body.password, str(user["password_hash"])):
         limiter.record_failure(ip)
         if user_limiter is not None:
@@ -200,6 +234,166 @@ async def login(body: LoginRequest, request: Request, response: Response) -> dic
         (now_iso(db.settings.timezone), user["id"]),
     )
     return _start_session(request, response, user)
+
+
+@router.get("/google/start")
+async def google_start(
+    request: Request,
+    intent: str = Query(default="login"),
+    code: str = Query(default=""),
+) -> RedirectResponse:
+    if intent not in ("login", "activate"):
+        raise HTTPException(status_code=400, detail="Mục đích xác thực không hợp lệ.")
+    db = request.app.state.db
+    client_id, client_secret = await get_google_oauth_config(db)
+    if not client_id or not client_secret:
+        return RedirectResponse("/?auth_error=google_not_configured", status_code=302)
+
+    pub_url = await db.get_setting("public_base_url", "")
+    redirect_uri = build_google_redirect_uri(request, pub_url)
+    state = secrets.token_urlsafe(24)
+    verifier, challenge = make_pkce_pair()
+    act_code = code.strip().upper() if intent == "activate" else ""
+
+    state_tok = sign_short_token(
+        {
+            "state": state,
+            "verifier": verifier,
+            "intent": intent,
+            "code": act_code,
+            "redirect_uri": redirect_uri,
+        },
+        request.app.state.secret_key,
+        600,
+        purpose="google_oauth_state",
+    )
+    params = urlencode(
+        {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "prompt": "select_account",
+        }
+    )
+    resp = RedirectResponse(f"{GOOGLE_AUTH_URL}?{params}", status_code=302)
+    resp.set_cookie(
+        key=OAUTH_STATE_COOKIE,
+        value=state_tok,
+        max_age=600,
+        httponly=True,
+        samesite="lax",
+        secure=is_secure_request(request),
+        path="/",
+    )
+    return resp
+
+
+@router.get("/google/callback")
+async def google_callback(
+    request: Request,
+    code: str = Query(default=""),
+    state: str = Query(default=""),
+    error: str = Query(default=""),
+) -> RedirectResponse:
+    raw_state = request.cookies.get(OAUTH_STATE_COOKIE)
+    state_data = verify_short_token(
+        raw_state, request.app.state.secret_key, "google_oauth_state"
+    )
+    intent = str(state_data.get("intent") or "login") if state_data else "login"
+    act_code = str(state_data.get("code") or "") if state_data else ""
+    invite_prefix = f"invite={quote(act_code)}&" if intent == "activate" and act_code else ""
+
+    def _fail_redirect(err_code: str) -> RedirectResponse:
+        r = RedirectResponse(f"/?{invite_prefix}auth_error={err_code}", status_code=302)
+        r.delete_cookie(key=OAUTH_STATE_COOKIE, path="/")
+        return r
+
+    if error:
+        return _fail_redirect("google_cancelled")
+    if not state_data or not code or not state or state != state_data.get("state"):
+        return _fail_redirect("invalid_state")
+
+    db = request.app.state.db
+    client_id, client_secret = await get_google_oauth_config(db)
+    if not client_id or not client_secret:
+        return _fail_redirect("google_not_configured")
+
+    try:
+        info = await exchange_google_code(
+            code=code,
+            code_verifier=str(state_data["verifier"]),
+            redirect_uri=str(state_data["redirect_uri"]),
+            client_id=client_id,
+            client_secret=client_secret,
+        )
+    except Exception:
+        return _fail_redirect("google_exchange_failed")
+
+    email = info["email"]
+    sub = info["sub"]
+    display_name = info["name"]
+
+    if intent == "activate":
+        existing = await db.fetch_one(
+            "SELECT id FROM users WHERE lower(email) = ?", (email,)
+        )
+        if existing:
+            return _fail_redirect("email_already_used")
+        act_tok = sign_short_token(
+            {"email": email, "sub": sub, "name": display_name, "code": act_code},
+            request.app.state.secret_key,
+            900,
+            purpose="google_activate",
+        )
+        resp = RedirectResponse(f"/?{invite_prefix}google_verified=1", status_code=302)
+        resp.delete_cookie(key=OAUTH_STATE_COOKIE, path="/")
+        resp.set_cookie(
+            key=GOOGLE_ACTIVATE_COOKIE,
+            value=act_tok,
+            max_age=900,
+            httponly=True,
+            samesite="lax",
+            secure=is_secure_request(request),
+            path="/",
+        )
+        return resp
+
+    user = await db.fetch_one(
+        "SELECT * FROM users WHERE lower(email) = ? OR (google_sub IS NOT NULL AND google_sub = ?)",
+        (email, sub),
+    )
+    if not user:
+        return _fail_redirect("email_not_registered")
+    if not user["active"]:
+        return _fail_redirect("account_disabled")
+
+    await db.execute(
+        "UPDATE users SET google_sub = ?, last_login_at = ? WHERE id = ?",
+        (sub, now_iso(db.settings.timezone), user["id"]),
+    )
+    user["google_sub"] = sub
+    resp = RedirectResponse("/", status_code=302)
+    resp.delete_cookie(key=OAUTH_STATE_COOKIE, path="/")
+    _start_session(request, resp, user)
+    return resp
+
+
+@router.get("/google/activate-session")
+async def google_activate_session(request: Request) -> dict[str, Any]:
+    raw = request.cookies.get(GOOGLE_ACTIVATE_COOKIE)
+    data = verify_short_token(raw, request.app.state.secret_key, "google_activate")
+    if not data:
+        return {"verified": False}
+    return {
+        "verified": True,
+        "email": str(data.get("email") or ""),
+        "name": str(data.get("name") or ""),
+        "code": str(data.get("code") or ""),
+    }
 
 
 
@@ -257,8 +451,9 @@ class ActivationCompleteRequest(BaseModel):
     code: str = Field(min_length=4, max_length=32)
     family_name: str = Field(min_length=1, max_length=80)
     display_name: str = Field(min_length=1, max_length=60)
-    username: str = Field(min_length=3, max_length=32)
-    password: str = Field(min_length=6, max_length=128)
+    email: str | None = Field(default=None, max_length=120)
+    username: str | None = Field(default=None, max_length=32)
+    password: str | None = Field(default=None, max_length=128)
     parent_pin: str = Field(default="1234", min_length=4, max_length=6)
     avatar_emoji: str = Field(default="👨", min_length=1, max_length=8)
 
@@ -323,12 +518,6 @@ async def activation_complete(
             detail="Quá nhiều lần thử mã kích hoạt. Vui lòng thử lại sau 5 phút.",
         )
 
-    username = body.username.strip().lower()
-    if not _USERNAME_RE.match(username):
-        raise HTTPException(
-            status_code=400,
-            detail="Tên đăng nhập chỉ gồm chữ, số, dấu . _ - (3–32 ký tự).",
-        )
     if not body.parent_pin.isdigit():
         raise HTTPException(status_code=400, detail="Mã PIN Bố Mẹ chỉ được gồm chữ số (4–6 số).")
 
@@ -338,19 +527,66 @@ async def activation_complete(
         raise HTTPException(status_code=400, detail="Vui lòng nhập đầy đủ tên gia đình và tên hiển thị.")
 
     db = request.app.state.db
+    clean_code = body.code.strip().upper()
+    g_data = verify_short_token(
+        request.cookies.get(GOOGLE_ACTIVATE_COOKIE),
+        request.app.state.secret_key,
+        "google_activate",
+    )
+    use_google = bool(g_data and str(g_data.get("code") or "").upper() == clean_code)
+
+    user_email: str | None = None
+    google_sub: str | None = None
+    raw_password: str
+
+    if use_google and g_data is not None:
+        user_email = str(g_data["email"]).strip().lower()
+        google_sub = str(g_data["sub"]).strip()
+        raw_username = (body.username or "").strip().lower()
+        if raw_username and not _USERNAME_RE.match(raw_username):
+            raise HTTPException(
+                status_code=400,
+                detail="Tên đăng nhập chỉ gồm chữ, số, dấu . _ - (3–32 ký tự).",
+            )
+        username = raw_username or await derive_unique_username(db, user_email)
+        raw_password = secrets.token_urlsafe(32)
+    else:
+        methods = await get_auth_methods(db)
+        if not methods["password_enabled"]:
+            raise HTTPException(
+                status_code=400,
+                detail="Vui lòng xác thực bằng tài khoản Google trước khi hoàn tất kích hoạt.",
+            )
+        username = (body.username or "").strip().lower()
+        if not _USERNAME_RE.match(username):
+            raise HTTPException(
+                status_code=400,
+                detail="Tên đăng nhập chỉ gồm chữ, số, dấu . _ - (3–32 ký tự).",
+            )
+        raw_password = body.password or ""
+        if len(raw_password) < 6:
+            raise HTTPException(status_code=400, detail="Mật khẩu tối thiểu 6 ký tự.")
+        if body.email and body.email.strip():
+            user_email = normalize_email(body.email)
+
     lock = getattr(request.app.state, "activation_lock", None)
     if lock is None:
         lock = asyncio.Lock()
         request.app.state.activation_lock = lock
 
     async with lock:
+        if user_email:
+            existing_e = await db.fetch_one(
+                "SELECT id FROM users WHERE lower(email) = ?", (user_email,)
+            )
+            if existing_e:
+                raise HTTPException(status_code=409, detail="Email Google này đã được sử dụng.")
         existing_u = await db.fetch_one(
             "SELECT id FROM users WHERE lower(username) = ?", (username,)
         )
         if existing_u:
             raise HTTPException(status_code=409, detail="Tên đăng nhập này đã được sử dụng.")
 
-        clean_code = body.code.strip().upper()
         code_row = await db.fetch_one(
             "SELECT * FROM activation_codes WHERE upper(code) = ?", (clean_code,)
         )
@@ -412,17 +648,19 @@ async def activation_complete(
             await db.conn.execute(
                 """
                 INSERT INTO users (
-                    id, family_id, username, display_name, avatar_emoji,
+                    id, family_id, username, email, google_sub, display_name, avatar_emoji,
                     role, password_hash, active, created_by, created_at, last_login_at
-                ) VALUES (?, ?, ?, ?, ?, 'owner', ?, 1, 'activation', ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'owner', ?, 1, 'activation', ?, ?)
                 """,
                 (
                     uid,
                     fam_id,
                     username,
+                    user_email,
+                    google_sub,
                     display_name,
                     body.avatar_emoji.strip() or "👨",
-                    hash_secret(body.password),
+                    hash_secret(raw_password),
                     ts,
                     ts,
                 ),
@@ -430,12 +668,14 @@ async def activation_complete(
             await db.conn.commit()
         except sqlite3.IntegrityError as exc:
             await db.conn.rollback()
-            raise HTTPException(status_code=409, detail="Tên đăng nhập này đã được sử dụng.") from exc
+            raise HTTPException(status_code=409, detail="Tên đăng nhập hoặc email này đã được sử dụng.") from exc
 
         await seed_new_family_defaults(db, fam_id, body.parent_pin, ts)
     if limiter is not None:
         limiter.reset(ip)
 
+    if use_google:
+        response.delete_cookie(key=GOOGLE_ACTIVATE_COOKIE, path="/")
     user_row = await db.fetch_one("SELECT * FROM users WHERE id = ?", (uid,))
     assert user_row is not None
     session_data = _start_session(request, response, user_row)

@@ -13,6 +13,13 @@ from pydantic import BaseModel, Field
 
 from app import __version__
 from app.api.analytics_system import download_system_backup, restore_system_backup
+from app.api.google_oauth import (
+    build_google_redirect_uri,
+    derive_unique_username,
+    get_auth_methods,
+    get_google_oauth_config,
+    normalize_email,
+)
 from app.db.database import OWNER_FAMILY_ID, OWNER_USER_ID
 from app.licensing import (
     compute_effective_family_status,
@@ -32,7 +39,8 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 class AdminFamilyCreateBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
-    owner_username: str = Field(min_length=3, max_length=32)
+    owner_username: str | None = Field(default=None, max_length=32)
+    owner_email: str | None = Field(default=None, max_length=120)
     owner_display_name: str = Field(default="Chủ gia đình", min_length=1, max_length=60)
     owner_password: str | None = Field(default=None, max_length=128)
     parent_pin: str = Field(default="1234", min_length=4, max_length=6)
@@ -74,6 +82,9 @@ class PlatformPatchBody(BaseModel):
     public_base_url: str | None = Field(default=None, max_length=200)
     default_ai_monthly_quota: int | None = Field(default=None, ge=0, le=500)
     server_ai_monthly_cap: int | None = Field(default=None, ge=0, le=100000)
+    google_client_id: str | None = Field(default=None, max_length=200)
+    google_client_secret: str | None = Field(default=None, max_length=200)
+    password_login_enabled: bool | None = None
 
 
 def _clean_date_or_none(val: str | None) -> str | None:
@@ -124,7 +135,7 @@ async def _serialize_family_row(
 
     owner = await db.fetch_one(
         """
-        SELECT id, username, display_name, role
+        SELECT id, username, email, display_name, role
         FROM users
         WHERE family_id = ? AND role IN ('owner', 'super_admin')
         ORDER BY CASE WHEN role = 'super_admin' THEN 0 ELSE 1 END, created_at ASC
@@ -160,6 +171,7 @@ async def _serialize_family_row(
         "notes": f.get("notes") or "",
         "created_at": f["created_at"],
         "owner_username": owner["username"] if owner else "",
+        "owner_email": (owner.get("email") or "") if owner else "",
         "owner_display_name": owner["display_name"] if owner else "",
         "members_count": int(mem_row["c"]) if mem_row else 0,
         "children_count": int(kid_row["c"]) if kid_row else 0,
@@ -256,7 +268,9 @@ async def admin_list_families(
         items = [
             it
             for it in items
-            if q in str(it["name"]).lower() or q in str(it["owner_username"]).lower()
+            if q in str(it["name"]).lower()
+            or q in str(it["owner_username"]).lower()
+            or q in str(it.get("owner_email") or "").lower()
         ]
     sf = status_filter.strip().lower()
     if sf == "active":
@@ -274,20 +288,41 @@ async def admin_list_families(
 async def admin_create_family(body: AdminFamilyCreateBody, request: Request) -> dict[str, Any]:
     db = request.app.state.db
     principal: Principal = request.state.principal
-    username = body.owner_username.strip().lower()
-    if not _USERNAME_RE.match(username):
+    raw_email = (body.owner_email or "").strip()
+    raw_username = (body.owner_username or "").strip().lower()
+    if not raw_email and not raw_username:
         raise HTTPException(
             status_code=400,
-            detail="Tên đăng nhập chỉ gồm chữ, số, dấu . _ - (3–32 ký tự).",
+            detail="Vui lòng nhập email Google hoặc tên đăng nhập chủ gia đình.",
         )
+
+    owner_email: str | None = None
+    if raw_email:
+        owner_email = normalize_email(raw_email)
+        existing_e = await db.fetch_one(
+            "SELECT id FROM users WHERE lower(email) = ?", (owner_email,)
+        )
+        if existing_e:
+            raise HTTPException(status_code=409, detail="Email này đã được sử dụng.")
+
+    if raw_username:
+        if not _USERNAME_RE.match(raw_username):
+            raise HTTPException(
+                status_code=400,
+                detail="Tên đăng nhập chỉ gồm chữ, số, dấu . _ - (3–32 ký tự).",
+            )
+        username = raw_username
+        existing_u = await db.fetch_one(
+            "SELECT id FROM users WHERE lower(username) = ?", (username,)
+        )
+        if existing_u:
+            raise HTTPException(status_code=409, detail="Tên đăng nhập này đã được sử dụng.")
+    else:
+        assert owner_email is not None
+        username = await derive_unique_username(db, owner_email)
+
     if not body.parent_pin.isdigit():
         raise HTTPException(status_code=400, detail="Mã PIN chỉ gồm chữ số (4–6 số).")
-
-    existing_u = await db.fetch_one(
-        "SELECT id FROM users WHERE lower(username) = ?", (username,)
-    )
-    if existing_u:
-        raise HTTPException(status_code=409, detail="Tên đăng nhập này đã được sử dụng.")
 
     raw_pw = (body.owner_password or "").strip()
     if raw_pw and len(raw_pw) < 6:
@@ -322,14 +357,15 @@ async def admin_create_family(body: AdminFamilyCreateBody, request: Request) -> 
         await db.conn.execute(
             """
             INSERT INTO users (
-                id, family_id, username, display_name, avatar_emoji,
+                id, family_id, username, email, display_name, avatar_emoji,
                 role, password_hash, active, created_by, created_at
-            ) VALUES (?, ?, ?, ?, '👨', 'owner', ?, 1, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, '👨', 'owner', ?, 1, ?, ?)
             """,
             (
                 uid,
                 fam_id,
                 username,
+                owner_email,
                 body.owner_display_name.strip(),
                 hash_secret(temp_password),
                 principal.user_id,
@@ -339,7 +375,7 @@ async def admin_create_family(body: AdminFamilyCreateBody, request: Request) -> 
         await db.conn.commit()
     except sqlite3.IntegrityError as exc:
         await db.conn.rollback()
-        raise HTTPException(status_code=409, detail="Tên đăng nhập này đã được sử dụng.") from exc
+        raise HTTPException(status_code=409, detail="Tên đăng nhập hoặc email này đã được sử dụng.") from exc
 
     await seed_new_family_defaults(db, fam_id, body.parent_pin, ts)
     fam_row = await db.fetch_one("SELECT * FROM families WHERE id = ?", (fam_id,))
@@ -666,8 +702,12 @@ async def admin_get_platform(request: Request) -> dict[str, Any]:
         ORDER BY cnt DESC
         """
     )
+    cid, sec = await get_google_oauth_config(db)
+    methods = await get_auth_methods(db)
+    admin_row = await db.fetch_one("SELECT email FROM users WHERE id = ?", (OWNER_USER_ID,))
+    pub_url = g.get("public_base_url", "")
     return {
-        "public_base_url": g.get("public_base_url", ""),
+        "public_base_url": pub_url,
         "default_ai_monthly_quota": int(g.get("default_ai_monthly_quota", "10") or "10"),
         "server_ai_monthly_cap": int(g.get("server_ai_monthly_cap", "150") or "150"),
         "tv_apk_version_code": int(g.get("tv_apk_version_code", str(db.settings.tv_apk_version_code))),
@@ -676,6 +716,12 @@ async def admin_get_platform(request: Request) -> dict[str, Any]:
         "apk_distribution": [
             {"version": r["apk_version"], "count": int(r["cnt"])} for r in ver_rows
         ],
+        "google_client_id": cid,
+        "google_client_secret_set": bool(sec),
+        "google_enabled": methods["google_enabled"],
+        "password_login_enabled": methods["password_enabled"],
+        "google_redirect_uri": build_google_redirect_uri(request, pub_url),
+        "super_admin_email": str(admin_row.get("email") or "") if admin_row else "",
     }
 
 
@@ -688,6 +734,32 @@ async def admin_patch_platform(body: PlatformPatchBody, request: Request) -> dic
         await db.set_setting("default_ai_monthly_quota", str(body.default_ai_monthly_quota))
     if body.server_ai_monthly_cap is not None:
         await db.set_setting("server_ai_monthly_cap", str(body.server_ai_monthly_cap))
+    if body.google_client_id is not None:
+        await db.set_setting("google_client_id", body.google_client_id.strip())
+    if body.google_client_secret is not None and body.google_client_secret.strip():
+        await db.set_setting("google_client_secret", body.google_client_secret.strip())
+
+    cid, sec = await get_google_oauth_config(db)
+    if body.password_login_enabled is False:
+        if not (cid and sec):
+            raise HTTPException(
+                status_code=400,
+                detail="Cần cấu hình Google Client ID và Client Secret trước khi tắt đăng nhập mật khẩu.",
+            )
+        admin_row = await db.fetch_one("SELECT email FROM users WHERE id = ?", (OWNER_USER_ID,))
+        if not admin_row or not str(admin_row.get("email") or "").strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Tài khoản Super Admin chưa được gắn email Google.",
+            )
+        await db.set_setting("password_login_enabled", "false")
+    elif body.password_login_enabled is True:
+        await db.set_setting("password_login_enabled", "true")
+    elif cid and sec and not (await db.get_setting("password_login_enabled", "")).strip():
+        admin_row = await db.fetch_one("SELECT email FROM users WHERE id = ?", (OWNER_USER_ID,))
+        if admin_row and str(admin_row.get("email") or "").strip():
+            await db.set_setting("password_login_enabled", "false")
+
     return await admin_get_platform(request)
 
 

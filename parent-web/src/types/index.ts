@@ -431,10 +431,23 @@ export interface RewardsOverview {
 export interface AuthUser {
   id: string;
   username: string;
+  email?: string;
   display_name: string;
   avatar_emoji: string;
   role: UserRole;
   family_id: string;
+}
+
+export interface AuthMethodsResponse {
+  google_enabled: boolean;
+  password_enabled: boolean;
+}
+
+export interface GoogleActivateSessionResponse {
+  verified: boolean;
+  email?: string;
+  name?: string;
+  code?: string;
 }
 
 export interface AuthPermissions {
@@ -514,6 +527,7 @@ export interface FamilyMember {
   id: string;
   family_id: string;
   username: string;
+  email?: string;
   display_name: string;
   avatar_emoji: string;
   role: UserRole;
@@ -604,6 +618,7 @@ export interface AdminFamily {
   notes: string;
   created_at: string;
   owner_username: string;
+  owner_email?: string;
   owner_display_name: string;
   members_count: number;
   children_count: number;
@@ -640,6 +655,12 @@ export interface AdminPlatform {
   tv_apk_version_name: string;
   tv_apk_available: boolean;
   apk_distribution: Array<{ version: string; count: number }>;
+  google_client_id?: string;
+  google_client_secret_set?: boolean;
+  google_enabled?: boolean;
+  password_login_enabled?: boolean;
+  google_redirect_uri?: string;
+  super_admin_email?: string;
 }
 
 export type TabKey = "live" | "msg" | "profile" | "bank" | "sys";

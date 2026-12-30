@@ -14,6 +14,7 @@ import type {
   AuditActor,
   AuditItem,
   AuthMeResponse,
+  AuthMethodsResponse,
   AuthUser,
   BlockedSchedule,
   ChildProfile,
@@ -23,6 +24,7 @@ import type {
   FamilyAiUsage,
   FamilyMember,
   FamilySummary,
+  GoogleActivateSessionResponse,
   LiveState,
   ManagedDevice,
   MessageTemplate,
@@ -87,6 +89,9 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
 
 export const api = {
   // Auth & Activation
+  authMethods: () => apiFetch<AuthMethodsResponse>("/api/auth/methods"),
+  googleActivateSession: () =>
+    apiFetch<GoogleActivateSessionResponse>("/api/auth/google/activate-session"),
   authStatus: () => apiFetch<{ authenticated: boolean }>("/api/auth/status"),
   authMe: () => apiFetch<AuthMeResponse>("/api/auth/me"),
   updateMe: (payload: { display_name?: string; avatar_emoji?: string }) =>
@@ -97,7 +102,7 @@ export const api = {
   login: (username: string, password: string) =>
     apiFetch<{ ok: boolean; token: string; user?: AuthUser }>("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ username: username.trim() || "admin", password }),
+      body: JSON.stringify({ username: username.trim(), password }),
     }),
   logout: () => apiFetch<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   changePassword: (current_password: string, new_password: string) =>
@@ -114,8 +119,9 @@ export const api = {
     code: string;
     family_name: string;
     display_name: string;
-    username: string;
-    password: string;
+    email?: string;
+    username?: string;
+    password?: string;
     parent_pin: string;
     avatar_emoji: string;
   }) =>
@@ -144,7 +150,8 @@ export const api = {
   },
   listFamilyMembers: () => apiFetch<{ members: FamilyMember[] }>("/api/family/members"),
   createFamilyMember: (payload: {
-    username: string;
+    username?: string;
+    email?: string;
     display_name: string;
     avatar_emoji: string;
     password?: string;
@@ -155,7 +162,7 @@ export const api = {
     }),
   updateFamilyMember: (
     memberId: string,
-    payload: Partial<{ display_name: string; avatar_emoji: string; active: boolean }>,
+    payload: Partial<{ display_name: string; email: string; avatar_emoji: string; active: boolean }>,
   ) =>
     apiFetch<FamilyMember>(`/api/family/members/${memberId}`, {
       method: "PATCH",
@@ -190,7 +197,8 @@ export const api = {
   },
   adminCreateFamily: (payload: {
     name: string;
-    owner_username: string;
+    owner_username?: string;
+    owner_email?: string;
     owner_display_name: string;
     owner_password?: string;
     parent_pin: string;
@@ -261,6 +269,9 @@ export const api = {
     public_base_url: string;
     default_ai_monthly_quota: number;
     server_ai_monthly_cap: number;
+    google_client_id: string;
+    google_client_secret: string;
+    password_login_enabled: boolean;
   }>) =>
     apiFetch<AdminPlatform>("/api/admin/platform", {
       method: "PATCH",

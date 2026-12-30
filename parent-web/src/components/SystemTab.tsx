@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Save } from "lucide-react";
 import { useAlert } from "../contexts/AlertContext";
+import { useAuth } from "../contexts/AuthContext";
 import { api } from "../lib/api";
 import type {
   AiConnection,
@@ -66,6 +67,7 @@ export function SystemTab({
   onLoggedOut,
 }: SystemTabProps) {
   const { showAlert } = useAlert();
+  const { authMethods } = useAuth();
   const [draft, setDraft] = useState<SystemSettings | null>(settings);
   const [isDirty, setIsDirty] = useState(false);
   const [newPin, setNewPin] = useState("");
@@ -156,6 +158,7 @@ export function SystemTab({
           members={familyMembers}
           currentUserId={me?.user.id ?? ""}
           canManage={canManageMembers && isFamilyActive}
+          passwordLoginEnabled={authMethods.password_enabled}
           onRefresh={onRefresh}
         />
       ) : null}
@@ -208,6 +211,7 @@ export function SystemTab({
         maxDevices={maxDevices}
         isFamilyActive={isFamilyActive}
         currentUser={me?.user ?? null}
+        passwordLoginEnabled={authMethods.password_enabled}
         onProfileUpdated={onProfileUpdated}
       />
 

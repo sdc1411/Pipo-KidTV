@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, Ticket } from "lucide-react";
 import { useAlert } from "../contexts/AlertContext";
+import { useAuth } from "../contexts/AuthContext";
 import { api } from "../lib/api";
 import type { ActivationCheckResponse } from "../types";
 
@@ -18,11 +19,13 @@ function formatLimit(n: number): string {
 
 export function ActivateScreen({ initialCode = "", onBackToLogin, onActivated }: ActivateScreenProps) {
   const { showAlert } = useAlert();
+  const { authMethods } = useAuth();
   const [step, setStep] = useState<1 | 2>(1);
   const [code, setCode] = useState(initialCode.trim().toUpperCase());
   const [checking, setChecking] = useState(false);
   const [checkedInfo, setCheckedInfo] = useState<ActivationCheckResponse | null>(null);
   const [checkError, setCheckError] = useState("");
+  const [googleVerifiedEmail, setGoogleVerifiedEmail] = useState("");
 
   const [familyName, setFamilyName] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -57,19 +60,41 @@ export function ActivateScreen({ initialCode = "", onBackToLogin, onActivated }:
     if (initialCode.trim()) {
       void runCheckCode(initialCode);
     }
+    void api
+      .googleActivateSession()
+      .then((res) => {
+        if (res.verified && res.email) {
+          setGoogleVerifiedEmail(res.email);
+          if (res.name) setDisplayName((prev) => prev || res.name || "");
+          if (res.code) setCode((prev) => prev || res.code || "");
+          setStep(2);
+        }
+      })
+      .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialCode]);
 
   const handleComplete = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!checkedInfo) return;
-    if (!familyName.trim() || !displayName.trim() || !username.trim()) {
-      showAlert("Vui lòng điền đầy đủ thông tin gia đình và tên đăng nhập.", { type: "warning" });
+    if (!familyName.trim() || !displayName.trim()) {
+      showAlert("Vui lòng điền đầy đủ tên gia đình và tên hiển thị.", { type: "warning" });
       return;
     }
-    if (password.length < 6) {
-      showAlert("Mật khẩu cần tối thiểu 6 ký tự.", { type: "warning" });
+    const useGoogleFlow = Boolean(googleVerifiedEmail);
+    if (!useGoogleFlow && authMethods.google_enabled && !authMethods.password_enabled) {
+      showAlert("Vui lòng xác thực bằng tài khoản Google trước khi hoàn tất.", { type: "warning" });
       return;
+    }
+    if (!useGoogleFlow) {
+      if (!username.trim()) {
+        showAlert("Vui lòng nhập tên đăng nhập.", { type: "warning" });
+        return;
+      }
+      if (password.length < 6) {
+        showAlert("Mật khẩu cần tối thiểu 6 ký tự.", { type: "warning" });
+        return;
+      }
     }
     if (!/^\d{4,6}$/.test(parentPin.trim())) {
       showAlert("Mã PIN Bố Mẹ trên TV phải gồm 4–6 chữ số.", { type: "warning" });
@@ -81,12 +106,13 @@ export function ActivateScreen({ initialCode = "", onBackToLogin, onActivated }:
         code: checkedInfo.code,
         family_name: familyName.trim(),
         display_name: displayName.trim(),
-        username: username.trim().toLowerCase(),
-        password,
+        ...(useGoogleFlow
+          ? { email: googleVerifiedEmail }
+          : { username: username.trim().toLowerCase(), password }),
         parent_pin: parentPin.trim(),
         avatar_emoji: avatarEmoji,
       });
-      if (window.location.search.includes("invite=")) {
+      if (window.location.search.includes("invite=") || window.location.search.includes("google_verified=")) {
         window.history.replaceState({}, "", window.location.pathname);
       }
       showAlert(`Chào mừng ${familyName.trim()} gia nhập PIPO KidTV!`, { type: "success" });
@@ -252,70 +278,101 @@ export function ActivateScreen({ initialCode = "", onBackToLogin, onActivated }:
               </div>
             </div>
 
-            <div>
-              <label className="field-label" htmlFor="act-username">
-                Tên đăng nhập (3–32 ký tự, không dấu)
-              </label>
-              <input
-                id="act-username"
-                className="pipo-input pipo-input-sm"
-                value={username}
-                onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))}
-                placeholder="VD: bo.minh"
-                autoComplete="username"
-                required
-              />
-            </div>
+            {googleVerifiedEmail ? (
+              <div className="status-banner success" style={{ fontSize: "0.78rem", gap: 6 }}>
+                <CheckCircle2 size={15} />
+                <span>
+                  Đã xác thực Google: <strong>{googleVerifiedEmail}</strong>
+                </span>
+              </div>
+            ) : authMethods.google_enabled ? (
+              <a
+                href={`/api/auth/google/start?intent=activate&code=${encodeURIComponent(checkedInfo?.code || code.trim())}`}
+                className="btn btn-sm"
+                style={{
+                  width: "100%",
+                  background: "#fff",
+                  color: "var(--text-strong)",
+                  border: "1.5px solid var(--border)",
+                  textDecoration: "none",
+                  justifyContent: "center",
+                }}
+              >
+                Xác thực bằng tài khoản Google
+              </a>
+            ) : null}
 
-            <div className="grid-2">
-              <div className="grid-item">
-                <label className="field-label" htmlFor="act-password">
-                  Mật khẩu (tối thiểu 6 ký tự)
-                </label>
-                <div className="pw-wrap">
+            {!googleVerifiedEmail && authMethods.password_enabled ? (
+              <>
+                <div>
+                  <label className="field-label" htmlFor="act-username">
+                    Tên đăng nhập (3–32 ký tự, không dấu)
+                  </label>
                   <input
-                    id="act-password"
-                    type={showPw ? "text" : "password"}
+                    id="act-username"
                     className="pipo-input pipo-input-sm"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••"
-                    autoComplete="new-password"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))}
+                    placeholder="VD: bo.minh"
+                    autoComplete="username"
                     required
                   />
-                  <button
-                    type="button"
-                    className="pw-eye"
-                    aria-label={showPw ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-                    onClick={() => setShowPw((v) => !v)}
-                  >
-                    {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
-                  </button>
                 </div>
-              </div>
-              <div className="grid-item">
-                <label className="field-label" htmlFor="act-pin">
-                  PIN Bố Mẹ trên TV (4–6 số)
-                </label>
-                <input
-                  id="act-pin"
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  className="pipo-input pipo-input-sm"
-                  value={parentPin}
-                  onChange={(e) => setParentPin(e.target.value.replace(/\D/g, ""))}
-                  placeholder="1234"
-                  required
-                />
-              </div>
+
+                <div>
+                  <label className="field-label" htmlFor="act-password">
+                    Mật khẩu (tối thiểu 6 ký tự)
+                  </label>
+                  <div className="pw-wrap">
+                    <input
+                      id="act-password"
+                      type={showPw ? "text" : "password"}
+                      className="pipo-input pipo-input-sm"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••"
+                      autoComplete="new-password"
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="pw-eye"
+                      aria-label={showPw ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                      onClick={() => setShowPw((v) => !v)}
+                    >
+                      {showPw ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : null}
+
+            <div>
+              <label className="field-label" htmlFor="act-pin">
+                PIN Bố Mẹ trên TV (4–6 số)
+              </label>
+              <input
+                id="act-pin"
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                className="pipo-input pipo-input-sm"
+                value={parentPin}
+                onChange={(e) => setParentPin(e.target.value.replace(/\D/g, ""))}
+                placeholder="1234"
+                required
+              />
             </div>
 
             <div className="row-between" style={{ marginTop: 6 }}>
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => setStep(1)}>
                 <ArrowLeft size={14} /> Bước 1
               </button>
-              <button type="submit" className="btn btn-sm btn-pink" disabled={submitting}>
+              <button
+                type="submit"
+                className="btn btn-sm btn-pink"
+                disabled={submitting || !checkedInfo || (!googleVerifiedEmail && !authMethods.password_enabled)}
+              >
                 {submitting ? "Đang tạo gia đình..." : "Hoàn tất kích hoạt"}
               </button>
             </div>

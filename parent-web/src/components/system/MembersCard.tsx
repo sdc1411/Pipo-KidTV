@@ -9,6 +9,7 @@ interface MembersCardProps {
   members: FamilyMember[];
   currentUserId: string;
   canManage: boolean;
+  passwordLoginEnabled?: boolean;
   onRefresh: () => void;
 }
 
@@ -20,9 +21,16 @@ const ROLE_META: Record<UserRole, { label: string; cls: string }> = {
 
 const EMOJI_OPTIONS = ["👨", "👩", "👴", "👵", "🧑", "👧", "👦"];
 
-export function MembersCard({ members, currentUserId, canManage, onRefresh }: MembersCardProps) {
+export function MembersCard({
+  members,
+  currentUserId,
+  canManage,
+  passwordLoginEnabled = true,
+  onRefresh,
+}: MembersCardProps) {
   const { showAlert } = useAlert();
   const [addOpen, setAddOpen] = useState(false);
+  const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [avatarEmoji, setAvatarEmoji] = useState("👩");
@@ -34,11 +42,16 @@ export function MembersCard({ members, currentUserId, canManage, onRefresh }: Me
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const handleAdd = async () => {
-    if (!username.trim() || !displayName.trim()) {
-      showAlert("Vui lòng nhập tên đăng nhập và tên hiển thị.", { type: "warning" });
+    if (!displayName.trim() || (!email.trim() && !username.trim())) {
+      showAlert(
+        passwordLoginEnabled
+          ? "Vui lòng nhập tên hiển thị và email Google hoặc tên đăng nhập."
+          : "Vui lòng nhập tên hiển thị và email Google.",
+        { type: "warning" },
+      );
       return;
     }
-    if (password.trim() && password.trim().length < 6) {
+    if (passwordLoginEnabled && password.trim() && password.trim().length < 6) {
       showAlert("Mật khẩu phải từ 6 ký tự trở lên (hoặc để trống để hệ thống tự sinh).", {
         type: "warning",
       });
@@ -47,20 +60,29 @@ export function MembersCard({ members, currentUserId, canManage, onRefresh }: Me
     setSaving(true);
     try {
       const created = await api.createFamilyMember({
-        username: username.trim().toLowerCase(),
+        ...(email.trim() ? { email: email.trim().toLowerCase() } : {}),
+        ...(username.trim() ? { username: username.trim().toLowerCase() } : {}),
         display_name: displayName.trim(),
         avatar_emoji: avatarEmoji,
-        ...(password.trim() ? { password: password.trim() } : {}),
+        ...(passwordLoginEnabled && password.trim() ? { password: password.trim() } : {}),
       });
       setAddOpen(false);
+      setEmail("");
       setUsername("");
       setDisplayName("");
       setPassword("");
-      setCredModal({
-        title: `Đã tạo tài khoản ${created.display_name}`,
-        username: created.username,
-        password: created.temp_password,
-      });
+      if (passwordLoginEnabled) {
+        setCredModal({
+          title: `Đã tạo tài khoản ${created.display_name}`,
+          username: created.username,
+          password: created.temp_password,
+        });
+      } else {
+        showAlert(
+          `Đã thêm ${created.display_name} (${created.email || created.username}). Thành viên có thể bấm "Tiếp tục với Google" để đăng nhập ngay!`,
+          { type: "success", durationMs: 5000 },
+        );
+      }
       onRefresh();
     } catch (err) {
       showAlert(err instanceof Error ? err.message : "Không thêm được thành viên", {
@@ -189,20 +211,24 @@ export function MembersCard({ members, currentUserId, canManage, onRefresh }: Me
                       <span className={`badge ${roleMeta.cls}`}>{roleMeta.label}</span>
                       {!m.active ? <span className="badge badge-muted">Đang khóa</span> : null}
                     </div>
-                    <div className="row-sub">@{m.username}{isSelf ? " · Bạn" : ""}</div>
+                    <div className="row-sub">
+                      {m.email || `@${m.username}`}{isSelf ? " · Bạn" : ""}
+                    </div>
                   </div>
                 </div>
 
                 {canManage && isMemberRole ? (
                   <div style={{ display: "flex", gap: 5, alignItems: "center", flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-ghost"
-                      disabled={busyId === m.id}
-                      onClick={() => void handleResetPassword(m)}
-                    >
-                      <KeyRound size={12} /> Reset MK
-                    </button>
+                    {passwordLoginEnabled ? (
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-ghost"
+                        disabled={busyId === m.id}
+                        onClick={() => void handleResetPassword(m)}
+                      >
+                        <KeyRound size={12} /> Reset MK
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="btn btn-xs btn-ghost"
@@ -267,17 +293,32 @@ export function MembersCard({ members, currentUserId, canManage, onRefresh }: Me
           />
         </div>
         <div>
-          <label className="field-label" htmlFor="mem-username">
-            Tên đăng nhập (không dấu, 3–32 ký tự)
+          <label className="field-label" htmlFor="mem-email">
+            Email Google {passwordLoginEnabled ? "(khuyên dùng)" : "(bắt buộc)"}
           </label>
           <input
-            id="mem-username"
+            id="mem-email"
+            type="email"
             className="pipo-input pipo-input-sm"
-            value={username}
-            onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))}
-            placeholder="VD: me.lan"
+            value={email}
+            onChange={(e) => setEmail(e.target.value.replace(/\s/g, ""))}
+            placeholder="VD: me.lan@gmail.com"
           />
         </div>
+        {passwordLoginEnabled ? (
+          <div>
+            <label className="field-label" htmlFor="mem-username">
+              Tên đăng nhập (không dấu, 3–32 ký tự)
+            </label>
+            <input
+              id="mem-username"
+              className="pipo-input pipo-input-sm"
+              value={username}
+              onChange={(e) => setUsername(e.target.value.replace(/\s/g, ""))}
+              placeholder="VD: me.lan (tự tạo từ email nếu để trống)"
+            />
+          </div>
+        ) : null}
         <div>
           <label className="field-label">Biểu tượng đại diện</label>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -293,19 +334,21 @@ export function MembersCard({ members, currentUserId, canManage, onRefresh }: Me
             ))}
           </div>
         </div>
-        <div>
-          <label className="field-label" htmlFor="mem-password">
-            Mật khẩu khởi tạo (để trống để tự sinh ngẫu nhiên)
-          </label>
-          <input
-            id="mem-password"
-            type="text"
-            className="pipo-input pipo-input-sm"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Tự sinh dạng Pipo@1234 nếu bỏ trống"
-          />
-        </div>
+        {passwordLoginEnabled ? (
+          <div>
+            <label className="field-label" htmlFor="mem-password">
+              Mật khẩu khởi tạo (để trống để tự sinh ngẫu nhiên)
+            </label>
+            <input
+              id="mem-password"
+              type="text"
+              className="pipo-input pipo-input-sm"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Tự sinh dạng Pipo@1234 nếu bỏ trống"
+            />
+          </div>
+        ) : null}
       </Modal>
 
       {/* Temp Password Result Modal */}

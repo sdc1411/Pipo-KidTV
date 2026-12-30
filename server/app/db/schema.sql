@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
     family_id TEXT NOT NULL,
     username TEXT NOT NULL,
+    email TEXT,
+    google_sub TEXT,
     display_name TEXT NOT NULL,
     avatar_emoji TEXT NOT NULL DEFAULT '👤',
     role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('super_admin', 'owner', 'member')),

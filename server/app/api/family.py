@@ -9,6 +9,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
+from app.api.google_oauth import derive_unique_username, normalize_email
 from app.audit import actor_label, audit_from_principal
 from app.db.database import OWNER_USER_ID
 from app.licensing import (
@@ -26,7 +27,8 @@ _USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,32}$")
 
 
 class MemberCreateBody(BaseModel):
-    username: str = Field(min_length=3, max_length=32)
+    username: str | None = Field(default=None, max_length=32)
+    email: str | None = Field(default=None, max_length=120)
     display_name: str = Field(min_length=1, max_length=60)
     avatar_emoji: str = Field(default="👤", max_length=8)
     password: str | None = Field(default=None, max_length=128)
@@ -34,6 +36,7 @@ class MemberCreateBody(BaseModel):
 
 class MemberPatchBody(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=60)
+    email: str | None = Field(default=None, max_length=120)
     avatar_emoji: str | None = Field(default=None, max_length=8)
     active: bool | None = None
 
@@ -62,6 +65,7 @@ def _serialize_member(row: dict[str, Any]) -> dict[str, Any]:
         "id": row["id"],
         "family_id": row["family_id"],
         "username": row["username"],
+        "email": row.get("email") or "",
         "display_name": row["display_name"],
         "avatar_emoji": row.get("avatar_emoji") or "👤",
         "role": row["role"],
@@ -232,7 +236,7 @@ async def list_family_members(request: Request) -> dict[str, Any]:
     db = request.app.state.db
     rows = await db.fetch_all(
         """
-        SELECT id, family_id, username, display_name, avatar_emoji, role,
+        SELECT id, family_id, username, email, display_name, avatar_emoji, role,
                active, created_by, created_at, last_login_at
         FROM users
         WHERE family_id = ?
@@ -251,17 +255,38 @@ async def list_family_members(request: Request) -> dict[str, Any]:
 async def create_family_member(body: MemberCreateBody, request: Request) -> dict[str, Any]:
     db = request.app.state.db
     principal: Principal = request.state.principal
-    username = body.username.strip()
-    if not _USERNAME_RE.match(username):
+    raw_email = (body.email or "").strip()
+    raw_username = (body.username or "").strip()
+    if not raw_email and not raw_username:
         raise HTTPException(
             status_code=400,
-            detail="Tên đăng nhập phải dài 3–32 ký tự, chỉ gồm chữ, số, dấu chấm, gạch ngang hoặc gạch dưới.",
+            detail="Vui lòng nhập email Google hoặc tên đăng nhập.",
         )
-    dup = await db.fetch_one(
-        "SELECT id FROM users WHERE lower(username) = lower(?)", (username,)
-    )
-    if dup:
-        raise HTTPException(status_code=409, detail="Tên đăng nhập đã tồn tại trong hệ thống.")
+
+    user_email: str | None = None
+    if raw_email:
+        user_email = normalize_email(raw_email)
+        dup_email = await db.fetch_one(
+            "SELECT id FROM users WHERE lower(email) = ?", (user_email,)
+        )
+        if dup_email:
+            raise HTTPException(status_code=409, detail="Email này đã tồn tại trong hệ thống.")
+
+    if raw_username:
+        if not _USERNAME_RE.match(raw_username):
+            raise HTTPException(
+                status_code=400,
+                detail="Tên đăng nhập phải dài 3–32 ký tự, chỉ gồm chữ, số, dấu chấm, gạch ngang hoặc gạch dưới.",
+            )
+        username = raw_username
+        dup = await db.fetch_one(
+            "SELECT id FROM users WHERE lower(username) = lower(?)", (username,)
+        )
+        if dup:
+            raise HTTPException(status_code=409, detail="Tên đăng nhập đã tồn tại trong hệ thống.")
+    else:
+        assert user_email is not None
+        username = await derive_unique_username(db, user_email)
 
     raw_pw = (body.password or "").strip()
     if raw_pw and len(raw_pw) < 6:
@@ -275,14 +300,15 @@ async def create_family_member(body: MemberCreateBody, request: Request) -> dict
     await db.execute(
         """
         INSERT INTO users (
-            id, family_id, username, display_name, avatar_emoji, role,
+            id, family_id, username, email, display_name, avatar_emoji, role,
             password_hash, active, created_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, 'member', ?, 1, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, 'member', ?, 1, ?, ?)
         """,
         (
             uid,
             principal.family_id,
             username,
+            user_email,
             display_name,
             emoji,
             hash_secret(temp_password),
@@ -290,15 +316,16 @@ async def create_family_member(body: MemberCreateBody, request: Request) -> dict
             ts,
         ),
     )
+    label_id = user_email or f"@{username}"
     await audit_from_principal(
         db,
         principal,
         category="member",
         action="create",
-        summary=f"{actor_label(principal)} thêm thành viên {emoji} {display_name} (@{username})",
+        summary=f"{actor_label(principal)} thêm thành viên {emoji} {display_name} ({label_id})",
         target_type="user",
         target_id=uid,
-        meta={"username": username, "display_name": display_name},
+        meta={"username": username, "email": user_email or "", "display_name": display_name},
     )
     row = await db.fetch_one("SELECT * FROM users WHERE id = ?", (uid,))
     assert row is not None
@@ -325,6 +352,22 @@ async def update_family_member(
     updates: dict[str, Any] = {}
     if "display_name" in data and data["display_name"] is not None:
         updates["display_name"] = data["display_name"].strip()
+    if "email" in data:
+        raw_email = (data["email"] or "").strip()
+        if raw_email:
+            norm_email = normalize_email(raw_email)
+            dup_email = await db.fetch_one(
+                "SELECT id FROM users WHERE lower(email) = ? AND id != ?",
+                (norm_email, member_id),
+            )
+            if dup_email:
+                raise HTTPException(status_code=409, detail="Email này đã được tài khoản khác sử dụng.")
+            updates["email"] = norm_email
+            if norm_email != (target.get("email") or "").lower():
+                updates["google_sub"] = None
+        else:
+            updates["email"] = None
+            updates["google_sub"] = None
     if "avatar_emoji" in data and data["avatar_emoji"] is not None:
         updates["avatar_emoji"] = data["avatar_emoji"].strip() or "👤"
     if "active" in data and data["active"] is not None:

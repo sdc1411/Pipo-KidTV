@@ -514,8 +514,8 @@ describe("Multi-Family & Super Admin UI", () => {
     const user = userEvent.setup();
     const { unmount } = render(<App />);
 
-    const userInput = await screen.findByLabelText("Tên đăng nhập");
-    await user.clear(userInput);
+    const userInput = await screen.findByLabelText("Tên đăng nhập hoặc email");
+    expect(userInput).toHaveValue("");
     await user.type(userInput, "bo.minh");
     await user.type(screen.getByLabelText("Mật khẩu quản trị"), "secret123");
     await user.click(screen.getByRole("button", { name: "Đăng nhập" }));
@@ -657,5 +657,30 @@ describe("Multi-Family & Super Admin UI", () => {
     // Switch back to own family view
     await user.click(screen.getByRole("tab", { name: /Nhà của tôi/ }));
     expect(await screen.findByRole("navigation", { name: "Điều hướng chính" })).toBeInTheDocument();
+  });
+
+  it("shows only Google 1-tap button and hides password inputs in Google-only mode", async () => {
+    const base = setupMultiFamilyMock({ authenticated: false });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const urlStr = String(input);
+        if (urlStr.includes("/api/auth/methods")) {
+          return new Response(
+            JSON.stringify({ google_enabled: true, password_enabled: false }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return base(input, init);
+      }),
+    );
+
+    render(<App />);
+    expect(await screen.findByRole("link", { name: /Tiếp tục với Google/ })).toHaveAttribute(
+      "href",
+      "/api/auth/google/start?intent=login",
+    );
+    expect(screen.queryByLabelText(/Tên đăng nhập/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Mật khẩu/)).not.toBeInTheDocument();
   });
 });

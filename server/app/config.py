@@ -32,3 +32,7 @@ class Settings(BaseSettings):
     tv_device_ip: str = "192.168.1.65"
     public_base_url: str = ""
     max_active_bots: int = 50
+    super_admin_email: str = "diepmai.tech@gmail.com"
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    password_login_enabled: bool | None = None

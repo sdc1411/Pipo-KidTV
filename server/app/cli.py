@@ -58,6 +58,48 @@ async def _run(args: argparse.Namespace) -> int:
             await db.set_setting("parent_pin_length", str(len(args.pin)))
             print("Parent PIN updated.")
             return 0
+        if args.command == "set-email":
+            target_username = (args.username or OWNER_USERNAME).strip().lower()
+            new_email = args.email.strip().lower()
+            if "@" not in new_email or "." not in new_email.split("@", 1)[-1]:
+                print("ERROR: Invalid email address.", file=sys.stderr)
+                return 2
+            user = await db.fetch_one(
+                "SELECT id, username FROM users WHERE lower(username) = ?",
+                (target_username,),
+            )
+            if not user:
+                print(f"ERROR: User '{target_username}' not found.", file=sys.stderr)
+                return 2
+            dup = await db.fetch_one(
+                "SELECT id FROM users WHERE lower(email) = ? AND id != ?",
+                (new_email, user["id"]),
+            )
+            if dup:
+                print(f"ERROR: Email '{new_email}' is already used by another user.", file=sys.stderr)
+                return 2
+            await db.execute(
+                "UPDATE users SET email = ?, google_sub = NULL WHERE id = ?",
+                (new_email, user["id"]),
+            )
+            print(f"Email updated for '{user['username']}' -> {new_email}.")
+            return 0
+        if args.command == "configure-google":
+            cid = args.client_id.strip()
+            sec = args.client_secret.strip()
+            if not cid or not sec:
+                print("ERROR: client_id and client_secret must be non-empty.", file=sys.stderr)
+                return 2
+            await db.set_setting("google_client_id", cid)
+            await db.set_setting("google_client_secret", sec)
+            if not args.keep_password:
+                await db.set_setting("password_login_enabled", "false")
+            print("Google OAuth configured." + ("" if args.keep_password else " Password login disabled."))
+            return 0
+        if args.command == "enable-password-login":
+            await db.set_setting("password_login_enabled", "true")
+            print("Password login enabled.")
+            return 0
     finally:
         await db.close()
     return 1
@@ -81,6 +123,17 @@ def main() -> None:
 
     p_pin = sub.add_parser("reset-pin", help="Reset Parent TV PIN (4-6 digits)")
     p_pin.add_argument("pin", help="New parent PIN")
+
+    p_email = sub.add_parser("set-email", help="Bind a Google email to a user account")
+    p_email.add_argument("email", help="Google email address")
+    p_email.add_argument("--username", default=OWNER_USERNAME, help="Target username (defaults to 'admin')")
+
+    p_g = sub.add_parser("configure-google", help="Configure Google OAuth 2.0 credentials")
+    p_g.add_argument("client_id", help="Google OAuth Client ID")
+    p_g.add_argument("client_secret", help="Google OAuth Client Secret")
+    p_g.add_argument("--keep-password", action="store_true", help="Keep password login enabled alongside Google")
+
+    sub.add_parser("enable-password-login", help="Emergency: re-enable password login")
 
     args = parser.parse_args()
     raise SystemExit(asyncio.run(_run(args)))

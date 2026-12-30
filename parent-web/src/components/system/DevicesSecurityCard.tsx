@@ -32,6 +32,7 @@ interface DevicesSecurityCardProps {
   maxDevices?: number;
   isFamilyActive?: boolean;
   currentUser?: AuthUser | null;
+  passwordLoginEnabled?: boolean;
   onProfileUpdated?: () => void;
 }
 
@@ -49,6 +50,7 @@ export function DevicesSecurityCard({
   maxDevices = 99,
   isFamilyActive = true,
   currentUser = null,
+  passwordLoginEnabled = true,
   onProfileUpdated,
 }: DevicesSecurityCardProps) {
   const { showAlert } = useAlert();
@@ -531,9 +533,11 @@ export function DevicesSecurityCard({
               <UserCog size={14} /> Hồ sơ cá nhân
             </button>
           ) : null}
-          <button type="button" className="btn btn-sm btn-ghost" style={{ flex: 1 }} onClick={() => setPwdOpen(true)}>
-            <KeyRound size={14} /> Đổi mật khẩu
-          </button>
+          {passwordLoginEnabled ? (
+            <button type="button" className="btn btn-sm btn-ghost" style={{ flex: 1 }} onClick={() => setPwdOpen(true)}>
+              <KeyRound size={14} /> Đổi mật khẩu
+            </button>
+          ) : null}
           <button type="button" className="btn btn-sm btn-danger-soft" style={{ flex: 1 }} onClick={() => void handleLogout()}>
             <LogOut size={14} /> Đăng xuất
           </button>
@@ -825,6 +829,11 @@ export function DevicesSecurityCard({
           </>
         }
       >
+        {currentUser?.email ? (
+          <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+            Email Google: <strong>{currentUser.email}</strong>
+          </div>
+        ) : null}
         <div>
           <label className="field-label">Tên hiển thị</label>
           <input className="pipo-input" value={profName} onChange={(e) => setProfName(e.target.value)} />

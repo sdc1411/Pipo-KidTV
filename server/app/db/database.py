@@ -25,7 +25,7 @@ OWNER_FAMILY_ID = "fam_owner"
 OWNER_USER_ID = "usr_admin"
 OWNER_USERNAME = "admin"
 ENCRYPTED_SETTING_KEYS = frozenset(
-    {"telegram_token", "zalo_token", "ai_api_key", "vapid_private_key"}
+    {"telegram_token", "zalo_token", "ai_api_key", "vapid_private_key", "google_client_secret"}
 )
 FAMILY_SETTING_KEYS = frozenset(
     {
@@ -283,6 +283,7 @@ class Database:
         await self.conn.commit()
         await self._migrate_columns()
         await self._apply_multifamily_migration()
+        await self._migrate_users_google_email()
         await self._seed_defaults()
 
     async def _backup_legacy_db_if_needed(self) -> None:
@@ -441,6 +442,36 @@ class Database:
 
         await self.conn.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (1, ?)",
+            (ts,),
+        )
+        await self.conn.commit()
+
+    async def _migrate_users_google_email(self) -> None:
+        ts = now_iso(self.settings.timezone)
+        await self._ensure_column("users", "email", "TEXT")
+        await self._ensure_column("users", "google_sub", "TEXT")
+        await self.conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique
+            ON users(lower(email))
+            WHERE email IS NOT NULL AND email != ''
+            """
+        )
+        await self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)"
+        )
+        admin_email = (self.settings.super_admin_email or "").strip().lower()
+        if admin_email:
+            await self.conn.execute(
+                """
+                UPDATE users
+                SET email = ?
+                WHERE id = ? AND COALESCE(email, '') = ''
+                """,
+                (admin_email, OWNER_USER_ID),
+            )
+        await self.conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (2, ?)",
             (ts,),
         )
         await self.conn.commit()
@@ -879,15 +910,25 @@ class Database:
             if admin_hash_row
             else hash_secret(self.settings.initial_admin_password)
         )
+        admin_email = (self.settings.super_admin_email or "").strip().lower() or None
         await self.conn.execute(
             """
             INSERT OR IGNORE INTO users (
-                id, family_id, username, display_name, avatar_emoji,
+                id, family_id, username, email, display_name, avatar_emoji,
                 role, password_hash, active, created_by, created_at
-            ) VALUES (?, ?, ?, 'Quản trị viên', '👑', 'super_admin', ?, 1, 'system', ?)
+            ) VALUES (?, ?, ?, ?, 'Quản trị viên', '👑', 'super_admin', ?, 1, 'system', ?)
             """,
-            (OWNER_USER_ID, OWNER_FAMILY_ID, OWNER_USERNAME, admin_hash, ts),
+            (OWNER_USER_ID, OWNER_FAMILY_ID, OWNER_USERNAME, admin_email, admin_hash, ts),
         )
+        if admin_email:
+            await self.conn.execute(
+                """
+                UPDATE users
+                SET email = ?
+                WHERE id = ? AND COALESCE(email, '') = ''
+                """,
+                (admin_email, OWNER_USER_ID),
+            )
 
         # Ensure owner family_settings are seeded from defaults
         fam_keys = sorted(FAMILY_SETTING_KEYS)

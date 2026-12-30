@@ -15,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import { useAlert } from "../../contexts/AlertContext";
+import { useAuth } from "../../contexts/AuthContext";
 import { api } from "../../lib/api";
 import type {
   AdminActivationCode,
@@ -47,6 +48,7 @@ function fmtLimit(n: number): string {
 
 export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
   const { showAlert } = useAlert();
+  const { refreshAuthMethods } = useAuth();
   const [subTab, setSubTab] = useState<AdminSubTab>("families");
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [families, setFamilies] = useState<AdminFamily[]>([]);
@@ -59,6 +61,7 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
   // Create Family Modal
   const [createFamOpen, setCreateFamOpen] = useState(false);
   const [cfName, setCfName] = useState("");
+  const [cfOwnerEmail, setCfOwnerEmail] = useState("");
   const [cfOwnerUser, setCfOwnerUser] = useState("");
   const [cfOwnerDisplay, setCfOwnerDisplay] = useState("");
   const [cfOwnerPw, setCfOwnerPw] = useState("");
@@ -105,6 +108,9 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
   const [pubUrl, setPubUrl] = useState("");
   const [defAiQuota, setDefAiQuota] = useState(10);
   const [serverAiCap, setServerAiCap] = useState(150);
+  const [googleClientId, setGoogleClientId] = useState("");
+  const [googleClientSecret, setGoogleClientSecret] = useState("");
+  const [pwLoginEnabled, setPwLoginEnabled] = useState(true);
   const [savingPlatform, setSavingPlatform] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -122,6 +128,8 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
       setPubUrl(pl.public_base_url ?? "");
       setDefAiQuota(pl.default_ai_monthly_quota ?? 10);
       setServerAiCap(pl.server_ai_monthly_cap ?? 150);
+      setGoogleClientId(pl.google_client_id ?? "");
+      setPwLoginEnabled(pl.password_login_enabled ?? true);
     } catch (err) {
       showAlert(err instanceof Error ? err.message : "Không tải được dữ liệu Super Admin", {
         type: "error",
@@ -143,17 +151,24 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
   };
 
   const handleCreateFamily = async () => {
-    if (!cfName.trim() || !cfOwnerUser.trim()) {
-      showAlert("Vui lòng nhập tên gia đình và tên đăng nhập chủ nhà.", { type: "warning" });
+    const pwEnabled = platform?.password_login_enabled ?? true;
+    if (!cfName.trim() || (!cfOwnerEmail.trim() && !cfOwnerUser.trim())) {
+      showAlert(
+        pwEnabled
+          ? "Vui lòng nhập tên gia đình và email Google hoặc tên đăng nhập chủ nhà."
+          : "Vui lòng nhập tên gia đình và email Google chủ nhà.",
+        { type: "warning" },
+      );
       return;
     }
     setCfSaving(true);
     try {
       const res = await api.adminCreateFamily({
         name: cfName.trim(),
-        owner_username: cfOwnerUser.trim().toLowerCase(),
+        ...(cfOwnerEmail.trim() ? { owner_email: cfOwnerEmail.trim().toLowerCase() } : {}),
+        ...(cfOwnerUser.trim() ? { owner_username: cfOwnerUser.trim().toLowerCase() } : {}),
         owner_display_name: cfOwnerDisplay.trim() || "Chủ gia đình",
-        owner_password: cfOwnerPw.trim() || undefined,
+        owner_password: pwEnabled && cfOwnerPw.trim() ? cfOwnerPw.trim() : undefined,
         parent_pin: cfPin.trim() || "1234",
         max_children: cfKids,
         max_devices: cfDevs,
@@ -163,15 +178,23 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
       });
       setCreateFamOpen(false);
       setCfName("");
+      setCfOwnerEmail("");
       setCfOwnerUser("");
       setCfOwnerDisplay("");
       setCfOwnerPw("");
       setCfNotes("");
-      setCredModal({
-        title: `Đã tạo gia đình ${res.name}`,
-        username: res.owner_username,
-        password: res.temp_password,
-      });
+      if (pwEnabled) {
+        setCredModal({
+          title: `Đã tạo gia đình ${res.name}`,
+          username: res.owner_username,
+          password: res.temp_password,
+        });
+      } else {
+        showAlert(
+          `Đã tạo gia đình ${res.name} (${res.owner_email || res.owner_username})! Chủ nhà chỉ cần bấm "Tiếp tục với Google" để vào.`,
+          { type: "success", durationMs: 5000 },
+        );
+      }
       await loadAll();
       onDataChanged();
     } catch (err) {
@@ -307,9 +330,14 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
         public_base_url: pubUrl.trim(),
         default_ai_monthly_quota: defAiQuota,
         server_ai_monthly_cap: serverAiCap,
+        google_client_id: googleClientId.trim(),
+        ...(googleClientSecret.trim() ? { google_client_secret: googleClientSecret.trim() } : {}),
+        password_login_enabled: pwLoginEnabled,
       });
+      setGoogleClientSecret("");
       showAlert("Đã lưu cài đặt nền tảng!", { type: "success" });
       await loadAll();
+      await refreshAuthMethods();
       onDataChanged();
     } catch (err) {
       showAlert(err instanceof Error ? err.message : "Lỗi lưu cài đặt nền tảng", { type: "error" });
@@ -482,7 +510,7 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
                           ) : null}
                         </div>
                         <div style={{ fontSize: "0.7rem", color: "var(--text-muted)" }}>
-                          Chủ nhà: @{f.owner_username} · {f.members_count} thành viên
+                          Chủ nhà: {f.owner_email || `@${f.owner_username}`} · {f.members_count} thành viên
                         </div>
                       </td>
                       <td style={{ fontWeight: 700 }}>
@@ -517,13 +545,15 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
                           >
                             <Sliders size={12} /> Hạn mức
                           </button>
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-ghost"
-                            onClick={() => void handleResetOwnerPw(f)}
-                          >
-                            <KeyRound size={12} /> Reset MK
-                          </button>
+                          {(platform?.password_login_enabled ?? true) ? (
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-ghost"
+                              onClick={() => void handleResetOwnerPw(f)}
+                            >
+                              <KeyRound size={12} /> Reset MK
+                            </button>
+                          ) : null}
                           {!f.is_owner_family ? (
                             <>
                               <button
@@ -717,6 +747,80 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
                 />
               </div>
             </div>
+            <div className="divider" style={{ margin: "4px 0" }} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                <strong style={{ fontSize: "0.84rem", color: "var(--text-strong)" }}>
+                  Đăng nhập Google 1 chạm (OAuth 2.0)
+                </strong>
+                <span className={`badge ${platform?.google_enabled ? "badge-green" : "badge-muted"}`}>
+                  {platform?.google_enabled ? "Đang bật" : "Chưa cấu hình"}
+                </span>
+              </div>
+              <div style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
+                Email Super Admin: <strong>{platform?.super_admin_email || "Chưa gắn"}</strong>
+              </div>
+              {platform?.google_redirect_uri ? (
+                <div className="temp-pw-box" style={{ padding: "8px 10px" }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: "0.66rem", fontWeight: 700, color: "var(--text-muted)" }}>
+                      Authorized Redirect URI (dán vào Google Cloud Console)
+                    </div>
+                    <code style={{ fontSize: "0.72rem", wordBreak: "break-all" }}>
+                      {platform.google_redirect_uri}
+                    </code>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    onClick={() => void copyText(platform.google_redirect_uri || "", "Redirect URI")}
+                  >
+                    <Copy size={12} /> Chép
+                  </button>
+                </div>
+              ) : null}
+              <div className="grid-2">
+                <div className="grid-item">
+                  <label className="field-label" htmlFor="adm-g-cid">
+                    Google Client ID
+                  </label>
+                  <input
+                    id="adm-g-cid"
+                    className="pipo-input pipo-input-sm"
+                    value={googleClientId}
+                    onChange={(e) => setGoogleClientId(e.target.value)}
+                    placeholder="xxxx.apps.googleusercontent.com"
+                  />
+                </div>
+                <div className="grid-item">
+                  <label className="field-label" htmlFor="adm-g-sec">
+                    Google Client Secret {platform?.google_client_secret_set ? "(đã lưu)" : ""}
+                  </label>
+                  <input
+                    id="adm-g-sec"
+                    type="password"
+                    className="pipo-input pipo-input-sm"
+                    value={googleClientSecret}
+                    onChange={(e) => setGoogleClientSecret(e.target.value)}
+                    placeholder={platform?.google_client_secret_set ? "Để trống nếu giữ nguyên" : "GOCSPX-..."}
+                  />
+                </div>
+              </div>
+              <div className="row-between">
+                <div>
+                  <span className="row-label">Cho phép đăng nhập bằng mật khẩu</span>
+                  <div className="row-sub">
+                    Nên tắt sau khi bật Google 1 chạm để tránh dò mật khẩu.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle ${pwLoginEnabled ? "on" : ""}`}
+                  aria-label="Cho phép đăng nhập bằng mật khẩu"
+                  onClick={() => setPwLoginEnabled((v) => !v)}
+                />
+              </div>
+            </div>
             <div>
               <button
                 type="button"
@@ -771,21 +875,35 @@ export function AdminConsole({ onDataChanged }: AdminConsoleProps) {
           <label className="field-label">Tên gia đình</label>
           <input className="pipo-input pipo-input-sm" value={cfName} onChange={(e) => setCfName(e.target.value)} placeholder="VD: Nhà chị Hương" />
         </div>
+        <div>
+          <label className="field-label">Email Google chủ nhà</label>
+          <input
+            type="email"
+            className="pipo-input pipo-input-sm"
+            value={cfOwnerEmail}
+            onChange={(e) => setCfOwnerEmail(e.target.value.replace(/\s/g, ""))}
+            placeholder="me.huong@gmail.com"
+          />
+        </div>
         <div className="grid-2">
-          <div className="grid-item">
-            <label className="field-label">Tên đăng nhập chủ nhà</label>
-            <input className="pipo-input pipo-input-sm" value={cfOwnerUser} onChange={(e) => setCfOwnerUser(e.target.value.replace(/\s/g, ""))} placeholder="me.huong" />
-          </div>
+          {(platform?.password_login_enabled ?? true) ? (
+            <div className="grid-item">
+              <label className="field-label">Tên đăng nhập (tùy chọn nếu có email)</label>
+              <input className="pipo-input pipo-input-sm" value={cfOwnerUser} onChange={(e) => setCfOwnerUser(e.target.value.replace(/\s/g, ""))} placeholder="me.huong" />
+            </div>
+          ) : null}
           <div className="grid-item">
             <label className="field-label">Tên hiển thị chủ nhà</label>
             <input className="pipo-input pipo-input-sm" value={cfOwnerDisplay} onChange={(e) => setCfOwnerDisplay(e.target.value)} placeholder="Mẹ Hương" />
           </div>
         </div>
         <div className="grid-2">
-          <div className="grid-item">
-            <label className="field-label">Mật khẩu (bỏ trống tự sinh)</label>
-            <input className="pipo-input pipo-input-sm" value={cfOwnerPw} onChange={(e) => setCfOwnerPw(e.target.value)} placeholder="Tự sinh nếu trống" />
-          </div>
+          {(platform?.password_login_enabled ?? true) ? (
+            <div className="grid-item">
+              <label className="field-label">Mật khẩu (bỏ trống tự sinh)</label>
+              <input className="pipo-input pipo-input-sm" value={cfOwnerPw} onChange={(e) => setCfOwnerPw(e.target.value)} placeholder="Tự sinh nếu trống" />
+            </div>
+          ) : null}
           <div className="grid-item">
             <label className="field-label">PIN TV (4–6 số)</label>
             <input className="pipo-input pipo-input-sm" value={cfPin} maxLength={6} onChange={(e) => setCfPin(e.target.value.replace(/\D/g, ""))} />

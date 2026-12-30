@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api } from "../lib/api";
-import type { AuthMeResponse } from "../types";
+import type { AuthMeResponse, AuthMethodsResponse } from "../types";
+
+export const DEFAULT_AUTH_METHODS: AuthMethodsResponse = {
+  google_enabled: false,
+  password_enabled: true,
+};
 
 export const DEFAULT_OWNER_ME: AuthMeResponse = {
   user: {
@@ -47,10 +52,23 @@ function normalizeMePayload(raw: unknown): AuthMeResponse {
   return DEFAULT_OWNER_ME;
 }
 
+function normalizeAuthMethods(raw: unknown): AuthMethodsResponse {
+  if (raw && typeof raw === "object" && "google_enabled" in raw && "password_enabled" in raw) {
+    const m = raw as AuthMethodsResponse;
+    return {
+      google_enabled: Boolean(m.google_enabled),
+      password_enabled: Boolean(m.password_enabled),
+    };
+  }
+  return DEFAULT_AUTH_METHODS;
+}
+
 interface AuthContextValue {
   authChecked: boolean;
   authenticated: boolean;
   me: AuthMeResponse | null;
+  authMethods: AuthMethodsResponse;
+  refreshAuthMethods: () => Promise<void>;
   refreshMe: () => Promise<AuthMeResponse | null>;
   setLoggedIn: () => Promise<void>;
   setLoggedOut: () => void;
@@ -62,6 +80,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [me, setMe] = useState<AuthMeResponse | null>(null);
+  const [authMethods, setAuthMethods] = useState<AuthMethodsResponse>(DEFAULT_AUTH_METHODS);
+
+  const refreshAuthMethods = useCallback(async () => {
+    try {
+      const res = await api.authMethods();
+      setAuthMethods(normalizeAuthMethods(res));
+    } catch {
+      setAuthMethods((prev) => prev ?? DEFAULT_AUTH_METHODS);
+    }
+  }, []);
 
   const refreshMe = useCallback(async (): Promise<AuthMeResponse | null> => {
     try {
@@ -87,6 +115,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    void api
+      .authMethods()
+      .then((res) => {
+        if (active) setAuthMethods(normalizeAuthMethods(res));
+      })
+      .catch(() => {
+        if (active) setAuthMethods(DEFAULT_AUTH_METHODS);
+      });
     void api
       .authStatus()
       .then(async (res) => {
@@ -124,6 +160,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authChecked,
         authenticated,
         me,
+        authMethods,
+        refreshAuthMethods,
         refreshMe,
         setLoggedIn,
         setLoggedOut,

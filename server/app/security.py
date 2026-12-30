@@ -44,6 +44,7 @@ class Principal:
     max_children: int
     max_devices: int
     ai_monthly_quota: int
+    email: str = ""
 
     @property
     def is_super_admin(self) -> bool:
@@ -173,6 +174,25 @@ def verify_session_token(token: str, secret_key: str) -> dict | None:
         return None
 
 
+def sign_short_token(
+    payload: dict[str, Any], secret_key: str, max_age_sec: int, *, purpose: str
+) -> str:
+    now = int(time.time())
+    data = {**payload, "purpose": purpose, "iat": now, "exp": now + max_age_sec}
+    body = _b64u_encode(json.dumps(data, separators=(",", ":")).encode("utf-8"))
+    sig = hmac.new(secret_key.encode("utf-8"), body.encode("ascii"), hashlib.sha256).digest()
+    return f"{body}.{_b64u_encode(sig)}"
+
+
+def verify_short_token(
+    token: str | None, secret_key: str, expected_purpose: str
+) -> dict[str, Any] | None:
+    payload = verify_session_token(token or "", secret_key)
+    if not payload or payload.get("purpose") != expected_purpose:
+        return None
+    return payload
+
+
 async def verify_parent_token(token: str | None, app_state: Any) -> Principal | None:
     """Principal for a valid parent session, or None when forged, expired, disabled or revoked."""
     payload = verify_session_token(token, app_state.secret_key) if token else None
@@ -181,7 +201,7 @@ async def verify_parent_token(token: str | None, app_state: Any) -> Principal | 
     uid = str(payload.get("uid") or OWNER_USER_ID)
     row = await app_state.db.fetch_one(
         """
-        SELECT u.id, u.family_id, u.username, u.display_name, u.avatar_emoji,
+        SELECT u.id, u.family_id, u.username, u.email, u.display_name, u.avatar_emoji,
                u.role, u.password_hash, u.active,
                f.name AS family_name, f.status AS family_status,
                f.expires_at AS family_expires_at,
@@ -217,6 +237,7 @@ async def verify_parent_token(token: str | None, app_state: Any) -> Principal | 
         max_children=int(row["max_children"]),
         max_devices=int(row["max_devices"]),
         ai_monthly_quota=int(row["ai_monthly_quota"]),
+        email=str(row.get("email") or ""),
     )
 
 
