@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -12,15 +13,16 @@ import zipfile
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.background import BackgroundTask
 
 from app import __version__
 from app.audit import actor_label, audit_from_principal
-from app.db.database import FAMILY_SETTING_KEYS, OWNER_FAMILY_ID
+from app.db.database import FAMILY_SETTING_KEYS, OWNER_FAMILY_ID, Database
 from app.integrations.bot_manager import find_duplicate_bot_token_owner
 from app.integrations.web_push import (
     ensure_vapid_keys,
@@ -115,11 +117,31 @@ class ZaloDiscoverBody(BaseModel):
     token: str | None = None
 
 
+# Push services of Chrome/Android, Firefox, Safari and Edge.
+PUSH_SERVICE_HOSTS = (
+    ".googleapis.com",
+    ".google.com",
+    ".push.services.mozilla.com",
+    ".push.apple.com",
+    ".notify.windows.com",
+)
+
+
 class PushSubscribeBody(BaseModel):
     endpoint: str = Field(min_length=8)
     p256dh: str = ""
     auth: str = ""
     user_agent: str = ""
+
+    @field_validator("endpoint")
+    @classmethod
+    def _known_push_service(cls, value: str) -> str:
+        # The server calls this URL, so it must not point at the local network.
+        url = urlsplit(value.strip())
+        host = (url.hostname or "").lower()
+        if url.scheme != "https" or not host.endswith(PUSH_SERVICE_HOSTS):
+            raise ValueError("Dịch vụ thông báo đẩy của trình duyệt này không được hỗ trợ.")
+        return value.strip()
 
 
 @analytics_router.get("/summary")
@@ -864,10 +886,13 @@ def _validate_sqlite_backup(db_file: Path) -> None:
     con = sqlite3.connect(str(db_file))
     try:
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        intact = con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     except sqlite3.DatabaseError as exc:
         raise ValueError("File cơ sở dữ liệu bị hỏng hoặc không đọc được.") from exc
     finally:
         con.close()
+    if not intact:
+        raise ValueError("File cơ sở dữ liệu bị hỏng hoặc không đọc được.")
     missing = REQUIRED_RESTORE_TABLES - tables
     if missing:
         raise ValueError(f"Bản sao lưu thiếu bảng bắt buộc: {', '.join(sorted(missing))}.")
@@ -947,9 +972,20 @@ async def restore_system_backup(request: Request, file: UploadFile = File(...)) 
             candidate_db.write_bytes(raw)
 
         try:
-            _validate_sqlite_backup(candidate_db)
+            await asyncio.to_thread(_validate_sqlite_backup, candidate_db)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        # Open and upgrade the copy first, so a file that cannot start never replaces the live one.
+        trial = Database(db.settings.model_copy(update={"db_path": candidate_db}))
+        try:
+            await trial.connect()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400, detail="Bản sao lưu không mở được bằng phiên bản hiện tại."
+            ) from exc
+        finally:
+            await trial.close()
 
         db_path: Path = db.db_path
         bak_path = db_path.with_name(f"{db_path.name}.pre-restore.bak")
@@ -960,7 +996,19 @@ async def restore_system_backup(request: Request, file: UploadFile = File(...)) 
             side = Path(f"{db_path}{suffix}")
             if side.is_file():
                 side.unlink(missing_ok=True)
-        shutil.copy2(candidate_db, db_path)
+        try:
+            shutil.copy2(candidate_db, db_path)
+            await db.connect()
+        except Exception as exc:
+            await db.close()
+            for suffix in ("-wal", "-shm"):
+                Path(f"{db_path}{suffix}").unlink(missing_ok=True)
+            if bak_path.is_file():
+                shutil.copy2(bak_path, db_path)
+            await db.connect()
+            raise HTTPException(
+                status_code=500, detail="Khôi phục thất bại. Dữ liệu cũ đã được giữ nguyên."
+            ) from exc
 
         restored_media = 0
         if extracted_media_dir.is_dir():
@@ -970,7 +1018,6 @@ async def restore_system_backup(request: Request, file: UploadFile = File(...)) 
                     shutil.copy2(mp, media_dir / mp.name)
                     restored_media += 1
 
-        await db.connect()
         request.app.state.secret_key = await db.get_setting("secret_key")
         request.app.state.tv_token = await db.get_setting("tv_token")
         await request.app.state.hub.broadcast_all_families("config_updated", {"scope": "all"})

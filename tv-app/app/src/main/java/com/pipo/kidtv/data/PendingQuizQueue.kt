@@ -15,6 +15,10 @@ data class PendingQuizSubmission(
 object PendingQuizQueue {
     const val MAX_ITEMS = 20
 
+    /** The server will never accept this submission, e.g. the child's profile was deleted. */
+    fun isPermanentRejection(err: Throwable?): Boolean =
+        err is ApiHttpException && err.code in setOf(400, 404, 422)
+
     fun parse(raw: String?): List<PendingQuizSubmission> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {

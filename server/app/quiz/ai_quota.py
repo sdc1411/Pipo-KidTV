@@ -128,7 +128,8 @@ async def reserve_pool_quota(
             ok = cur.rowcount == 1
             await cur.close()
             if not ok:
-                await db.conn.rollback()
+                # Nothing was counted; a rollback here would also undo other requests' writes.
+                await db.conn.commit()
                 raise AiQuotaExceededError(
                     f"Gia đình đã dùng hết {quota}/{quota} lượt AI Pipo tháng này. "
                     "Hãy thêm API Key riêng trong mục Hệ thống để dùng không giới hạn."

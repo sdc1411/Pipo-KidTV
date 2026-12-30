@@ -217,7 +217,7 @@ def test_web_push_vapid_generation_delivery_and_cleanup(
     assert vapid.public_key is not None
 
     sub_payload = {
-        "endpoint": "https://push.example.com/sub-1",
+        "endpoint": "https://fcm.googleapis.com/fcm/send/sub-1",
         "p256dh": "test-p256dh",
         "auth": "test-auth",
         "user_agent": "pytest",

@@ -114,6 +114,9 @@ fun QuizGateScreen(
     var currentQuestion by remember(profile.id, sessionKey) { mutableStateOf(questions.first()) }
     var stepCounter by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
     val baseGoal = remember(profile.id, sessionKey) { profile.questionsToUnlock.coerceAtLeast(1) }
+    // Extra makeup questions on top of the goal, from the family's wrong-answer penalty
+    var extraRequired by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
+    val requiredCount = baseGoal + extraRequired
     var primaryCorrect by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
     var makeupCorrect by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
     var pendingMakeup by remember(profile.id, sessionKey) { mutableIntStateOf(0) }
@@ -187,6 +190,13 @@ fun QuizGateScreen(
         }
     }
 
+    fun addPenalty() {
+        // One makeup replaces the missed question; any further ones are on top of the goal.
+        val penalty = profile.wrongPenaltyExtraQ.coerceAtLeast(0)
+        pendingMakeup += penalty
+        extraRequired += (penalty - 1).coerceAtLeast(0)
+    }
+
     fun advanceToNextQuestion() {
         // Queue makeup questions once primary slots are filled or primary deck runs short
         var foundIdx = -1
@@ -196,7 +206,7 @@ fun QuizGateScreen(
                 break
             }
         }
-        val needForceMakeup = pendingMakeup > 0 && (primaryCorrect >= (baseGoal - pendingMakeup).coerceAtLeast(0))
+        val needForceMakeup = pendingMakeup > 0 && (primaryCorrect >= (requiredCount - pendingMakeup).coerceAtLeast(0))
         if (!needForceMakeup && foundIdx >= 0) {
             queueIndex = foundIdx
             currentQuestion = questionQueue[foundIdx]
@@ -339,7 +349,7 @@ fun QuizGateScreen(
                     }
                 }
                 Text(
-                    "Đúng $solvedCount/$baseGoal • +${liveScore.starsEarned} ⭐",
+                    "Đúng $solvedCount/$requiredCount • +${liveScore.starsEarned} ⭐",
                     fontSize = if (isCompact) 14.sp else 17.sp,
                     fontWeight = FontWeight.Black,
                     color = PipoTextMain,
@@ -349,7 +359,7 @@ fun QuizGateScreen(
             }
 
             // 2. Progress bar
-            val progress = (solvedCount.toFloat() / baseGoal.coerceAtLeast(1)).coerceIn(0f, 1f)
+            val progress = (solvedCount.toFloat() / requiredCount.coerceAtLeast(1)).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -586,7 +596,7 @@ fun QuizGateScreen(
                                     }
                                 } else {
                                     KidTvGuardService.playWrong()
-                                    if (!currentIsMakeup) pendingMakeup += 1
+                                    if (!currentIsMakeup) addPenalty()
                                     if (wrongPool.none { it.id == q.id }) wrongPool.add(q)
                                     lockRemainingSec = profile.wrongLockSec
                                     if (ttsReadExplain) {
@@ -691,7 +701,7 @@ fun QuizGateScreen(
                                         }
                                     } else {
                                         KidTvGuardService.playWrong()
-                                        if (!currentIsMakeup) pendingMakeup += 1
+                                        if (!currentIsMakeup) addPenalty()
                                         if (wrongPool.none { it.id == q.id }) {
                                             wrongPool.add(q)
                                         }
@@ -789,9 +799,9 @@ fun QuizGateScreen(
                         )
                         DpadFocusableCard(
                             enabled = lockRemainingSec == 0,
-                            playDefaultClickSound = solvedCount < baseGoal,
+                            playDefaultClickSound = solvedCount < requiredCount,
                             onClick = {
-                                if (solvedCount >= baseGoal) {
+                                if (solvedCount >= requiredCount) {
                                     if (!submitted) {
                                         submitted = true
                                         KidTvGuardService.playUnlock()
@@ -809,7 +819,7 @@ fun QuizGateScreen(
                             Text(
                                 when {
                                     lockRemainingSec > 0 -> "Chờ ${lockRemainingSec}s..."
-                                    solvedCount >= baseGoal -> if (studyOnly) "Xem tổng kết ⭐" else "Mở khóa TV!"
+                                    solvedCount >= requiredCount -> if (studyOnly) "Xem tổng kết ⭐" else "Mở khóa TV!"
                                     else -> "Câu tiếp →"
                                 },
                                 color = Color.White,
@@ -865,7 +875,7 @@ fun QuizGateScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Con đang làm dở bài tập (đã đúng $solvedCount/$baseGoal câu). " +
+                            "Con đang làm dở bài tập (đã đúng $solvedCount/$requiredCount câu). " +
                                 "Thoát bây giờ sẽ không được cộng sao lượt này!",
                             fontSize = 15.sp,
                             color = PipoTextMuted,

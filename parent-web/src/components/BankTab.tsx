@@ -96,6 +96,8 @@ export function BankTab({
   const [lastAiUsage, setLastAiUsage] = useState<AiUsageSummary | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiPreview, setAiPreview] = useState<AiGeneratedQuestion[]>([]);
+  // Subject and grade the preview was made for; the form may change afterwards.
+  const [aiPreviewFor, setAiPreviewFor] = useState({ subject_id: "", grade_group: "" });
 
   // Questions are searched and paged on the server: the bank can hold thousands.
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -270,10 +272,9 @@ export function BankTab({
   };
 
   const openEditPack = () => {
-    const info = examPacks.find((ep) => ep.exam_pack === filterPack);
     setEpNewName(filterPack);
-    setEpGrade(info?.grade_group ?? "");
-    setEpSubId(info?.subject_id ?? "");
+    setEpGrade("");
+    setEpSubId("");
     setEditPackOpen(true);
   };
 
@@ -424,10 +425,14 @@ export function BankTab({
 
   const handleAiGenerate = async (save: boolean) => {
     setAiLoading(true);
+    const reviewed = save && aiPreview.length > 0;
+    const target = reviewed
+      ? aiPreviewFor
+      : { subject_id: aiSubId || subjects[0]?.id || "math", grade_group: aiGrade };
     try {
       const res = await api.aiGenerateQuestions({
-        subject_id: aiSubId || subjects[0]?.id || "math",
-        grade_group: aiGrade,
+        ...target,
+        questions: reviewed ? aiPreview : undefined,
         prompt: aiPrompt,
         count: aiCount,
         save,
@@ -442,6 +447,7 @@ export function BankTab({
         onRefresh();
       } else {
         setAiPreview(res.generated);
+        setAiPreviewFor(target);
         showAlert(`AI đã sinh ${res.generated.length} câu xem trước!`, { type: "info" });
       }
     } catch (err) {
@@ -1010,7 +1016,7 @@ export function BankTab({
               {aiLoading ? "Đang sinh..." : "Xem trước"}
             </button>
             <button type="button" className="btn btn-sm btn-green" disabled={aiLoading} onClick={() => void handleAiGenerate(true)}>
-              Sinh &amp; Lưu kho
+              {aiPreview.length > 0 ? `Lưu ${aiPreview.length} câu này` : "Sinh & Lưu kho"}
             </button>
           </>
         }
@@ -1310,6 +1316,7 @@ export function BankTab({
               value={epGrade}
               onChange={(e) => setEpGrade(e.target.value)}
             >
+              <option value="">Giữ nguyên</option>
               {ALL_GRADES.map((g) => (
                 <option key={g} value={g}>
                   {g}
@@ -1325,6 +1332,7 @@ export function BankTab({
               value={epSubId}
               onChange={(e) => setEpSubId(e.target.value)}
             >
+              <option value="">Giữ nguyên</option>
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.icon} {s.name}

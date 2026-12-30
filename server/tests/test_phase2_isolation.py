@@ -34,7 +34,6 @@ PUBLIC_API_ROUTES = frozenset(
         "/api/auth/activation/check",
         "/api/auth/activation/complete",
         "/api/tv/pair",
-        "/api/tv/app-version",
         "/api/tv/app-apk-share",
     }
 )
@@ -184,7 +183,7 @@ def test_cross_family_http_isolation(client: TestClient) -> None:
     client.post(
         "/api/system/push/subscribe",
         headers=ha,
-        json={"endpoint": "https://push.example/fam-a", "p256dh": "k", "auth": "a"},
+        json={"endpoint": "https://fcm.googleapis.com/fcm/send/fam-a", "p256dh": "k", "auth": "a"},
     )
     av_a = client.post(
         f"/api/profiles/{cid_a}/avatar",

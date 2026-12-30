@@ -362,18 +362,32 @@ async def adjust_child_stars(body: StarAdjustBody, request: Request) -> dict[str
     if not profile:
         raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
 
-    old_stars = int(profile["stars"])
-    new_stars = max(0, old_stars + body.delta)
-    actual_delta = new_stars - old_stars
     ts = now_iso(db.settings.timezone)
     principal: Principal = request.state.principal
     aname = actor_label(principal)
     reason = body.reason.strip() or (f"{aname} thưởng sao" if body.delta > 0 else f"{aname} trừ sao")
 
-    await db.conn.execute(
-        "UPDATE child_profiles SET stars = ? WHERE id = ? AND family_id = ?",
-        (new_stars, body.child_id, fam_id),
-    )
+    # Only write over the balance that was read; retry if a quiz or a redemption changed it.
+    for _ in range(10):
+        old_stars = int(profile["stars"])
+        new_stars = max(0, old_stars + body.delta)
+        actual_delta = new_stars - old_stars
+        cur = await db.conn.execute(
+            "UPDATE child_profiles SET stars = ? WHERE id = ? AND family_id = ? AND stars = ?",
+            (new_stars, body.child_id, fam_id, old_stars),
+        )
+        updated = cur.rowcount == 1
+        await cur.close()
+        if updated:
+            break
+        profile = await db.fetch_one(
+            "SELECT id, name, stars FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+            (body.child_id, fam_id),
+        )
+        if not profile:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
+    else:
+        raise HTTPException(status_code=409, detail="Số sao vừa thay đổi. Vui lòng thử lại.")
     await db.conn.execute(
         """
         INSERT INTO star_transactions (

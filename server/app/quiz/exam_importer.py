@@ -20,6 +20,7 @@ from app.quiz.importer import parse_questions_payload
 
 logger = logging.getLogger(__name__)
 
+MAX_DOCX_UNPACKED_BYTES = 100 * 1024 * 1024
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 _A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -490,6 +491,9 @@ def extract_docx_content(raw_bytes: bytes, media_dir: Path) -> ExtractedDocument
     warnings: list[str] = []
 
     with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+        # The upload limit only counts compressed bytes.
+        if sum(info.file_size for info in zf.infolist()) > MAX_DOCX_UNPACKED_BYTES:
+            raise ValueError("File .docx quá lớn sau khi giải nén (tối đa 100 MB).")
         names = set(zf.namelist())
         if "word/document.xml" not in names:
             raise ValueError("File .docx không hợp lệ (thiếu word/document.xml).")

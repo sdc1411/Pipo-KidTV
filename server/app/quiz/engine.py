@@ -467,7 +467,6 @@ async def record_quiz_completion(
     effective_goal = int(base_goal) if base_goal and base_goal > 0 else int(profile["questions_to_unlock"])
     score = compute_quiz_stars(results, effective_goal)
     stars_earned = score["stars_earned"]
-    new_stars = int(profile["stars"]) + stars_earned
 
     last_active = profile.get("last_active_date")
     cur_streak = int(profile.get("streak") or 0)
@@ -478,10 +477,17 @@ async def record_quiz_completion(
     else:
         new_streak = 1
 
-    await db.conn.execute(
-        "UPDATE child_profiles SET stars = ?, streak = ?, last_active_date = ? WHERE id = ?",
-        (new_stars, new_streak, today, child_id),
+    # Add to the current balance: it may have changed since `profile` was read.
+    star_rows = list(
+        await db.conn.execute_fetchall(
+            """
+            UPDATE child_profiles SET stars = stars + ?, streak = ?, last_active_date = ?
+            WHERE id = ? RETURNING stars
+            """,
+            (stars_earned, new_streak, today, child_id),
+        )
     )
+    new_stars = int(star_rows[0]["stars"]) if star_rows else int(profile["stars"]) + stars_earned
 
     if stars_earned > 0:
         reason = (

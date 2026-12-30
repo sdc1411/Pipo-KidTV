@@ -125,14 +125,17 @@ async def generate_questions_with_ai(
         opts = item.get("options")
         if not isinstance(opts, list) or len(opts) < 4:
             continue
-        ans_idx = int(item.get("answer_index", 0))
-        if not (0 <= ans_idx <= 3):
-            ans_idx = 0
+        options = [str(o).strip() if o is not None else "" for o in opts[:4]]
+        # Never guess the right answer: a wrong key would teach the child something false.
+        raw_idx = str(item.get("answer_index")).strip()
+        if raw_idx not in ("0", "1", "2", "3") or not all(options):
+            continue
+        ans_idx = int(raw_idx)
         validated.append(
             {
                 "topic": str(item.get("topic") or "AI tạo").strip(),
                 "prompt": str(item.get("prompt") or "").strip(),
-                "options": [str(o).strip() for o in opts[:4]],
+                "options": options,
                 "answer_index": ans_idx,
                 "explain": str(item.get("explain") or "").strip(),
                 "tts_text": str(item["tts_text"]).strip() if item.get("tts_text") else None,

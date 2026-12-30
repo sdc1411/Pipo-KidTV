@@ -22,6 +22,10 @@ class KidTvApi(
     private val baseUrlProvider: () -> String,
     private val tokenProvider: () -> String
 ) {
+    /** Called from a background thread when a heartbeat is refused because of its token. */
+    @Volatile
+    var onUnauthorized: (() -> Unit)? = null
+
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -58,7 +62,7 @@ class KidTvApi(
         val req = reqBuilder("/api/tv/bootstrap").get().build()
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}: $body")
+            if (!resp.isSuccessful) throw ApiHttpException(resp.code, body)
             body
         }
     }
@@ -184,7 +188,7 @@ class KidTvApi(
                 .build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                if (!resp.isSuccessful) throw ApiHttpException(resp.code, body)
                 JSONObject(body)
             }
         }
@@ -368,6 +372,7 @@ class KidTvApi(
             .build()
         runCatching {
             client.newCall(req).execute().use { resp ->
+                if (resp.code == 401) onUnauthorized?.invoke()
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string().orEmpty()
                 JsonParsers.parseHeartbeatLicense(body)

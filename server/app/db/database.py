@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import secrets
 import shutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -186,6 +188,30 @@ class Database:
     async def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
         await self.conn.execute(sql, params)
         await self.conn.commit()
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
+        """All-or-nothing writes on a connection of their own.
+
+        Every request shares `conn`, so a rollback() there would also discard what other
+        requests have written but not committed yet.
+        """
+        # Release a write lock the shared connection may still hold.
+        await self.conn.commit()
+        con = await aiosqlite.connect(self.db_path, isolation_level=None)
+        try:
+            con.row_factory = aiosqlite.Row
+            await con.execute("PRAGMA foreign_keys=ON")
+            await con.execute("PRAGMA busy_timeout=5000")
+            await con.execute("BEGIN IMMEDIATE")
+            try:
+                yield con
+            except BaseException:
+                await con.rollback()
+                raise
+            await con.commit()
+        finally:
+            await con.close()
 
     async def get_setting(self, key: str, default: str = "") -> str:
         row = await self.fetch_one("SELECT value FROM system_settings WHERE key = ?", (key,))

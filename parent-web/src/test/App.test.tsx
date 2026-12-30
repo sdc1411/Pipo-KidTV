@@ -1193,7 +1193,8 @@ describe("PIPO KidTV Parent Web PWA", () => {
           String(c[0]).includes("/api/questions/exam-packs/") && c[1]?.method === "PATCH",
       );
       expect(patchPack).toBeTruthy();
-      expect(JSON.parse(String(patchPack?.[1]?.body)).grade_group).toBe("Lớp 3");
+      // Only what the parent changed: a pack may hold several subjects.
+      expect(JSON.parse(String(patchPack?.[1]?.body))).toEqual({ grade_group: "Lớp 3" });
     });
   });
 });

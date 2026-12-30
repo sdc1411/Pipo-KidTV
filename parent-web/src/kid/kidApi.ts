@@ -13,6 +13,7 @@ export interface KidProfile {
   streak: number;
   questions_to_unlock: number;
   wrong_lock_sec: number;
+  wrong_penalty_extra_q?: number;
   today_used_min: number;
   today_limit_min: number;
   today_remaining_min: number;
@@ -127,6 +128,11 @@ export function savePendingKidQuizzes(items: PendingKidSubmission[]): void {
   }
 }
 
+/** Reads the queue again right before writing, so a quiz added meanwhile is not lost. */
+export function removePendingKidQuiz(submissionId: string): void {
+  savePendingKidQuizzes(getPendingKidQuizzes().filter((x) => x.submission_id !== submissionId));
+}
+
 export function computeKidQuizStars(
   results: KidQuizResultItem[],
   baseGoal: number,
@@ -167,6 +173,28 @@ export function computeKidQuizStars(
   };
 }
 
+export class KidApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/** The server will never accept this submission (e.g. the child's profile was deleted). */
+export function isPermanentRejection(err: unknown): boolean {
+  return err instanceof KidApiError && [400, 404, 422].includes(err.status);
+}
+
+function isSameOrigin(url: string): boolean {
+  try {
+    return new URL(url, window.location.href).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 async function kidFetch<T>(
   path: string,
   token: string,
@@ -186,7 +214,7 @@ async function kidFetch<T>(
     } catch {
       // ignore non-JSON
     }
-    throw new Error(detail);
+    throw new KidApiError(detail, resp.status);
   }
   return (await resp.json()) as T;
 }
@@ -300,7 +328,7 @@ export function useTokenImage(url: string | null | undefined, token: string): st
       return;
     }
     let cancelled = false;
-    void fetch(url, { headers: { "X-TV-Token": token } })
+    void fetch(url, isSameOrigin(url) ? { headers: { "X-TV-Token": token } } : undefined)
       .then((res) => (res.ok ? res.blob() : null))
       .then((blob) => {
         if (cancelled || !blob) return;

@@ -63,7 +63,7 @@ Script tự động:
 
 ## 5. Truy cập từ xa (Cloudflare Tunnel) & Telegram Bot
 
-- **Cloudflare Tunnel (`cloudflared`):** trỏ hostname riêng (ví dụ `kidtv.tenmien.com`) về `http://127.0.0.1:18200` (hoặc `http://192.168.1.22:8091`). Session cookie tự bật cờ `Secure` khi đi qua HTTPS.
+- **Cloudflare Tunnel (`cloudflared`):** trỏ hostname riêng (ví dụ `kidtv.tenmien.com`) về `http://127.0.0.1:18200` khi `cloudflared` chạy ngay trên LXC (khuyên dùng). Nếu `cloudflared` chạy trên máy khác thì trỏ về `http://192.168.1.22:8091` và thêm IP máy đó vào khối `geo` trong `pipo-kidtv.nginx.conf`, nếu không mọi người dùng từ xa sẽ chung một giới hạn đăng nhập. Session cookie tự bật cờ `Secure` khi đi qua HTTPS.
 - **Telegram Bot:** mở Web PWA → tab **Hệ thống** → bật Telegram Bot → nhập Token từ `@BotFather` và Chat ID của bố/mẹ → bấm **Test** → **Lưu cấu hình**.
   - Các lệnh hỗ trợ: `/status`, `/msg <nội dung>`, `/popup <nội dung>`, `/lock`, `/adult`, `/standby`, `/approve <mã> <số_phút>`.
 

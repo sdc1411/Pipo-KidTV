@@ -8,8 +8,11 @@ import {
   computeKidQuizStars,
   getPendingKidQuizzes,
   getStoredKidToken,
+  isPermanentRejection,
+  KidApiError,
   KID_STORAGE_KEYS,
   kidApi,
+  removePendingKidQuiz,
   saveKidPairing,
   savePendingKidQuizzes,
   speakKidText,
@@ -85,6 +88,8 @@ type KidScreen = "home" | "quiz" | "summary" | "store";
 
 interface ActiveQuiz {
   baseGoal: number;
+  /** Correct answers needed to finish: baseGoal plus the extra makeup questions. */
+  required: number;
   deck: KidQuestion[];
   makeupQueue: KidQuestion[];
   current: KidQuestion;
@@ -147,6 +152,8 @@ export function KidWebApp() {
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [exitQuizConfirmOpen, setExitQuizConfirmOpen] = useState(false);
 
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
   const waitTimerRef = useRef<number | null>(null);
   const recentShownIdsRef = useRef<Record<string, string[]>>({});
   const profiles = bootstrap?.profiles ?? [];
@@ -156,7 +163,6 @@ export function KidWebApp() {
   const flushOfflineQuizzes = useCallback(async (activeTok: string) => {
     const queue = getPendingKidQuizzes();
     if (queue.length === 0) return false;
-    let remaining = [...queue];
     let syncedAny = false;
     for (const item of queue) {
       try {
@@ -166,13 +172,13 @@ export function KidWebApp() {
           base_goal: item.base_goal,
           submission_id: item.submission_id,
         });
-        remaining = remaining.filter((x) => x.submission_id !== item.submission_id);
+        removePendingKidQuiz(item.submission_id);
         syncedAny = true;
-      } catch {
-        break;
+      } catch (err) {
+        if (!isPermanentRejection(err)) break;
+        removePendingKidQuiz(item.submission_id);
       }
     }
-    savePendingKidQuizzes(remaining);
     return syncedAny;
   }, []);
 
@@ -186,11 +192,20 @@ export function KidWebApp() {
         setActiveChildId((prev) =>
           data.profiles.some((p) => p.id === prev) ? prev : (data.profiles[0]?.id ?? ""),
         );
-      } catch {
+      } catch (err) {
         setOnline(false);
+        // A parent revoked this device: go back to the pairing screen.
+        if (err instanceof KidApiError && err.status === 401 && getStoredKidToken() === activeTok) {
+          clearKidPairing();
+          setToken("");
+          setBootstrap(null);
+          setQuiz(null);
+          setScreen("home");
+          showAlert("Thiết bị đã bị ngắt kết nối. Vui lòng nhập mã ghép nối mới.", { type: "warning" });
+        }
       }
     },
-    [flushOfflineQuizzes],
+    [flushOfflineQuizzes, showAlert],
   );
 
   useEffect(() => {
@@ -202,7 +217,10 @@ export function KidWebApp() {
     if (!token) return;
     const mode = screen === "quiz" ? "quiz" : "lock";
     const id = window.setInterval(() => {
-      void kidApi.sendHeartbeat(token, activeProfile?.id ?? null, mode).catch(() => setOnline(false));
+      void kidApi.sendHeartbeat(token, activeProfile?.id ?? null, mode).catch((err) => {
+        setOnline(false);
+        if (err instanceof KidApiError && err.status === 401) void loadBootstrap(token);
+      });
       void flushOfflineQuizzes(token).then((synced) => {
         if (synced) void loadBootstrap(token);
       });
@@ -321,6 +339,7 @@ export function KidWebApp() {
       const [first, ...rest] = questions;
       setQuiz({
         baseGoal,
+        required: baseGoal,
         deck: rest,
         makeupQueue: [],
         current: first,
@@ -364,13 +383,16 @@ export function KidWebApp() {
         waitSec: 0,
       });
     } else {
+      const penalty = quiz.currentIsMakeup ? 0 : Math.max(0, activeProfile?.wrong_penalty_extra_q ?? 1);
       const waitSec = Math.min(3, Math.max(1, activeProfile?.wrong_lock_sec ?? 2));
       setQuiz({
         ...quiz,
         selectedIdx: idx,
         results: nextResults,
         wrongCount: quiz.wrongCount + 1,
-        pendingMakeup: quiz.currentIsMakeup ? quiz.pendingMakeup : quiz.pendingMakeup + 1,
+        // One makeup replaces the missed question; any further ones are on top of the goal.
+        pendingMakeup: quiz.pendingMakeup + penalty,
+        required: quiz.required + Math.max(0, penalty - 1),
         makeupQueue: [...quiz.makeupQueue, q],
         waitSec,
       });
@@ -396,7 +418,11 @@ export function KidWebApp() {
   const handleNextQuestion = async () => {
     if (!quiz || quiz.waitSec > 0 || !activeProfile) return;
     const solved = quiz.primaryCorrect + quiz.makeupCorrect;
-    if (solved >= quiz.baseGoal) {
+    if (solved >= quiz.required) {
+      // A second tap while the request is running must not submit (and reward) the quiz again.
+      if (submittingRef.current) return;
+      submittingRef.current = true;
+      setSubmitting(true);
       const localScore = computeKidQuizStars(quiz.results, quiz.baseGoal);
       const submissionId =
         typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -442,13 +468,15 @@ export function KidWebApp() {
         queuedOffline,
         newBadges,
       });
+      submittingRef.current = false;
+      setSubmitting(false);
       setQuiz(null);
       setScreen("summary");
       return;
     }
 
     const forceMakeup =
-      quiz.pendingMakeup > 0 && quiz.primaryCorrect >= Math.max(0, quiz.baseGoal - quiz.pendingMakeup);
+      quiz.pendingMakeup > 0 && quiz.primaryCorrect >= Math.max(0, quiz.required - quiz.pendingMakeup);
     let nextQ: KidQuestion;
     let nextIsMakeup = false;
     let nextDeck = [...quiz.deck];
@@ -892,7 +920,7 @@ export function KidWebApp() {
                   <X size={14} />
                 </button>
                 <span className="badge badge-blue">
-                  Hoàn thành {solvedCount}/{quiz.baseGoal} câu
+                  Hoàn thành {solvedCount}/{quiz.required} câu
                 </span>
               </div>
               <span className="badge" style={{ background: "#FEF3C7", color: "#92400E" }}>
@@ -903,7 +931,7 @@ export function KidWebApp() {
               <div
                 className="progress-fill"
                 style={{
-                  width: `${Math.min(100, Math.round((solvedCount / Math.max(1, quiz.baseGoal)) * 100))}%`,
+                  width: `${Math.min(100, Math.round((solvedCount / Math.max(1, quiz.required)) * 100))}%`,
                   background: "linear-gradient(90deg, #E41E66, #F97316, #48B158)",
                 }}
               />
@@ -1035,13 +1063,13 @@ export function KidWebApp() {
                 <button
                   type="button"
                   className="btn btn-pink"
-                  disabled={quiz.waitSec > 0}
+                  disabled={quiz.waitSec > 0 || submitting}
                   onClick={() => void handleNextQuestion()}
                   style={{ width: "100%", padding: "13px 16px" }}
                 >
                   {quiz.waitSec > 0
                     ? `Đọc giải thích... (${quiz.waitSec}s)`
-                    : solvedCount >= quiz.baseGoal
+                    : solvedCount >= quiz.required
                       ? "🎉 Xem tổng kết sao!"
                       : "Câu tiếp theo →"}
                 </button>

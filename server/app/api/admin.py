@@ -336,45 +336,44 @@ async def admin_create_family(body: AdminFamilyCreateBody, request: Request) -> 
     uid = f"usr_{uuid.uuid4().hex[:8]}"
 
     try:
-        await db.conn.execute(
-            """
-            INSERT INTO families (
-                id, name, status, max_children, max_devices, ai_monthly_quota,
-                expires_at, notes, created_at
-            ) VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                fam_id,
-                body.name.strip(),
-                body.max_children,
-                body.max_devices,
-                body.ai_monthly_quota,
-                expires_at,
-                body.notes.strip(),
-                ts,
-            ),
-        )
-        await db.conn.execute(
-            """
-            INSERT INTO users (
-                id, family_id, username, email, display_name, avatar_emoji,
-                role, password_hash, active, created_by, created_at
-            ) VALUES (?, ?, ?, ?, ?, '👨', 'owner', ?, 1, ?, ?)
-            """,
-            (
-                uid,
-                fam_id,
-                username,
-                owner_email,
-                body.owner_display_name.strip(),
-                hash_secret(temp_password),
-                principal.user_id,
-                ts,
-            ),
-        )
-        await db.conn.commit()
+        async with db.transaction() as tx:
+            await tx.execute(
+                """
+                INSERT INTO families (
+                    id, name, status, max_children, max_devices, ai_monthly_quota,
+                    expires_at, notes, created_at
+                ) VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    fam_id,
+                    body.name.strip(),
+                    body.max_children,
+                    body.max_devices,
+                    body.ai_monthly_quota,
+                    expires_at,
+                    body.notes.strip(),
+                    ts,
+                ),
+            )
+            await tx.execute(
+                """
+                INSERT INTO users (
+                    id, family_id, username, email, display_name, avatar_emoji,
+                    role, password_hash, active, created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, '👨', 'owner', ?, 1, ?, ?)
+                """,
+                (
+                    uid,
+                    fam_id,
+                    username,
+                    owner_email,
+                    body.owner_display_name.strip(),
+                    hash_secret(temp_password),
+                    principal.user_id,
+                    ts,
+                ),
+            )
     except sqlite3.IntegrityError as exc:
-        await db.conn.rollback()
         raise HTTPException(status_code=409, detail="Tên đăng nhập hoặc email này đã được sử dụng.") from exc
 
     await seed_new_family_defaults(db, fam_id, body.parent_pin, ts)

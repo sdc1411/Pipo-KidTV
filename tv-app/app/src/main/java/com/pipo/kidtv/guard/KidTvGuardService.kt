@@ -27,6 +27,7 @@ import androidx.core.app.NotificationCompat
 import com.pipo.kidtv.BuildConfig
 import com.pipo.kidtv.MainActivity
 import com.pipo.kidtv.R
+import com.pipo.kidtv.data.ApiHttpException
 import com.pipo.kidtv.data.JsonParsers
 import com.pipo.kidtv.data.KidTvApi
 import com.pipo.kidtv.data.LocalStore
@@ -44,6 +45,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.WebSocket
 import org.json.JSONObject
 import java.io.File
@@ -107,6 +110,7 @@ class KidTvGuardService : Service() {
     private var savedLedger = ""
     private var flushingUsage = false
     private var flushingQuizzes = false
+    private val quizQueueMutex = Mutex()
     private var updatingApk = false
     private var usageFallbackTick = 0
     private var appWatchDeltaSec = 0
@@ -155,6 +159,7 @@ class KidTvGuardService : Service() {
             baseUrlProvider = { GuardStateHolder.current.serverUrl },
             tokenProvider = { GuardStateHolder.current.tvToken }
         )
+        api.onUnauthorized = { scope.launch { refreshBootstrapFromServer() } }
         createNotificationChannel()
         startForeground(NOTIF_ID, buildNotification("PIPO KidTV đang bảo vệ TV"))
 
@@ -278,7 +283,8 @@ class KidTvGuardService : Service() {
     }
 
     suspend fun refreshBootstrapFromServer() {
-        if (GuardStateHolder.current.tvToken.isBlank()) return
+        val token = GuardStateHolder.current.tvToken
+        if (token.isBlank()) return
         runCatching {
             val raw = api.fetchBootstrapRaw()
             store.saveBootstrapJson(raw)
@@ -315,11 +321,35 @@ class KidTvGuardService : Service() {
                 overlay.updateMiniTimer(false, "", false)
                 store.saveSessionState(null, 0, 0L)
             }
-        }.onFailure {
+        }.onFailure { err ->
+            if (err is ApiHttpException && err.code == 401) {
+                onTokenRevoked(token)
+                return
+            }
             GuardStateHolder.update { st ->
                 st.copy(online = false, mode = if (st.mode == TvMode.SETUP) TvMode.LOCK else st.mode)
             }
         }
+    }
+
+    /** A parent revoked this device: open the pairing screen again. */
+    private suspend fun onTokenRevoked(token: String) {
+        // The device may have been paired again while the request was running.
+        if (GuardStateHolder.current.tvToken != token) return
+        store.saveCredentials(GuardStateHolder.current.serverUrl, "")
+        store.saveSessionState(null, 0, 0L)
+        GuardStateHolder.update {
+            it.copy(
+                tvToken = "",
+                mode = TvMode.SETUP,
+                adultMode = false,
+                online = false,
+                sessionRemainingSec = 0
+            )
+        }
+        overlay.updateMiniTimer(false, "", false)
+        connectWebSocket() // closes the socket, as there is no token any more
+        bringMainToFront()
     }
 
     suspend fun checkAppUpdate() {
@@ -740,10 +770,9 @@ class KidTvGuardService : Service() {
         }.getOrDefault(pkg)
         GuardStateHolder.update { it.copy(activeAppPackage = pkg, activeAppLabel = label) }
         when (st.mode) {
-            TvMode.LOCK, TvMode.QUIZ, TvMode.TIMEOUT, TvMode.BEDTIME -> {
+            TvMode.LOCK, TvMode.QUIZ, TvMode.QUIZ_SUMMARY, TvMode.REWARD_STORE, TvMode.TIMEOUT, TvMode.BEDTIME -> {
                 if (st.isTvDevice || !st.phoneStudyOnlyMode) bringMainToFront()
             }
-            TvMode.QUIZ_SUMMARY, TvMode.REWARD_STORE -> Unit
             TvMode.WATCH -> {
                 if ((st.isTvDevice || !st.phoneStudyOnlyMode) &&
                     ScheduleEvaluator.isPackageBlocked(pkg, st.activeProfile, st.adultMode, packageName)
@@ -758,21 +787,27 @@ class KidTvGuardService : Service() {
 
     fun enqueueOfflineQuiz(submission: PendingQuizSubmission) {
         scope.launch {
-            val current = PendingQuizQueue.parse(store.getPendingQuizzesJson())
-            val next = PendingQuizQueue.enqueue(current, submission)
-            store.savePendingQuizzesJson(PendingQuizQueue.encode(next))
+            updatePendingQuizzes { PendingQuizQueue.enqueue(it, submission) }
         }
+    }
+
+    /** Always starts from what is stored now, so a quiz added during a sync is not lost. */
+    private suspend fun updatePendingQuizzes(
+        change: (List<PendingQuizSubmission>) -> List<PendingQuizSubmission>
+    ) = quizQueueMutex.withLock {
+        val current = PendingQuizQueue.parse(store.getPendingQuizzesJson())
+        store.savePendingQuizzesJson(PendingQuizQueue.encode(change(current)))
     }
 
     private suspend fun flushPendingQuizzes() {
         if (flushingQuizzes || GuardStateHolder.current.tvToken.isBlank()) return
         flushingQuizzes = true
         try {
-            var queue = PendingQuizQueue.parse(store.getPendingQuizzesJson())
+            val queue = PendingQuizQueue.parse(store.getPendingQuizzesJson())
             if (queue.isEmpty()) return
             var syncedAny = false
-            for (item in queue.toList()) {
-                val ok = runCatching {
+            for (item in queue) {
+                val sent = runCatching {
                     api.completeQuiz(
                         childId = item.childId,
                         results = item.results,
@@ -781,16 +816,12 @@ class KidTvGuardService : Service() {
                         baseGoal = item.baseGoal,
                         submissionId = item.submissionId
                     )
-                }.isSuccess
-                if (ok) {
-                    queue = PendingQuizQueue.removeById(queue, item.submissionId)
-                    syncedAny = true
-                } else {
-                    break
                 }
+                if (sent.isFailure && !PendingQuizQueue.isPermanentRejection(sent.exceptionOrNull())) break
+                updatePendingQuizzes { PendingQuizQueue.removeById(it, item.submissionId) }
+                if (sent.isSuccess) syncedAny = true
             }
             if (syncedAny) {
-                store.savePendingQuizzesJson(PendingQuizQueue.encode(queue))
                 refreshBootstrapFromServer()
             }
         } finally {

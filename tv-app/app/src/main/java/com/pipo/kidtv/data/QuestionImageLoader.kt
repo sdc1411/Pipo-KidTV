@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -106,6 +107,13 @@ object QuestionImageLoader {
         }
     }
 
+    /** The device token must only go to the paired server, never to an external image host. */
+    internal fun isOwnServer(serverBaseUrl: String, url: String): Boolean {
+        val own = serverBaseUrl.toHttpUrlOrNull() ?: return false
+        val target = url.toHttpUrlOrNull() ?: return false
+        return own.scheme == target.scheme && own.host == target.host && own.port == target.port
+    }
+
     private fun decodeBytes(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -138,7 +146,7 @@ object QuestionImageLoader {
             // Layer 3: Network fetch + atomic disk store
             runCatching {
                 val reqBuilder = Request.Builder().url(fullUrl).get()
-                if (tvToken.isNotBlank()) {
+                if (tvToken.isNotBlank() && isOwnServer(serverBaseUrl, fullUrl)) {
                     reqBuilder.header("X-TV-Token", tvToken)
                 }
                 client.newCall(reqBuilder.build()).execute().use { resp ->
@@ -166,7 +174,7 @@ object QuestionImageLoader {
                 if (file.isFile && file.length() > 0L) return@forEach
                 runCatching {
                     val reqBuilder = Request.Builder().url(fullUrl).get()
-                    if (tvToken.isNotBlank()) {
+                    if (tvToken.isNotBlank() && isOwnServer(serverBaseUrl, fullUrl)) {
                         reqBuilder.header("X-TV-Token", tvToken)
                     }
                     client.newCall(reqBuilder.build()).execute().use { resp ->

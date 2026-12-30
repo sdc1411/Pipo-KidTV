@@ -109,6 +109,8 @@ class AiGenerateRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=500)
     count: int = Field(default=5, ge=1, le=30)
     save: bool = False
+    # Already reviewed questions to save as they are, instead of generating new ones.
+    questions: list[SmartImportQuestionItem] | None = Field(default=None, max_length=30)
     connection_id: str | None = None
     thinking_level: str | None = None
 
@@ -879,6 +881,36 @@ async def import_questions_file(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+async def _save_ai_questions(
+    db: Any, family_id: str, subject_id: str, grade_group: str, items: list[dict[str, Any]]
+) -> int:
+    ts = now_iso(db.settings.timezone)
+    for item in items:
+        await db.conn.execute(
+            """
+            INSERT INTO questions (
+                id, family_id, subject_id, grade_group, topic, prompt, options_json,
+                answer_index, explain, tts_text, source, enabled, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai', 1, ?)
+            """,
+            (
+                f"ai_{uuid.uuid4().hex[:12]}",
+                family_id,
+                subject_id,
+                grade_group,
+                item["topic"],
+                item["prompt"],
+                json.dumps(item["options"], ensure_ascii=False),
+                item["answer_index"],
+                item["explain"],
+                item["tts_text"],
+                ts,
+            ),
+        )
+    await db.conn.commit()
+    return len(items)
+
+
 @questions_router.post("/ai-generate", dependencies=[ActiveFamilyDep])
 async def ai_generate_questions(body: AiGenerateRequest, request: Request) -> dict:
     db = request.app.state.db
@@ -889,6 +921,12 @@ async def ai_generate_questions(body: AiGenerateRequest, request: Request) -> di
     )
     if not sub:
         raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
+
+    if body.save and body.questions:
+        # Save exactly what the parent reviewed, without another AI call.
+        reviewed = [q.model_dump() for q in body.questions]
+        saved = await _save_ai_questions(db, fam_id, body.subject_id, body.grade_group, reviewed)
+        return {"generated": reviewed, "saved_count": saved, "ai_usage": None}
 
     async def _exec(conns: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         return await generate_questions_with_ai(
@@ -928,31 +966,7 @@ async def ai_generate_questions(body: AiGenerateRequest, request: Request) -> di
 
     saved_count = 0
     if body.save and items:
-        ts = now_iso(db.settings.timezone)
-        for item in items:
-            await db.conn.execute(
-                """
-                INSERT INTO questions (
-                    id, family_id, subject_id, grade_group, topic, prompt, options_json,
-                    answer_index, explain, tts_text, source, enabled, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai', 1, ?)
-                """,
-                (
-                    f"ai_{uuid.uuid4().hex[:12]}",
-                    fam_id,
-                    body.subject_id,
-                    body.grade_group,
-                    item["topic"],
-                    item["prompt"],
-                    json.dumps(item["options"], ensure_ascii=False),
-                    item["answer_index"],
-                    item["explain"],
-                    item["tts_text"],
-                    ts,
-                ),
-            )
-            saved_count += 1
-        await db.conn.commit()
+        saved_count = await _save_ai_questions(db, fam_id, body.subject_id, body.grade_group, items)
 
     return {"generated": items, "saved_count": saved_count, "ai_usage": ai_usage}
 

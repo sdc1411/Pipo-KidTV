@@ -1,13 +1,23 @@
 package com.pipo.kidtv
 
+import com.pipo.kidtv.data.ApiHttpException
 import com.pipo.kidtv.data.PendingQuizQueue
 import com.pipo.kidtv.data.PendingQuizSubmission
 import com.pipo.kidtv.data.QuizResultItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PendingQuizQueueTest {
+    @Test
+    fun onlyDropsSubmissionsTheServerWillNeverAccept() {
+        assertTrue(PendingQuizQueue.isPermanentRejection(ApiHttpException(404, "")))
+        assertFalse(PendingQuizQueue.isPermanentRejection(ApiHttpException(401, "")))
+        assertFalse(PendingQuizQueue.isPermanentRejection(ApiHttpException(503, "")))
+        assertFalse(PendingQuizQueue.isPermanentRejection(java.io.IOException("offline")))
+    }
+
     @Test
     fun roundTripsQueuePreservingMakeupFlagAndSubmissionId() {
         val item = PendingQuizSubmission(

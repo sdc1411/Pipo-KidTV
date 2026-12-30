@@ -3,6 +3,7 @@ package com.pipo.kidtv
 import com.pipo.kidtv.data.QuestionImageLoader
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -11,6 +12,15 @@ import java.io.File
 import java.nio.file.Files
 
 class QuestionImageLoaderTest {
+    @Test
+    fun tokenOnlyGoesToThePairedServer() {
+        val own = "https://kidtv.local"
+        assertTrue(QuestionImageLoader.isOwnServer(own, "https://kidtv.local/api/media/a.png"))
+        assertFalse(QuestionImageLoader.isOwnServer(own, "https://kidtv.local.evil.com/a.png"))
+        assertFalse(QuestionImageLoader.isOwnServer(own, "http://kidtv.local/a.png"))
+        assertFalse(QuestionImageLoader.isOwnServer(own, "https://vidu.com/a.png"))
+    }
+
     @Test
     fun diskCachePersistsBytesAndTrimsOldestWhenExceedingLimit() {
         val dir = Files.createTempDirectory("pipo_img_cache_test").toFile()

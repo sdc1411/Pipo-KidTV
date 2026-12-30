@@ -608,66 +608,64 @@ async def activation_complete(
         )
 
         try:
-            # Claim code atomically so two concurrent requests cannot both activate it.
-            cur = await db.conn.execute(
-                """
-                UPDATE activation_codes
-                SET status = 'used', used_family_id = ?, used_at = ?
-                WHERE id = ? AND status = 'unused'
-                  AND (valid_until IS NULL OR valid_until = '' OR substr(valid_until, 1, 10) >= ?)
-                """,
-                (fam_id, ts, code_row["id"], today_s),
-            )
-            claimed = cur.rowcount == 1
-            await cur.close()
-            if not claimed:
-                await db.conn.rollback()
-                if limiter is not None:
-                    limiter.record_failure(ip)
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_INVALID_CODE_MSG)
+            async with db.transaction() as tx:
+                # Claim code atomically so two concurrent requests cannot both activate it.
+                cur = await tx.execute(
+                    """
+                    UPDATE activation_codes
+                    SET status = 'used', used_family_id = ?, used_at = ?
+                    WHERE id = ? AND status = 'unused'
+                      AND (valid_until IS NULL OR valid_until = '' OR substr(valid_until, 1, 10) >= ?)
+                    """,
+                    (fam_id, ts, code_row["id"], today_s),
+                )
+                claimed = cur.rowcount == 1
+                await cur.close()
+                if not claimed:
+                    if limiter is not None:
+                        limiter.record_failure(ip)
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_INVALID_CODE_MSG)
 
-            await db.conn.execute(
-                """
-                INSERT INTO families (
-                    id, name, status, max_children, max_devices, ai_monthly_quota,
-                    expires_at, activation_code_id, notes, created_at
-                ) VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    fam_id,
-                    fam_name,
-                    int(code_row["max_children"]),
-                    int(code_row["max_devices"]),
-                    int(code_row["ai_monthly_quota"]),
-                    expires_at,
-                    code_row["id"],
-                    code_row.get("note") or "",
-                    ts,
-                ),
-            )
-            await db.conn.execute(
-                """
-                INSERT INTO users (
-                    id, family_id, username, email, google_sub, display_name, avatar_emoji,
-                    role, password_hash, active, created_by, created_at, last_login_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'owner', ?, 1, 'activation', ?, ?)
-                """,
-                (
-                    uid,
-                    fam_id,
-                    username,
-                    user_email,
-                    google_sub,
-                    display_name,
-                    body.avatar_emoji.strip() or "👨",
-                    hash_secret(raw_password),
-                    ts,
-                    ts,
-                ),
-            )
-            await db.conn.commit()
+                await tx.execute(
+                    """
+                    INSERT INTO families (
+                        id, name, status, max_children, max_devices, ai_monthly_quota,
+                        expires_at, activation_code_id, notes, created_at
+                    ) VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        fam_id,
+                        fam_name,
+                        int(code_row["max_children"]),
+                        int(code_row["max_devices"]),
+                        int(code_row["ai_monthly_quota"]),
+                        expires_at,
+                        code_row["id"],
+                        code_row.get("note") or "",
+                        ts,
+                    ),
+                )
+                await tx.execute(
+                    """
+                    INSERT INTO users (
+                        id, family_id, username, email, google_sub, display_name, avatar_emoji,
+                        role, password_hash, active, created_by, created_at, last_login_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'owner', ?, 1, 'activation', ?, ?)
+                    """,
+                    (
+                        uid,
+                        fam_id,
+                        username,
+                        user_email,
+                        google_sub,
+                        display_name,
+                        body.avatar_emoji.strip() or "👨",
+                        hash_secret(raw_password),
+                        ts,
+                        ts,
+                    ),
+                )
         except sqlite3.IntegrityError as exc:
-            await db.conn.rollback()
             raise HTTPException(status_code=409, detail="Tên đăng nhập hoặc email này đã được sử dụng.") from exc
 
         await seed_new_family_defaults(db, fam_id, body.parent_pin, ts)

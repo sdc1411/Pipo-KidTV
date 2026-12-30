@@ -585,6 +585,7 @@ export const api = {
     prompt: string;
     count: number;
     save: boolean;
+    questions?: AiGeneratedQuestion[];
     connection_id?: string | null;
     thinking_level?: ThinkingLevel | null;
   }) =>

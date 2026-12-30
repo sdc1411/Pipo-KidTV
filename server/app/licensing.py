@@ -25,7 +25,7 @@ def generate_activation_code() -> str:
 
 
 def generate_temp_password() -> str:
-    return f"Pipo@{secrets.randbelow(9000) + 1000}"
+    return "Pipo@" + "".join(secrets.choice(_CODE_ALPHABET) for _ in range(8))
 
 
 def compute_effective_family_status(

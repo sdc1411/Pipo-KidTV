@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -1451,7 +1452,25 @@ async def tv_sync_apps(body: AppSyncBody, request: Request) -> dict:
     return {"ok": True, "synced": len(body.apps)}
 
 
-@tv_router.get("/app-version")
+_apk_hash_cache: dict[tuple[str, int, int], str] = {}
+
+
+async def _apk_sha256(apk_path: Path) -> str:
+    st = apk_path.stat()
+    key = (str(apk_path), st.st_mtime_ns, st.st_size)
+    if key not in _apk_hash_cache:
+
+        def _digest() -> str:
+            with apk_path.open("rb") as fh:
+                return hashlib.file_digest(fh, "sha256").hexdigest()
+
+        digest = await asyncio.to_thread(_digest)
+        _apk_hash_cache.clear()
+        _apk_hash_cache[key] = digest
+    return _apk_hash_cache[key]
+
+
+@tv_router.get("/app-version", dependencies=[ParentOrTvDep])
 async def tv_app_version(request: Request) -> dict:
     db = request.app.state.db
     code = int(await db.get_setting("tv_apk_version_code", "1"))
@@ -1459,7 +1478,7 @@ async def tv_app_version(request: Request) -> dict:
     apk_path: Path = db.settings.apk_dir / "pipo-kidtv-tv.apk"
     available = apk_path.is_file()
     apk_size = apk_path.stat().st_size if available else 0
-    apk_sha256 = hashlib.sha256(apk_path.read_bytes()).hexdigest() if available else ""
+    apk_sha256 = await _apk_sha256(apk_path) if available else ""
     return {
         "version_code": code,
         "version_name": name,

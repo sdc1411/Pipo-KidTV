@@ -23,6 +23,9 @@ class LocalStore(private val context: Context) {
         private val KEY_SESSION_REM_SEC = intPreferencesKey("session_remaining_sec")
         private val KEY_SESSION_SAVED_AT_MS = longPreferencesKey("session_saved_at_ms")
         private val KEY_PHONE_STUDY_ONLY = booleanPreferencesKey("phone_study_only_mode")
+        private val KEY_PIN_FAILS = intPreferencesKey("offline_pin_fails")
+        private val KEY_PIN_LOCK_SEC = intPreferencesKey("offline_pin_lock_sec")
+        private val KEY_PIN_LOCKED_AT = longPreferencesKey("offline_pin_locked_at_elapsed_ms")
         private val KEY_PENDING_QUIZZES = stringPreferencesKey("pending_quizzes_json")
     }
 
@@ -80,6 +83,23 @@ class LocalStore(private val context: Context) {
 
     suspend fun setPhoneStudyOnlyMode(studyOnly: Boolean) {
         context.kidTvDataStore.edit { it[KEY_PHONE_STUDY_ONLY] = studyOnly }
+    }
+
+    suspend fun getPinAttemptState(): PinAttemptState {
+        val prefs = context.kidTvDataStore.data.first()
+        return PinAttemptState(
+            fails = prefs[KEY_PIN_FAILS] ?: 0,
+            lockSec = prefs[KEY_PIN_LOCK_SEC] ?: 0,
+            lockedAtElapsedMs = prefs[KEY_PIN_LOCKED_AT] ?: 0L
+        )
+    }
+
+    suspend fun savePinAttemptState(state: PinAttemptState) {
+        context.kidTvDataStore.edit {
+            it[KEY_PIN_FAILS] = state.fails
+            it[KEY_PIN_LOCK_SEC] = state.lockSec
+            it[KEY_PIN_LOCKED_AT] = state.lockedAtElapsedMs
+        }
     }
 
     suspend fun getPendingQuizzesJson(): String =

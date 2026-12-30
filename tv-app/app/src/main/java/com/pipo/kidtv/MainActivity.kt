@@ -3,6 +3,7 @@ package com.pipo.kidtv
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -20,6 +21,7 @@ import com.pipo.kidtv.data.KidTvApi
 import com.pipo.kidtv.data.LocalStore
 import com.pipo.kidtv.data.OvertimeStatus
 import com.pipo.kidtv.data.PendingQuizSubmission
+import com.pipo.kidtv.data.PinAttemptLimiter
 import com.pipo.kidtv.data.PinLockedException
 import com.pipo.kidtv.data.PinVerifier
 import com.pipo.kidtv.data.QuestionImageLoader
@@ -45,7 +47,9 @@ import com.pipo.kidtv.ui.screens.WatchingScreen
 import java.util.Calendar
 import java.util.UUID
 import com.pipo.kidtv.ui.theme.PipoKidTvTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -55,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var store: LocalStore
     private lateinit var api: KidTvApi
+    private lateinit var offlinePinLimiter: PinAttemptLimiter
     private val recentShownIdsByChild = mutableMapOf<String, ArrayDeque<String>>()
     private var hasQuizQuestions = false
 
@@ -72,6 +77,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = LocalStore(this)
+        offlinePinLimiter = PinAttemptLimiter(
+            load = store::getPinAttemptState,
+            save = store::savePinAttemptState,
+            nowElapsedMs = SystemClock::elapsedRealtime
+        )
         QuestionImageLoader.init(this)
         api = KidTvApi(
             baseUrlProvider = { GuardStateHolder.current.serverUrl },
@@ -234,12 +244,18 @@ class MainActivity : ComponentActivity() {
                     lifecycleScope.launch {
                         try {
                             val ok = api.verifyPin(pin)
+                            if (ok) offlinePinLimiter.reset()
                             onResult(ok, 0, null)
                         } catch (locked: PinLockedException) {
                             onResult(false, locked.retryAfterSec, locked.message)
                         } catch (_: Exception) {
-                            val ok = PinVerifier.verifyPbkdf2Sha256(pin, ui.settings.parentPinHash)
-                            onResult(ok, 0, null)
+                            // Offline there is no server limit, so wrong tries are counted on the device.
+                            val storedHash = ui.settings.parentPinHash
+                            val res = offlinePinLimiter.check {
+                                withContext(Dispatchers.Default) { PinVerifier.verifyPbkdf2Sha256(pin, storedHash) }
+                            }
+                            val msg = if (res.lockedSec > 0) "Nhập sai quá nhiều lần. Thử lại sau ${res.lockedSec}s." else null
+                            onResult(res.ok, res.lockedSec, msg)
                         }
                     }
                 }
@@ -652,6 +668,8 @@ class MainActivity : ComponentActivity() {
         val token = intent?.getStringExtra(EXTRA_TV_TOKEN)?.trim()
         if (!url.isNullOrBlank() && !token.isNullOrBlank()) {
             lifecycleScope.launch {
+                // This activity is exported: once paired, no other app may switch the server.
+                if (store.getTvToken().isNotBlank()) return@launch
                 store.saveCredentials(url, token)
                 GuardStateHolder.update { it.copy(serverUrl = url, tvToken = token) }
                 startService(
