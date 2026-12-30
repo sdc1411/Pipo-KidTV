@@ -250,7 +250,7 @@ export function LoginScreen({ onLoggedIn }: LoginScreenProps) {
           </>
         ) : (
           <p style={{ margin: "12px 0 0", fontSize: "0.75rem", color: "var(--text-muted)" }}>
-            Chỉ email đã được đăng ký mới truy cập được. An toàn hơn, không cần nhớ mật khẩu.
+            Chỉ email đã được đăng ký mới truy cập được.
           </p>
         )}
 
