@@ -1,6 +1,7 @@
 package com.pipo.kidtv.guard
 
 import com.pipo.kidtv.data.OvertimeStatus
+import com.pipo.kidtv.data.TvLicenseInfo
 import com.pipo.kidtv.data.TvMode
 
 /** Pure state transitions, kept out of the service so they can be unit tested. */
@@ -52,6 +53,45 @@ object SessionRules {
 
     fun toLock(st: GuardUiState): GuardUiState =
         st.copy(mode = TvMode.LOCK, sessionRemainingSec = 0, overtime = OvertimeStatus())
+
+    /** Applies a family license update without hard-locking TV or kicking parents out of Adult mode. */
+    fun applyLicense(st: GuardUiState, license: TvLicenseInfo): GuardUiState {
+        if (st.mode == TvMode.SETUP) return st.copy(license = license)
+        return if (!license.isActive) {
+            if (st.mode == TvMode.ADULT || st.adultMode) {
+                st.copy(license = license)
+            } else {
+                st.copy(
+                    license = license,
+                    mode = TvMode.LICENSE_SOFT,
+                    sessionRemainingSec = 0,
+                    adultMode = false,
+                    adultExpiresAtMs = 0L,
+                    overtime = OvertimeStatus()
+                )
+            }
+        } else {
+            if (st.mode == TvMode.LICENSE_SOFT) {
+                st.copy(
+                    license = license,
+                    mode = TvMode.LOCK,
+                    sessionRemainingSec = 0,
+                    overtime = OvertimeStatus()
+                )
+            } else {
+                st.copy(license = license)
+            }
+        }
+    }
+
+    /** Whether accessibility / UsageStats guards should actively lock apps or bring the app forward. */
+    fun shouldEnforceGuard(st: GuardUiState): Boolean {
+        if (!st.license.isActive) return false
+        if (st.adultMode) return false
+        if (st.mode == TvMode.SETUP || st.mode == TvMode.ADULT || st.mode == TvMode.LICENSE_SOFT) return false
+        if (!st.isTvDevice && st.phoneStudyOnlyMode) return false
+        return true
+    }
 
     /** Session length when the server cannot be reached; never more than today's remaining quota. */
     fun offlineGrantSec(unlockMode: String, sessionDurationMin: Int, remainingTodaySec: Int): Int =

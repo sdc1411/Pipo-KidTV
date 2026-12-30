@@ -1,10 +1,12 @@
 package com.pipo.kidtv.guard
 
 import com.pipo.kidtv.data.AppUpdateInfo
+import com.pipo.kidtv.data.LocalStore
 import com.pipo.kidtv.data.OvertimeStatus
 import com.pipo.kidtv.data.QuizSummaryData
 import com.pipo.kidtv.data.RewardItem
 import com.pipo.kidtv.data.RewardRedemption
+import com.pipo.kidtv.data.TvLicenseInfo
 import com.pipo.kidtv.data.TvMode
 import com.pipo.kidtv.data.TvProfile
 import com.pipo.kidtv.data.TvSettings
@@ -16,9 +18,10 @@ import kotlinx.coroutines.flow.update
 
 data class GuardUiState(
     val mode: TvMode = TvMode.SETUP,
-    val serverUrl: String = "http://192.168.1.22:8091",
+    val serverUrl: String = LocalStore.DEFAULT_SERVER_URL,
     val tvToken: String = "",
     val online: Boolean = false,
+    val license: TvLicenseInfo = TvLicenseInfo(),
     val profiles: List<TvProfile> = emptyList(),
     val subjects: List<TvSubject> = emptyList(),
     val rewards: List<RewardItem> = emptyList(),

@@ -13,7 +13,8 @@ private val Context.kidTvDataStore by preferencesDataStore(name = "pipo_kidtv_pr
 
 class LocalStore(private val context: Context) {
     companion object {
-        const val DEFAULT_SERVER_URL = "http://192.168.1.22:8091"
+        // LAN devices can still enter a local IP manually (e.g. http://192.168.1.22:8091).
+        const val DEFAULT_SERVER_URL = "https://kidtv.pipotools.io.vn"
         private val KEY_SERVER_URL = stringPreferencesKey("server_url")
         private val KEY_TV_TOKEN = stringPreferencesKey("tv_token")
         private val KEY_BOOTSTRAP_JSON = stringPreferencesKey("bootstrap_json")

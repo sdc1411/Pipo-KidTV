@@ -12,7 +12,19 @@ enum class TvMode {
     WATCH,
     TIMEOUT,
     BEDTIME,
-    ADULT
+    ADULT,
+    LICENSE_SOFT
+}
+
+data class TvLicenseInfo(
+    val status: String = "active", // active | expired | suspended
+    val familyName: String = "",
+    val expiresAt: String? = null,
+    val canUnlockWithPin: Boolean = true,
+    val message: String = ""
+) {
+    val isActive: Boolean
+        get() = status.equals("active", ignoreCase = true)
 }
 
 data class BlockedSchedule(
@@ -217,7 +229,8 @@ data class BootstrapData(
     val offlineQuestions: Map<String, List<QuizQuestion>>,
     val serverDate: String = "",
     val rewards: List<RewardItem> = emptyList(),
-    val redemptions: List<RewardRedemption> = emptyList()
+    val redemptions: List<RewardRedemption> = emptyList(),
+    val license: TvLicenseInfo = TvLicenseInfo()
 )
 
 data class IncomingTvMessage(
@@ -248,6 +261,24 @@ data class OvertimeStatus(
 )
 
 object JsonParsers {
+    fun parseLicense(obj: JSONObject?): TvLicenseInfo {
+        if (obj == null) return TvLicenseInfo()
+        val rawExpires = if (obj.isNull("expires_at")) null else obj.optString("expires_at", "").ifBlank { null }
+        return TvLicenseInfo(
+            status = obj.optString("status", "active").ifBlank { "active" },
+            familyName = obj.optString("family_name", ""),
+            expiresAt = rawExpires,
+            canUnlockWithPin = obj.optBoolean("can_unlock_with_pin", true),
+            message = obj.optString("message", "")
+        )
+    }
+
+    fun parseHeartbeatLicense(raw: String): TvLicenseInfo? = runCatching {
+        val obj = JSONObject(raw)
+        if (!obj.has("license") || obj.isNull("license")) null
+        else parseLicense(obj.optJSONObject("license"))
+    }.getOrNull()
+
     fun parseBootstrap(raw: String): BootstrapData {
         val root = JSONObject(raw)
         val profilesArr = root.optJSONArray("profiles") ?: JSONArray()
@@ -303,7 +334,8 @@ object JsonParsers {
             offlineQuestions = offMap,
             serverDate = root.optString("server_time").take(10),
             rewards = rewards,
-            redemptions = redemptions
+            redemptions = redemptions,
+            license = parseLicense(root.optJSONObject("license"))
         )
     }
 

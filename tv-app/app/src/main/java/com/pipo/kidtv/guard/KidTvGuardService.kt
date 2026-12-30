@@ -133,7 +133,9 @@ class KidTvGuardService : Service() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     val st = GuardStateHolder.current
-                    if (st.mode == TvMode.LOCK || st.mode == TvMode.TIMEOUT || st.mode == TvMode.BEDTIME) {
+                    if (st.license.isActive &&
+                        (st.mode == TvMode.LOCK || st.mode == TvMode.TIMEOUT || st.mode == TvMode.BEDTIME)
+                    ) {
                         bringMainToFront()
                     }
                 }
@@ -225,7 +227,7 @@ class KidTvGuardService : Service() {
                 val parsed = JsonParsers.parseBootstrap(cached)
                 GuardStateHolder.offlineQuestionsMap = parsed.offlineQuestions
                 GuardStateHolder.update { st ->
-                    st.copy(
+                    val next = st.copy(
                         profiles = parsed.profiles,
                         subjects = parsed.subjects,
                         rewards = parsed.rewards,
@@ -233,6 +235,7 @@ class KidTvGuardService : Service() {
                         settings = parsed.settings,
                         mode = if (st.mode == TvMode.SETUP) TvMode.LOCK else st.mode
                     )
+                    SessionRules.applyLicense(next, parsed.license)
                 }
             }
         }
@@ -241,7 +244,10 @@ class KidTvGuardService : Service() {
         val savedChild = store.getActiveChildId()
         val savedRem = store.getSessionRemainingSec()
         val savedAt = store.getSessionSavedAtMs()
-        if (GuardStateHolder.current.mode == TvMode.LOCK && savedChild != null) {
+        if (GuardStateHolder.current.license.isActive &&
+            GuardStateHolder.current.mode == TvMode.LOCK &&
+            savedChild != null
+        ) {
             val restoredSec = SessionRules.restoreWatchRemainingSec(
                 savedChildId = savedChild,
                 savedRemainingSec = savedRem,
@@ -293,7 +299,7 @@ class KidTvGuardService : Service() {
                 QuestionImageLoader.prefetch(baseUrl, mediaToPrefetch, tok)
             }
             GuardStateHolder.update { st ->
-                st.copy(
+                val next = st.copy(
                     online = true,
                     profiles = parsed.profiles,
                     subjects = parsed.subjects,
@@ -303,6 +309,11 @@ class KidTvGuardService : Service() {
                     mode = if (st.mode == TvMode.SETUP) TvMode.LOCK else st.mode,
                     statusBanner = null
                 )
+                SessionRules.applyLicense(next, parsed.license)
+            }
+            if (!parsed.license.isActive) {
+                overlay.updateMiniTimer(false, "", false)
+                store.saveSessionState(null, 0, 0L)
             }
         }.onFailure {
             GuardStateHolder.update { st ->
@@ -519,7 +530,7 @@ class KidTvGuardService : Service() {
 
     private fun tickOneSecond() {
         val st = GuardStateHolder.current
-        if (!st.adultMode && st.mode != TvMode.SETUP && (st.isTvDevice || !st.phoneStudyOnlyMode)) {
+        if (SessionRules.shouldEnforceGuard(st)) {
             usageFallbackTick += 1
             if (usageFallbackTick % 2 == 0 && !isAccessibilityActive() && isUsageStatsActive()) {
                 enforceForegroundViaUsageStats(st)
@@ -741,7 +752,7 @@ class KidTvGuardService : Service() {
                     overlay.showBanner("🛡️ Ứng dụng \"$label\" đang bị bố mẹ khóa.", "#F97316", 6)
                 }
             }
-            TvMode.SETUP, TvMode.ADULT -> Unit
+            TvMode.SETUP, TvMode.ADULT, TvMode.LICENSE_SOFT -> Unit
         }
     }
 
@@ -809,7 +820,7 @@ class KidTvGuardService : Service() {
         val st = GuardStateHolder.current
         val deltaToSend = appWatchDeltaSec
         appWatchDeltaSec = 0
-        api.sendHeartbeat(
+        val hbLicense = api.sendHeartbeat(
             mode = st.mode.name.lowercase(),
             activeChildId = st.activeChildId,
             activeAppPkg = st.activeAppPackage,
@@ -823,6 +834,16 @@ class KidTvGuardService : Service() {
             appDeltaSec = deltaToSend,
             deviceType = detectDeviceType()
         )
+        if (hbLicense != null && hbLicense != GuardStateHolder.current.license) {
+            val wasInactive = !GuardStateHolder.current.license.isActive
+            GuardStateHolder.update { cur -> SessionRules.applyLicense(cur, hbLicense) }
+            if (!hbLicense.isActive) {
+                overlay.updateMiniTimer(false, "", false)
+                store.saveSessionState(null, 0, 0L)
+            } else if (wasInactive) {
+                refreshBootstrapFromServer()
+            }
+        }
     }
 
     private fun onWatchEnded() {
@@ -903,8 +924,23 @@ class KidTvGuardService : Service() {
     fun continueWatching() = openHomeLauncher()
 
     fun lockNow() {
-        val wasWatching = GuardStateHolder.current.mode == TvMode.WATCH
+        val current = GuardStateHolder.current
+        val wasWatching = current.mode == TvMode.WATCH
         overlay.updateMiniTimer(false, "", false)
+        if (!current.license.isActive) {
+            GuardStateHolder.update {
+                it.copy(
+                    mode = TvMode.LICENSE_SOFT,
+                    sessionRemainingSec = 0,
+                    adultMode = false,
+                    adultExpiresAtMs = 0L,
+                    overtime = OvertimeStatus()
+                )
+            }
+            scope.launch { store.saveSessionState(null, 0, 0L) }
+            if (wasWatching) onWatchEnded()
+            return
+        }
         GuardStateHolder.update {
             SessionRules.toLock(it).copy(adultMode = false, adultExpiresAtMs = 0L)
         }

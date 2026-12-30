@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.pipo.kidtv.data.LocalStore
 import com.pipo.kidtv.ui.components.DpadFocusableCard
 import com.pipo.kidtv.ui.theme.PipoBorder
 import com.pipo.kidtv.ui.theme.PipoPastelCream
@@ -59,7 +60,7 @@ fun SetupScreen(
     onConnect: (url: String, token: String) -> Unit
 ) {
     var mode by remember { mutableStateOf("code") } // code | token
-    var serverUrl by remember { mutableStateOf(initialUrl) }
+    var serverUrl by remember { mutableStateOf(initialUrl.ifBlank { LocalStore.DEFAULT_SERVER_URL }) }
     var pairCode by remember { mutableStateOf("") }
     var tvToken by remember { mutableStateOf(initialToken) }
     val connectFocus = remember { FocusRequester() }
@@ -148,6 +149,13 @@ fun SetupScreen(
                     onValueChange = { serverUrl = it },
                     label = { Text("Địa chỉ Server (HTTP / HTTPS)") },
                     singleLine = true
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Mặc định dùng máy chủ công khai https://kidtv.pipotools.io.vn. Thiết bị trong nhà có thể nhập IP LAN thủ công (VD: http://192.168.1.22:8091).",
+                    fontSize = 12.sp,
+                    color = PipoTextMuted,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(14.dp))
                 if (mode == "code") {

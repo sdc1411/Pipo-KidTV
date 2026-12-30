@@ -2,8 +2,10 @@ package com.pipo.kidtv
 
 import com.pipo.kidtv.data.AppUpdateInfo
 import com.pipo.kidtv.data.JsonParsers
+import com.pipo.kidtv.data.LocalStore
 import com.pipo.kidtv.data.OvertimeStatus
 import com.pipo.kidtv.data.PinEntryRules
+import com.pipo.kidtv.data.TvLicenseInfo
 import com.pipo.kidtv.data.TvMode
 import com.pipo.kidtv.guard.GuardUiState
 import com.pipo.kidtv.guard.OtaUpdater
@@ -219,5 +221,85 @@ class SessionRulesTest {
             """{"server_time":"2026-12-29T10:00:00","profiles":[],"subjects":[],"settings":{},"offline_questions":{}}"""
         )
         assertTrue(bootExplainDefault.settings.ttsReadExplain)
+    }
+
+    @Test
+    fun defaultServerUrlPointsToPublicHost() {
+        assertEquals("https://kidtv.pipotools.io.vn", LocalStore.DEFAULT_SERVER_URL)
+    }
+
+    @Test
+    fun parsersReadLicenseFromBootstrapAndHeartbeat() {
+        val activeBoot = JsonParsers.parseBootstrap(
+            """{"server_time":"2026-12-30T10:00:00","license":{"status":"active","family_name":"Nhà Minh","expires_at":"2027-12-30","can_unlock_with_pin":true,"message":""},"profiles":[],"subjects":[],"settings":{},"offline_questions":{}}"""
+        )
+        assertTrue(activeBoot.license.isActive)
+        assertEquals("Nhà Minh", activeBoot.license.familyName)
+        assertEquals("2027-12-30", activeBoot.license.expiresAt)
+
+        val expiredBoot = JsonParsers.parseBootstrap(
+            """{"server_time":"2026-12-30T10:00:00","license":{"status":"expired","family_name":"Nhà Lan","expires_at":"2026-12-01","can_unlock_with_pin":true,"message":"Đã hết hạn"},"profiles":[],"subjects":[],"settings":{},"offline_questions":{}}"""
+        )
+        assertFalse(expiredBoot.license.isActive)
+        assertEquals("expired", expiredBoot.license.status)
+        assertEquals("Đã hết hạn", expiredBoot.license.message)
+
+        val suspendedBoot = JsonParsers.parseBootstrap(
+            """{"server_time":"2026-12-30T10:00:00","license":{"status":"suspended","family_name":"Nhà Tuấn","expires_at":null,"can_unlock_with_pin":false,"message":"Tạm khóa"},"profiles":[],"subjects":[],"settings":{},"offline_questions":{}}"""
+        )
+        assertFalse(suspendedBoot.license.isActive)
+        assertEquals("suspended", suspendedBoot.license.status)
+        assertNull(suspendedBoot.license.expiresAt)
+        assertFalse(suspendedBoot.license.canUnlockWithPin)
+
+        // Older server omitting license defaults to active
+        val legacyBoot = JsonParsers.parseBootstrap(
+            """{"server_time":"2026-12-30T10:00:00","profiles":[],"subjects":[],"settings":{},"offline_questions":{}}"""
+        )
+        assertTrue(legacyBoot.license.isActive)
+        assertEquals("active", legacyBoot.license.status)
+
+        val hbLic = JsonParsers.parseHeartbeatLicense(
+            """{"ok":true,"license":{"status":"expired","family_name":"Nhà Lan","expires_at":"2026-12-01","can_unlock_with_pin":true,"message":"Hết hạn"}}"""
+        )
+        assertEquals("expired", hbLic?.status)
+        assertNull(JsonParsers.parseHeartbeatLicense("""{"ok":true}"""))
+        assertNull(JsonParsers.parseHeartbeatLicense("not-json"))
+    }
+
+    @Test
+    fun applyLicenseAndShouldEnforceGuardHandleSoftModeTransitions() {
+        val expired = TvLicenseInfo(status = "expired", familyName = "Nhà Lan", message = "Hết hạn")
+        val suspended = TvLicenseInfo(status = "suspended", familyName = "Nhà Tuấn", message = "Tạm khóa")
+        val active = TvLicenseInfo(status = "active", familyName = "Nhà Lan")
+
+        val lockSt = GuardUiState(mode = TvMode.LOCK, isTvDevice = true)
+        val softFromLock = SessionRules.applyLicense(lockSt, expired)
+        assertEquals(TvMode.LICENSE_SOFT, softFromLock.mode)
+        assertFalse(softFromLock.license.isActive)
+        assertFalse(SessionRules.shouldEnforceGuard(softFromLock))
+
+        val softFromWatch = SessionRules.applyLicense(watchingNa, suspended)
+        assertEquals(TvMode.LICENSE_SOFT, softFromWatch.mode)
+        assertEquals(0, softFromWatch.sessionRemainingSec)
+        assertFalse(SessionRules.shouldEnforceGuard(softFromWatch))
+
+        // Do not kick out parent already in ADULT mode or interrupt SETUP
+        val adultSt = GuardUiState(mode = TvMode.ADULT, adultMode = true, isTvDevice = true)
+        val adultUpdated = SessionRules.applyLicense(adultSt, expired)
+        assertEquals(TvMode.ADULT, adultUpdated.mode)
+        assertFalse(adultUpdated.license.isActive)
+        assertFalse(SessionRules.shouldEnforceGuard(adultUpdated))
+
+        val setupSt = GuardUiState(mode = TvMode.SETUP, isTvDevice = true)
+        val setupUpdated = SessionRules.applyLicense(setupSt, suspended)
+        assertEquals(TvMode.SETUP, setupUpdated.mode)
+        assertFalse(SessionRules.shouldEnforceGuard(setupUpdated))
+
+        // Renewal returns LICENSE_SOFT -> LOCK and re-enables guard
+        val renewed = SessionRules.applyLicense(softFromLock, active)
+        assertEquals(TvMode.LOCK, renewed.mode)
+        assertTrue(renewed.license.isActive)
+        assertTrue(SessionRules.shouldEnforceGuard(renewed))
     }
 }

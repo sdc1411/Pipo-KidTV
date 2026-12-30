@@ -21,8 +21,8 @@ android {
         applicationId = "com.pipo.kidtv"
         minSdk = 28
         targetSdk = 34
-        versionCode = 15
-        versionName = "1.4.1"
+        versionCode = 16
+        versionName = "1.5.0"
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }

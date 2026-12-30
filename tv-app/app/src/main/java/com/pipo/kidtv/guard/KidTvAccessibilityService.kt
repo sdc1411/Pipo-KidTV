@@ -28,7 +28,7 @@ class KidTvAccessibilityService : AccessibilityService() {
         }
 
         val st = GuardStateHolder.current
-        if (!st.isTvDevice && st.phoneStudyOnlyMode) return
+        if (!SessionRules.shouldEnforceGuard(st)) return
         when (st.mode) {
             TvMode.LOCK, TvMode.QUIZ, TvMode.QUIZ_SUMMARY, TvMode.REWARD_STORE, TvMode.TIMEOUT, TvMode.BEDTIME -> {
                 if (pkg != packageName) {
@@ -41,7 +41,7 @@ class KidTvAccessibilityService : AccessibilityService() {
                     KidTvGuardService.showBlockedToast("Ứng dụng \"$label\" đang bị bố mẹ khóa.")
                 }
             }
-            TvMode.SETUP, TvMode.ADULT -> Unit
+            TvMode.SETUP, TvMode.ADULT, TvMode.LICENSE_SOFT -> Unit
         }
     }
 

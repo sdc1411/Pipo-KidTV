@@ -33,6 +33,7 @@ import com.pipo.kidtv.guard.GuardStateHolder
 import com.pipo.kidtv.guard.KidTvGuardService
 import com.pipo.kidtv.guard.ScheduleEvaluator
 import com.pipo.kidtv.guard.SessionRules
+import com.pipo.kidtv.ui.screens.LicenseSoftScreen
 import com.pipo.kidtv.ui.screens.LockHomeScreen
 import com.pipo.kidtv.ui.screens.PhoneKidScreen
 import com.pipo.kidtv.ui.screens.QuizGateScreen
@@ -88,7 +89,7 @@ class MainActivity : ComponentActivity() {
                     } else if (m == TvMode.QUIZ && !hasQuizQuestions) {
                         GuardStateHolder.update { it.copy(mode = TvMode.LOCK) }
                     }
-                    if (m == TvMode.WATCH) KidTvGuardService.instance?.continueWatching()
+                    if (m == TvMode.WATCH || m == TvMode.LICENSE_SOFT) KidTvGuardService.instance?.continueWatching()
                     // LOCK, TIMEOUT, BEDTIME deliberately ignore Back; active QUIZ uses BackHandler confirm dialog
                 }
             }
@@ -110,6 +111,7 @@ class MainActivity : ComponentActivity() {
                 var storeNotice by remember { mutableStateOf<String?>(null) }
                 var redeemingStars by remember { mutableStateOf(false) }
                 var openingQuiz by remember { mutableStateOf(false) }
+                var checkingLicense by remember { mutableStateOf(false) }
 
                 LaunchedEffect(quizQuestions) {
                     hasQuizQuestions = quizQuestions.isNotEmpty()
@@ -518,6 +520,25 @@ class MainActivity : ComponentActivity() {
                         onBackToLock = {
                             GuardStateHolder.update { SessionRules.toLock(it) }
                         }
+                    )
+
+                    TvMode.LICENSE_SOFT -> LicenseSoftScreen(
+                        license = ui.license,
+                        online = ui.online,
+                        parentPinLength = ui.settings.parentPinLength,
+                        checking = checkingLicense,
+                        onRetry = {
+                            if (!checkingLicense) {
+                                checkingLicense = true
+                                lifecycleScope.launch {
+                                    KidTvGuardService.instance?.refreshBootstrapFromServer()
+                                    checkingLicense = false
+                                }
+                            }
+                        },
+                        onEnterAdultMode = { KidTvGuardService.instance?.enterAdultMode() },
+                        onOpenHomeLauncher = { KidTvGuardService.instance?.continueWatching() },
+                        onVerifyParentPin = { pin, onResult -> verifyParentPinAsync(pin, onResult) }
                     )
 
                     TvMode.WATCH -> WatchingScreen(

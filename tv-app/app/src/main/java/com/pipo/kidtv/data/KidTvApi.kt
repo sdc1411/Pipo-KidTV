@@ -349,7 +349,7 @@ class KidTvApi(
         usageStatsEnabled: Boolean? = null,
         appDeltaSec: Int = 0,
         deviceType: String? = null
-    ) = withContext(Dispatchers.IO) {
+    ): TvLicenseInfo? = withContext(Dispatchers.IO) {
         val obj = JSONObject()
             .put("mode", mode)
             .put("active_child_id", activeChildId ?: JSONObject.NULL)
@@ -366,7 +366,13 @@ class KidTvApi(
         val req = reqBuilder("/api/tv/heartbeat")
             .post(obj.toString().toRequestBody(jsonMedia))
             .build()
-        runCatching { client.newCall(req).execute().close() }
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string().orEmpty()
+                JsonParsers.parseHeartbeatLicense(body)
+            }
+        }.getOrNull()
     }
 
     suspend fun syncApps(apps: List<Pair<String, String>>) = withContext(Dispatchers.IO) {
