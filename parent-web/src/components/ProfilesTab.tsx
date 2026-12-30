@@ -13,6 +13,8 @@ interface ProfilesTabProps {
   profiles: ChildProfile[];
   subjects: Subject[];
   examPacks: ExamPackSummary[];
+  maxChildren?: number;
+  isFamilyActive?: boolean;
   onRefresh: () => void;
 }
 
@@ -31,7 +33,15 @@ function formatDaysMask(mask: number): string {
   return `Tùy chỉnh (${mask})`;
 }
 
-export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: ProfilesTabProps) {
+export function ProfilesTab({
+  profiles,
+  subjects,
+  examPacks,
+  maxChildren = 99,
+  isFamilyActive = true,
+  onRefresh,
+}: ProfilesTabProps) {
+  const childQuotaFull = maxChildren < 99 && profiles.length >= maxChildren;
   const { showAlert } = useAlert();
   const [selectedId, setSelectedId] = useState(profiles[0]?.id ?? "");
   const [subTab, setSubTab] = useState<ProfileSubTab>("rules");
@@ -255,9 +265,17 @@ export function ProfilesTab({ profiles, subjects, examPacks, onRefresh }: Profil
         <button
           type="button"
           className="chip chip-dashed"
+          disabled={!isFamilyActive || childQuotaFull}
+          title={
+            !isFamilyActive
+              ? "Tài khoản gia đình đang hết hạn hoặc tạm khóa"
+              : childQuotaFull
+                ? `Đã đạt giới hạn ${profiles.length}/${maxChildren} hồ sơ bé`
+                : undefined
+          }
           onClick={() => setAddProfOpen(true)}
         >
-          <Plus size={13} /> Thêm bé
+          <Plus size={13} /> {childQuotaFull ? `Đã đủ ${profiles.length}/${maxChildren} bé` : "Thêm bé"}
         </button>
       </div>
 

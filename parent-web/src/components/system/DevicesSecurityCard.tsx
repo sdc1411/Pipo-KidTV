@@ -10,10 +10,11 @@ import {
   RefreshCw,
   Smartphone,
   Trash2,
+  UserCog,
 } from "lucide-react";
 import { useAlert } from "../../contexts/AlertContext";
 import { api } from "../../lib/api";
-import type { DeviceType, LiveState, ManagedDevice, SystemSettings } from "../../types";
+import type { AuthUser, DeviceType, LiveState, ManagedDevice, SystemSettings } from "../../types";
 import { Modal } from "../Modal";
 import { QrCodeSvg } from "../QrCodeSvg";
 
@@ -26,6 +27,12 @@ interface DevicesSecurityCardProps {
   patchDraft: (partial: Partial<SystemSettings>) => void;
   onRefresh: () => void;
   onLoggedOut: () => void;
+  canManageSettings?: boolean;
+  isSuperAdmin?: boolean;
+  maxDevices?: number;
+  isFamilyActive?: boolean;
+  currentUser?: AuthUser | null;
+  onProfileUpdated?: () => void;
 }
 
 export function DevicesSecurityCard({
@@ -37,6 +44,12 @@ export function DevicesSecurityCard({
   patchDraft,
   onRefresh,
   onLoggedOut,
+  canManageSettings = true,
+  isSuperAdmin = true,
+  maxDevices = 99,
+  isFamilyActive = true,
+  currentUser = null,
+  onProfileUpdated,
 }: DevicesSecurityCardProps) {
   const { showAlert } = useAlert();
   const [triggeringUpdate, setTriggeringUpdate] = useState(false);
@@ -61,6 +74,12 @@ export function DevicesSecurityCard({
   const [pwdOpen, setPwdOpen] = useState(false);
   const [curPwd, setCurPwd] = useState("");
   const [newPwd, setNewPwd] = useState("");
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profName, setProfName] = useState(currentUser?.display_name ?? "");
+  const [profEmoji, setProfEmoji] = useState(currentUser?.avatar_emoji ?? "👤");
+  const [savingProf, setSavingProf] = useState(false);
+
+  const deviceQuotaFull = maxDevices < 99 && devices.length >= maxDevices;
 
   useEffect(() => {
     if (!pairingInfo) {
@@ -252,6 +271,25 @@ export function DevicesSecurityCard({
     }
   };
 
+  const handleSaveMyProfile = async () => {
+    if (!profName.trim()) {
+      showAlert("Vui lòng nhập tên hiển thị.", { type: "warning" });
+      return;
+    }
+    setSavingProf(true);
+    try {
+      await api.updateMe({ display_name: profName.trim(), avatar_emoji: profEmoji.trim() || "👤" });
+      setProfileOpen(false);
+      showAlert("Đã cập nhật hồ sơ cá nhân!", { type: "success" });
+      onProfileUpdated?.();
+      onRefresh();
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Cập nhật thất bại", { type: "error" });
+    } finally {
+      setSavingProf(false);
+    }
+  };
+
   const handleLogout = async () => {
     await api.logout();
     onLoggedOut();
@@ -266,42 +304,56 @@ export function DevicesSecurityCard({
             Bảo mật &amp; Thiết bị
           </span>
         </h2>
-        <div>
-          <label className="field-label">Đổi mã PIN Bố Mẹ (4–6 số, để trống nếu giữ nguyên)</label>
-          <input
-            type="password"
-            inputMode="numeric"
-            maxLength={6}
-            className="pipo-input pipo-input-sm"
-            value={newPin}
-            onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
-            placeholder="Nhập PIN mới..."
-          />
-        </div>
-        <div className="row-between">
-          <span className="row-label">Tự khóa Adult Mode</span>
-          <select
-            className="pipo-select pipo-input-sm"
-            style={{ width: 140 }}
-            value={draft.adult_auto_lock}
-            onChange={(e) => patchDraft({ adult_auto_lock: e.target.value })}
-          >
-            <option value="standby">Khi tắt TV</option>
-            <option value="60">Sau 60 phút</option>
-            <option value="120">Sau 120 phút</option>
-            <option value="240">Sau 240 phút</option>
-          </select>
-        </div>
+        {canManageSettings ? (
+          <>
+            <div>
+              <label className="field-label">Đổi mã PIN Bố Mẹ (4–6 số, để trống nếu giữ nguyên)</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                className="pipo-input pipo-input-sm"
+                disabled={!isFamilyActive}
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))}
+                placeholder="Nhập PIN mới..."
+              />
+            </div>
+            <div className="row-between">
+              <span className="row-label">Tự khóa Adult Mode</span>
+              <select
+                className="pipo-select pipo-input-sm"
+                style={{ width: 140 }}
+                disabled={!isFamilyActive}
+                value={draft.adult_auto_lock}
+                onChange={(e) => patchDraft({ adult_auto_lock: e.target.value })}
+              >
+                <option value="standby">Khi tắt TV</option>
+                <option value="60">Sau 60 phút</option>
+                <option value="120">Sau 120 phút</option>
+                <option value="240">Sau 240 phút</option>
+              </select>
+            </div>
+          </>
+        ) : null}
         <div className="card-title" style={{ marginBottom: 0 }}>
           <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "var(--text-muted)" }}>
-            Thiết bị quản lý ({devices.length || 1})
+            Thiết bị quản lý ({devices.length || 1}{maxDevices < 99 ? `/${maxDevices}` : ""})
           </span>
           <button
             type="button"
             className="btn btn-xs btn-ghost"
+            disabled={!isFamilyActive || deviceQuotaFull}
+            title={
+              !isFamilyActive
+                ? "Tài khoản gia đình đang hết hạn hoặc tạm khóa"
+                : deviceQuotaFull
+                  ? `Đã đạt giới hạn ${devices.length}/${maxDevices} thiết bị`
+                  : undefined
+            }
             onClick={() => setAddDeviceOpen(true)}
           >
-            <Plus size={13} /> Thêm thiết bị
+            <Plus size={13} /> {deviceQuotaFull ? `Đã đủ ${devices.length}/${maxDevices}` : "Thêm thiết bị"}
           </button>
         </div>
         <div
@@ -423,7 +475,7 @@ export function DevicesSecurityCard({
             <div style={{ minWidth: 0 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                 <span style={{ fontSize: "0.84rem", fontWeight: 800, color: "var(--text-strong)" }}>
-                  FPT Play 650 · {draft.tv_device_ip}
+                  FPT Play 650{isSuperAdmin && draft.tv_device_ip ? ` · ${draft.tv_device_ip}` : ""}
                 </span>
                 {draft.tv_apk_available ? (
                   <span
@@ -464,11 +516,25 @@ export function DevicesSecurityCard({
             </div>
           </div>
         )}
-        <div className="grid-2">
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPwdOpen(true)}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {currentUser ? (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              style={{ flex: 1 }}
+              onClick={() => {
+                setProfName(currentUser.display_name);
+                setProfEmoji(currentUser.avatar_emoji || "👤");
+                setProfileOpen(true);
+              }}
+            >
+              <UserCog size={14} /> Hồ sơ cá nhân
+            </button>
+          ) : null}
+          <button type="button" className="btn btn-sm btn-ghost" style={{ flex: 1 }} onClick={() => setPwdOpen(true)}>
             <KeyRound size={14} /> Đổi mật khẩu
           </button>
-          <button type="button" className="btn btn-sm btn-danger-soft" onClick={() => void handleLogout()}>
+          <button type="button" className="btn btn-sm btn-danger-soft" style={{ flex: 1 }} onClick={() => void handleLogout()}>
             <LogOut size={14} /> Đăng xuất
           </button>
         </div>
@@ -735,6 +801,48 @@ export function DevicesSecurityCard({
         <div>
           <label className="field-label">Mật khẩu mới (tối thiểu 6 ký tự)</label>
           <input type="password" className="pipo-input" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} />
+        </div>
+      </Modal>
+
+      {/* Edit My Profile Modal */}
+      <Modal
+        open={profileOpen}
+        title="Hồ sơ cá nhân"
+        onClose={() => setProfileOpen(false)}
+        footer={
+          <>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setProfileOpen(false)}>
+              Hủy bỏ
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-pink"
+              disabled={savingProf}
+              onClick={() => void handleSaveMyProfile()}
+            >
+              {savingProf ? "Đang lưu..." : "Lưu hồ sơ"}
+            </button>
+          </>
+        }
+      >
+        <div>
+          <label className="field-label">Tên hiển thị</label>
+          <input className="pipo-input" value={profName} onChange={(e) => setProfName(e.target.value)} />
+        </div>
+        <div>
+          <label className="field-label">Biểu tượng đại diện</label>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {["👨", "👩", "👴", "👵", "👑", "🧑", "😊"].map((em) => (
+              <button
+                key={em}
+                type="button"
+                className={`chip ${profEmoji === em ? "chip-active" : ""}`}
+                onClick={() => setProfEmoji(em)}
+              >
+                {em}
+              </button>
+            ))}
+          </div>
         </div>
       </Modal>
     </>

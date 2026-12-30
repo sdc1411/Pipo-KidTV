@@ -11,7 +11,7 @@ import uuid
 import zipfile
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -19,6 +19,9 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from app import __version__
+from app.audit import actor_label, audit_from_principal
+from app.db.database import FAMILY_SETTING_KEYS, OWNER_FAMILY_ID
+from app.integrations.bot_manager import find_duplicate_bot_token_owner
 from app.integrations.web_push import (
     ensure_vapid_keys,
     format_push_summary,
@@ -31,7 +34,7 @@ from app.quiz.ai_providers import (
     is_valid_thinking_level,
     test_and_list_models,
 )
-from app.security import ParentDep, hash_secret
+from app.security import ActiveFamilyDep, OwnerDep, ParentDep, Principal, SuperDep, hash_secret
 from app.services import build_daily_report_text, notify_parents
 from app.timeutil import now_iso, now_local, parse_hhmm
 
@@ -63,6 +66,7 @@ class SystemSettingsPatch(BaseModel):
     ai_provider: str | None = Field(default=None, pattern="^(gemini|openai|claude)$")
     ai_model: str | None = None
     ai_api_key: str | None = None
+    ai_routing: Literal["own_first", "pool_first"] | None = None
     tv_device_ip: str | None = None
 
 
@@ -73,6 +77,7 @@ class AiConnectionCreate(BaseModel):
     model: str = Field(min_length=1, max_length=100)
     thinking_level: str = ""
     enabled: bool = True
+    is_system_pool: bool = False
 
 
 class AiConnectionPatch(BaseModel):
@@ -83,6 +88,7 @@ class AiConnectionPatch(BaseModel):
     thinking_level: str | None = None
     enabled: bool | None = None
     priority: int | None = Field(default=None, ge=1, le=999)
+    is_system_pool: bool | None = None
 
 
 class AiConnectionReorderBody(BaseModel):
@@ -123,17 +129,32 @@ async def analytics_summary(
     child_id: str | None = Query(default=None),
 ) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
     now_dt = now_local(db.settings.timezone)
     date_list = [(now_dt - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days - 1, -1, -1)]
     since_date = date_list[0]
     selected_child = (child_id or "").strip() or None
 
+    if selected_child:
+        child_ok = await db.fetch_one(
+            "SELECT id FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+            (selected_child, fam_id),
+        )
+        if not child_ok:
+            raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
+
     profiles = await db.fetch_all(
-        "SELECT id, name, grade, color, stars, streak FROM child_profiles WHERE archived = 0 ORDER BY sort_order"
+        "SELECT id, name, grade, color, stars, streak FROM child_profiles WHERE family_id = ? AND archived = 0 ORDER BY sort_order",
+        (fam_id,),
     )
     usage_rows = await db.fetch_all(
-        "SELECT date_str, child_id, used_seconds, sessions_unlocked FROM daily_usage WHERE date_str >= ?",
-        (since_date,),
+        """
+        SELECT du.date_str, du.child_id, du.used_seconds, du.sessions_unlocked
+        FROM daily_usage du
+        JOIN child_profiles cp ON cp.id = du.child_id
+        WHERE cp.family_id = ? AND du.date_str >= ?
+        """,
+        (fam_id, since_date),
     )
     usage_map: dict[tuple[str, str], int] = {
         (r["date_str"], r["child_id"]): int(r["used_seconds"]) // 60 for r in usage_rows
@@ -147,15 +168,18 @@ async def analytics_summary(
         daily_series.append(entry)
 
     since_iso = f"{since_date}T00:00:00"
-    child_clause = " AND child_id = ?" if selected_child else ""
-    child_params: tuple[Any, ...] = (since_iso, selected_child) if selected_child else (since_iso,)
+    child_clause = " AND qa.child_id = ?" if selected_child else ""
+    child_params: tuple[Any, ...] = (
+        (fam_id, since_iso, selected_child) if selected_child else (fam_id, since_iso)
+    )
 
     attempt_rows = await db.fetch_all(
         f"""
-        SELECT subject_id, COUNT(*) AS total, SUM(is_correct) AS correct
-        FROM quiz_attempts
-        WHERE created_at >= ?{child_clause}
-        GROUP BY subject_id
+        SELECT qa.subject_id, COUNT(*) AS total, SUM(qa.is_correct) AS correct
+        FROM quiz_attempts qa
+        JOIN child_profiles cp ON cp.id = qa.child_id
+        WHERE cp.family_id = ? AND qa.created_at >= ?{child_clause}
+        GROUP BY qa.subject_id
         """,
         child_params,
     )
@@ -165,10 +189,12 @@ async def analytics_summary(
 
     weakest_rows = await db.fetch_all(
         f"""
-        SELECT subject_id, topic, COUNT(*) AS total, SUM(CASE WHEN is_correct = 0 THEN 1 ELSE 0 END) AS wrong
-        FROM quiz_attempts
-        WHERE created_at >= ? AND topic != ''{child_clause}
-        GROUP BY subject_id, topic
+        SELECT qa.subject_id, qa.topic, COUNT(*) AS total,
+               SUM(CASE WHEN qa.is_correct = 0 THEN 1 ELSE 0 END) AS wrong
+        FROM quiz_attempts qa
+        JOIN child_profiles cp ON cp.id = qa.child_id
+        WHERE cp.family_id = ? AND qa.created_at >= ? AND qa.topic != ''{child_clause}
+        GROUP BY qa.subject_id, qa.topic
         HAVING wrong > 0
         ORDER BY (CAST(wrong AS FLOAT) / COUNT(*)) DESC, wrong DESC
         LIMIT 5
@@ -176,13 +202,17 @@ async def analytics_summary(
         child_params,
     )
 
-    app_params: tuple[Any, ...] = (since_date, selected_child) if selected_child else (since_date,)
+    app_child_clause = " AND dau.child_id = ?" if selected_child else ""
+    app_params: tuple[Any, ...] = (
+        (fam_id, since_date, selected_child) if selected_child else (fam_id, since_date)
+    )
     app_rows = await db.fetch_all(
         f"""
-        SELECT package_name, MAX(app_label) AS app_label, SUM(used_seconds) AS used_seconds
-        FROM daily_app_usage
-        WHERE date_str >= ?{child_clause}
-        GROUP BY package_name
+        SELECT dau.package_name, MAX(dau.app_label) AS app_label, SUM(dau.used_seconds) AS used_seconds
+        FROM daily_app_usage dau
+        JOIN child_profiles cp ON cp.id = dau.child_id
+        WHERE cp.family_id = ? AND dau.date_str >= ?{app_child_clause}
+        GROUP BY dau.package_name
         HAVING used_seconds > 0
         ORDER BY used_seconds DESC
         LIMIT 8
@@ -192,12 +222,13 @@ async def analytics_summary(
 
     by_child_rows = await db.fetch_all(
         """
-        SELECT child_id, COUNT(*) AS total, SUM(is_correct) AS correct
-        FROM quiz_attempts
-        WHERE created_at >= ?
-        GROUP BY child_id
+        SELECT qa.child_id, COUNT(*) AS total, SUM(qa.is_correct) AS correct
+        FROM quiz_attempts qa
+        JOIN child_profiles cp ON cp.id = qa.child_id
+        WHERE cp.family_id = ? AND qa.created_at >= ?
+        GROUP BY qa.child_id
         """,
-        (since_iso,),
+        (fam_id, since_iso),
     )
 
     return {
@@ -250,10 +281,17 @@ async def analytics_summary(
 @analytics_router.post("/send-daily-report")
 async def send_daily_report_now(request: Request) -> dict:
     db = request.app.state.db
-    report = await build_daily_report_text(db)
+    fam_id = request.state.family_id
+    report = await build_daily_report_text(db, family_id=fam_id)
     lines = [ln.strip() for ln in report.splitlines() if ln.strip()]
     push_body = lines[1] if len(lines) > 1 else "Xem báo cáo học tập hôm nay."
-    notify_parents(request.app.state, report, "📊 Tổng kết Pipo KidTV hôm nay", push_body)
+    notify_parents(
+        request.app.state,
+        report,
+        "📊 Tổng kết Pipo KidTV hôm nay",
+        push_body,
+        family_id=fam_id,
+    )
     return {"ok": True, "report": report}
 
 
@@ -282,18 +320,47 @@ def _serialize_ai_connection(r: dict[str, Any]) -> dict[str, Any]:
         "last_test_status": r.get("last_test_status"),
         "last_tested_at": r.get("last_tested_at"),
         "created_at": r["created_at"],
+        "is_system_pool": r.get("family_id") is None,
     }
 
 
 @system_router.get("/settings")
 async def get_system_settings(request: Request) -> dict:
     db = request.app.state.db
-    s = await db.get_all_settings()
-    push_count = await db.fetch_one("SELECT COUNT(*) AS c FROM push_subscriptions")
-    ai_cnt_row = await db.fetch_one("SELECT COUNT(*) AS c FROM ai_connections WHERE enabled = 1")
-    ai_total_row = await db.fetch_one("SELECT COUNT(*) AS c FROM ai_connections")
+    fam_id = request.state.family_id
+    g = await db.get_all_settings()
+    s = await db.get_all_family_settings(fam_id)
+    push_count = await db.fetch_one(
+        "SELECT COUNT(*) AS c FROM push_subscriptions WHERE family_id = ?", (fam_id,)
+    )
+    if fam_id == OWNER_FAMILY_ID:
+        ai_cnt_row = await db.fetch_one(
+            "SELECT COUNT(*) AS c FROM ai_connections WHERE enabled = 1 AND (family_id = ? OR family_id IS NULL)",
+            (fam_id,),
+        )
+        ai_total_row = await db.fetch_one(
+            "SELECT COUNT(*) AS c FROM ai_connections WHERE family_id = ? OR family_id IS NULL",
+            (fam_id,),
+        )
+    else:
+        ai_cnt_row = await db.fetch_one(
+            "SELECT COUNT(*) AS c FROM ai_connections WHERE enabled = 1 AND family_id = ?",
+            (fam_id,),
+        )
+        ai_total_row = await db.fetch_one(
+            "SELECT COUNT(*) AS c FROM ai_connections WHERE family_id = ?",
+            (fam_id,),
+        )
     enabled_ai_count = int(ai_cnt_row["c"]) if ai_cnt_row else 0
     total_ai_count = int(ai_total_row["c"]) if ai_total_row else 0
+    pool_cnt_row = await db.fetch_one(
+        "SELECT COUNT(*) AS c FROM ai_connections WHERE enabled = 1 AND family_id IS NULL"
+    )
+    pool_cnt = int(pool_cnt_row["c"]) if pool_cnt_row else 0
+    fam_q_row = await db.fetch_one(
+        "SELECT ai_monthly_quota FROM families WHERE id = ?", (fam_id,)
+    )
+    fam_quota = int(fam_q_row["ai_monthly_quota"]) if fam_q_row else 0
     has_legacy_key = bool(s.get("ai_api_key", "").strip())
     return {
         "warn1_min": int(s.get("warn1_min", "5")),
@@ -321,30 +388,47 @@ async def get_system_settings(request: Request) -> dict:
         "web_push_subscribers": int(push_count["c"]) if push_count else 0,
         "ai_provider": s.get("ai_provider", "gemini"),
         "ai_model": s.get("ai_model", "gemini-2.5-flash"),
-        "ai_api_key_set": (enabled_ai_count > 0) or has_legacy_key,
+        "ai_api_key_set": (enabled_ai_count > 0) or has_legacy_key or (pool_cnt > 0 and fam_quota > 0),
         "ai_api_key_masked": _mask_secret(s.get("ai_api_key", "")),
         "ai_connections_count": total_ai_count,
-        "tv_apk_version_code": int(s.get("tv_apk_version_code", "1")),
-        "tv_apk_version_name": s.get("tv_apk_version_name", "1.0.0"),
+        "ai_routing": s.get("ai_routing", "own_first"),
+        "ai_pool_available": pool_cnt > 0,
+        "tv_apk_version_code": int(g.get("tv_apk_version_code", "1")),
+        "tv_apk_version_name": g.get("tv_apk_version_name", "1.0.0"),
         "tv_apk_available": (db.settings.apk_dir / "pipo-kidtv-tv.apk").is_file(),
-        "tv_device_ip": s.get("tv_device_ip", "192.168.1.65"),
+        "tv_device_ip": g.get("tv_device_ip", "192.168.1.65") if fam_id == OWNER_FAMILY_ID else "",
     }
 
 
 @system_router.get("/ai-connections")
 async def list_ai_connections(request: Request) -> dict:
-    rows = await request.app.state.db.fetch_all(
-        "SELECT * FROM ai_connections ORDER BY priority ASC, created_at ASC"
-    )
+    fam_id = request.state.family_id
+    if fam_id == OWNER_FAMILY_ID:
+        rows = await request.app.state.db.fetch_all(
+            "SELECT * FROM ai_connections WHERE family_id = ? OR family_id IS NULL ORDER BY priority ASC, created_at ASC",
+            (fam_id,),
+        )
+    else:
+        rows = await request.app.state.db.fetch_all(
+            "SELECT * FROM ai_connections WHERE family_id = ? ORDER BY priority ASC, created_at ASC",
+            (fam_id,),
+        )
     return {
         "connections": [_serialize_ai_connection(r) for r in rows],
         "catalog": PROVIDER_CATALOG,
     }
 
 
-@system_router.post("/ai-connections", status_code=201)
+@system_router.post("/ai-connections", status_code=201, dependencies=[OwnerDep, ActiveFamilyDep])
 async def create_ai_connection(body: AiConnectionCreate, request: Request) -> dict:
     db = request.app.state.db
+    principal: Principal = request.state.principal
+    fam_id = request.state.family_id
+    if body.is_system_pool and not principal.is_super_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Chỉ Super Admin mới được thêm kết nối vào pool AI hệ thống.",
+        )
     level = body.thinking_level.strip().lower()
     if not is_valid_thinking_level(body.provider, level):
         raise HTTPException(
@@ -354,19 +438,29 @@ async def create_ai_connection(body: AiConnectionCreate, request: Request) -> di
     key = body.api_key.strip()
     if len(key) < 8:
         raise HTTPException(status_code=400, detail="API Key phải có ít nhất 8 ký tự.")
-    max_row = await db.fetch_one("SELECT COALESCE(MAX(priority), 0) AS m FROM ai_connections")
+    target_fam_id = None if (body.is_system_pool and principal.is_super_admin) else fam_id
+    if target_fam_id is None:
+        max_row = await db.fetch_one(
+            "SELECT COALESCE(MAX(priority), 0) AS m FROM ai_connections WHERE family_id IS NULL"
+        )
+    else:
+        max_row = await db.fetch_one(
+            "SELECT COALESCE(MAX(priority), 0) AS m FROM ai_connections WHERE family_id = ?",
+            (target_fam_id,),
+        )
     priority = int(max_row["m"]) + 1 if max_row else 1
     cid = f"ai_{uuid.uuid4().hex[:10]}"
     ts = now_iso(db.settings.timezone)
     await db.execute(
         """
         INSERT INTO ai_connections (
-            id, name, provider, api_key, key_tail, model,
+            id, family_id, name, provider, api_key, key_tail, model,
             thinking_level, priority, enabled, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             cid,
+            target_fam_id,
             body.name.strip(),
             body.provider,
             db.encrypt_value(key),
@@ -380,15 +474,35 @@ async def create_ai_connection(body: AiConnectionCreate, request: Request) -> di
     )
     row = await db.fetch_one("SELECT * FROM ai_connections WHERE id = ?", (cid,))
     assert row is not None
+    await audit_from_principal(
+        db,
+        principal,
+        category="settings",
+        action="ai_create",
+        summary=f"{actor_label(principal)} thêm kết nối AI: {body.name.strip()} ({body.provider})",
+        target_type="ai_connection",
+        target_id=cid,
+    )
     return _serialize_ai_connection(row)
 
 
-@system_router.patch("/ai-connections/{conn_id}")
+async def _get_owned_ai_connection(db: Any, conn_id: str, principal: Principal) -> dict[str, Any]:
+    row = await db.fetch_one("SELECT * FROM ai_connections WHERE id = ?", (conn_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="Không tìm thấy kết nối AI.")
+    rfam = row.get("family_id")
+    if rfam is None:
+        if not principal.is_super_admin:
+            raise HTTPException(status_code=404, detail="Không tìm thấy kết nối AI.")
+    elif rfam != principal.family_id:
+        raise HTTPException(status_code=404, detail="Không tìm thấy kết nối AI.")
+    return row
+
+
+@system_router.patch("/ai-connections/{conn_id}", dependencies=[OwnerDep, ActiveFamilyDep])
 async def update_ai_connection(conn_id: str, body: AiConnectionPatch, request: Request) -> dict:
     db = request.app.state.db
-    existing = await db.fetch_one("SELECT * FROM ai_connections WHERE id = ?", (conn_id,))
-    if not existing:
-        raise HTTPException(status_code=404, detail="Không tìm thấy kết nối AI.")
+    existing = await _get_owned_ai_connection(db, conn_id, request.state.principal)
 
     data = body.model_dump(exclude_unset=True)
     next_provider = str(data.get("provider") or existing["provider"])
@@ -416,6 +530,14 @@ async def update_ai_connection(conn_id: str, body: AiConnectionPatch, request: R
         updates["priority"] = int(data["priority"])
     if "enabled" in data and data["enabled"] is not None:
         updates["enabled"] = 1 if data["enabled"] else 0
+    if "is_system_pool" in data and data["is_system_pool"] is not None:
+        principal_chk: Principal = request.state.principal
+        if not principal_chk.is_super_admin:
+            raise HTTPException(
+                status_code=403,
+                detail="Chỉ Super Admin mới được đổi trạng thái pool AI hệ thống.",
+            )
+        updates["family_id"] = None if data["is_system_pool"] else principal_chk.family_id
     if "api_key" in data and data["api_key"] is not None and str(data["api_key"]).strip():
         new_key = str(data["api_key"]).strip()
         if len(new_key) < 8:
@@ -431,30 +553,71 @@ async def update_ai_connection(conn_id: str, body: AiConnectionPatch, request: R
 
     row = await db.fetch_one("SELECT * FROM ai_connections WHERE id = ?", (conn_id,))
     assert row is not None
+    if updates:
+        principal: Principal = request.state.principal
+        await audit_from_principal(
+            db,
+            principal,
+            category="settings",
+            action="ai_update",
+            summary=f"{actor_label(principal)} cập nhật kết nối AI: {row['name']}",
+            target_type="ai_connection",
+            target_id=conn_id,
+        )
     return _serialize_ai_connection(row)
 
 
-@system_router.post("/ai-connections/reorder")
+@system_router.post("/ai-connections/reorder", dependencies=[OwnerDep, ActiveFamilyDep])
 async def reorder_ai_connections(body: AiConnectionReorderBody, request: Request) -> dict:
     db = request.app.state.db
-    rows = await db.fetch_all("SELECT id FROM ai_connections")
+    fam_id = request.state.family_id
+    if fam_id == OWNER_FAMILY_ID:
+        rows = await db.fetch_all(
+            "SELECT id FROM ai_connections WHERE family_id = ? OR family_id IS NULL",
+            (fam_id,),
+        )
+    else:
+        rows = await db.fetch_all(
+            "SELECT id FROM ai_connections WHERE family_id = ?", (fam_id,)
+        )
     existing_ids = {r["id"] for r in rows}
     if len(set(body.ordered_ids)) != len(body.ordered_ids) or set(body.ordered_ids) != existing_ids:
         raise HTTPException(status_code=400, detail="Danh sách thứ tự không khớp với các kết nối hiện có.")
     for idx, cid in enumerate(body.ordered_ids, start=1):
         await db.conn.execute("UPDATE ai_connections SET priority = ? WHERE id = ?", (idx, cid))
     await db.conn.commit()
-    updated = await db.fetch_all("SELECT * FROM ai_connections ORDER BY priority ASC, created_at ASC")
+    if fam_id == OWNER_FAMILY_ID:
+        updated = await db.fetch_all(
+            "SELECT * FROM ai_connections WHERE family_id = ? OR family_id IS NULL ORDER BY priority ASC, created_at ASC",
+            (fam_id,),
+        )
+    else:
+        updated = await db.fetch_all(
+            "SELECT * FROM ai_connections WHERE family_id = ? ORDER BY priority ASC, created_at ASC",
+            (fam_id,),
+        )
     return {"connections": [_serialize_ai_connection(r) for r in updated]}
 
 
-@system_router.delete("/ai-connections/{conn_id}")
+@system_router.delete("/ai-connections/{conn_id}", dependencies=[OwnerDep, ActiveFamilyDep])
 async def delete_ai_connection(conn_id: str, request: Request) -> dict:
-    await request.app.state.db.execute("DELETE FROM ai_connections WHERE id = ?", (conn_id,))
+    db = request.app.state.db
+    existing = await _get_owned_ai_connection(db, conn_id, request.state.principal)
+    await db.execute("DELETE FROM ai_connections WHERE id = ?", (conn_id,))
+    principal: Principal = request.state.principal
+    await audit_from_principal(
+        db,
+        principal,
+        category="settings",
+        action="ai_delete",
+        summary=f"{actor_label(principal)} xóa kết nối AI: {existing['name']}",
+        target_type="ai_connection",
+        target_id=conn_id,
+    )
     return {"ok": True}
 
 
-@system_router.post("/ai-connections/test")
+@system_router.post("/ai-connections/test", dependencies=[OwnerDep])
 async def test_ai_connection(body: AiConnectionTestBody, request: Request) -> dict:
     db = request.app.state.db
     key = (body.api_key or "").strip()
@@ -462,9 +625,7 @@ async def test_ai_connection(body: AiConnectionTestBody, request: Request) -> di
     conn_id = (body.connection_id or "").strip()
 
     if not key and conn_id:
-        row = await db.fetch_one("SELECT * FROM ai_connections WHERE id = ?", (conn_id,))
-        if not row:
-            raise HTTPException(status_code=404, detail="Không tìm thấy kết nối AI.")
+        row = await _get_owned_ai_connection(db, conn_id, request.state.principal)
         key = db.decrypt_value(str(row["api_key"]))
         prov = prov or str(row["provider"])
 
@@ -478,17 +639,22 @@ async def test_ai_connection(body: AiConnectionTestBody, request: Request) -> di
     return result
 
 
-@system_router.patch("/settings")
+@system_router.patch("/settings", dependencies=[OwnerDep, ActiveFamilyDep])
 async def patch_system_settings(body: SystemSettingsPatch, request: Request) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
     data = body.model_dump(exclude_unset=True)
 
     if "new_parent_pin" in data and data["new_parent_pin"]:
         pin = data.pop("new_parent_pin")
         if not pin.isdigit():
             raise HTTPException(status_code=400, detail="Mã PIN chỉ được gồm chữ số.")
-        await db.set_setting("parent_pin_hash", hash_secret(pin))
-        await db.set_setting("parent_pin_length", str(len(pin)))
+        pin_hash = hash_secret(pin)
+        await db.set_family_setting(fam_id, "parent_pin_hash", pin_hash)
+        await db.set_family_setting(fam_id, "parent_pin_length", str(len(pin)))
+        if fam_id == OWNER_FAMILY_ID:
+            await db.set_setting("parent_pin_hash", pin_hash)
+            await db.set_setting("parent_pin_length", str(len(pin)))
 
     if "daily_report_time" in data and data["daily_report_time"] is not None:
         try:
@@ -496,6 +662,18 @@ async def patch_system_settings(body: SystemSettingsPatch, request: Request) -> 
             data["daily_report_time"] = f"{hh:02d}:{mm:02d}"
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="Giờ gửi tổng kết phải theo định dạng HH:MM.") from exc
+
+    for tok_key in ("telegram_token", "zalo_token"):
+        tok_val = str(data.get(tok_key) or "").strip() if tok_key in data and data[tok_key] is not None else ""
+        if tok_val:
+            dup_owner = await find_duplicate_bot_token_owner(
+                db, tok_key, tok_val, exclude_family_id=fam_id
+            )
+            if dup_owner is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Bot Token này đã được một gia đình khác sử dụng. Mỗi gia đình cần tạo Bot riêng.",
+                )
 
     bool_keys = {
         "show_mini_timer",
@@ -512,47 +690,99 @@ async def patch_system_settings(body: SystemSettingsPatch, request: Request) -> 
     for key, val in data.items():
         if val is None:
             continue
-        if key in bool_keys:
-            await db.set_setting(key, "true" if val else "false")
-        else:
-            await db.set_setting(key, str(val))
+        encoded = ("true" if val else "false") if key in bool_keys else str(val)
+        if key in FAMILY_SETTING_KEYS:
+            await db.set_family_setting(fam_id, key, encoded)
+            if fam_id == OWNER_FAMILY_ID:
+                await db.set_setting(key, encoded)
+        elif key == "tv_device_ip" and fam_id == OWNER_FAMILY_ID:
+            await db.set_setting(key, encoded)
 
-    await request.app.state.hub.broadcast_to_tv("config_updated", {"scope": "system"})
+    principal: Principal = request.state.principal
+    changed_keys = sorted(data.keys())
+    if "new_parent_pin" in body.model_dump(exclude_unset=True) and body.new_parent_pin:
+        changed_keys.append("parent_pin")
+    if changed_keys:
+        await audit_from_principal(
+            db,
+            principal,
+            category="settings",
+            action="update",
+            summary=f"{actor_label(principal)} cập nhật cài đặt hệ thống ({', '.join(changed_keys)})",
+            target_type="family_settings",
+            target_id=fam_id,
+            meta={"keys": changed_keys},
+        )
+    bot_setting_keys = {
+        "telegram_enabled",
+        "telegram_token",
+        "telegram_chat_ids",
+        "zalo_enabled",
+        "zalo_token",
+        "zalo_chat_ids",
+    }
+    if any(k in data for k in bot_setting_keys):
+        await request.app.state.bot_manager.reload_family(fam_id)
+
+    await request.app.state.hub.broadcast_to_tv(
+        "config_updated", {"scope": "system"}, family_id=fam_id
+    )
     return await get_system_settings(request)
 
 
 @system_router.get("/tv-token")
 async def get_tv_token(request: Request) -> dict:
-    return {"tv_token": request.app.state.tv_token}
+    fam_id = request.state.family_id
+    if fam_id == OWNER_FAMILY_ID:
+        return {"tv_token": request.app.state.tv_token}
+    db = request.app.state.db
+    row = await db.fetch_one(
+        "SELECT token_enc FROM devices WHERE family_id = ? ORDER BY created_at ASC LIMIT 1",
+        (fam_id,),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Gia đình chưa có thiết bị nào.")
+    return {"tv_token": db.decrypt_value(str(row["token_enc"] or ""))}
 
 
-@system_router.post("/telegram/test")
+@system_router.post("/telegram/test", dependencies=[OwnerDep])
 async def test_telegram(body: TelegramTestBody, request: Request) -> dict:
     db = request.app.state.db
-    token = body.token or await db.get_setting("telegram_token", "")
-    chats = body.chat_ids if body.chat_ids is not None else await db.get_setting("telegram_chat_ids", "")
+    fam_id = request.state.family_id
+    token = body.token or await db.get_family_setting(fam_id, "telegram_token", "")
+    chats = (
+        body.chat_ids
+        if body.chat_ids is not None
+        else await db.get_family_setting(fam_id, "telegram_chat_ids", "")
+    )
     try:
-        return await request.app.state.telegram.send_test(token, chats)
+        return await request.app.state.bot_manager.get_telegram_worker(fam_id).send_test(token, chats)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Gửi tin test thất bại: {exc}") from exc
 
 
-@system_router.post("/zalo/test")
+@system_router.post("/zalo/test", dependencies=[OwnerDep])
 async def test_zalo(body: ZaloTestBody, request: Request) -> dict:
     db = request.app.state.db
-    token = (body.token or "").strip() or await db.get_setting("zalo_token", "")
-    chats = body.chat_ids if body.chat_ids is not None else await db.get_setting("zalo_chat_ids", "")
+    fam_id = request.state.family_id
+    token = (body.token or "").strip() or await db.get_family_setting(fam_id, "zalo_token", "")
+    chats = (
+        body.chat_ids
+        if body.chat_ids is not None
+        else await db.get_family_setting(fam_id, "zalo_chat_ids", "")
+    )
     try:
-        return await request.app.state.zalo.send_test(token, chats)
+        return await request.app.state.bot_manager.get_zalo_worker(fam_id).send_test(token, chats)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Gửi tin test Zalo thất bại: {exc}") from exc
 
 
-@system_router.post("/zalo/discover-chats")
+@system_router.post("/zalo/discover-chats", dependencies=[OwnerDep])
 async def discover_zalo_chats(body: ZaloDiscoverBody, request: Request) -> dict:
     db = request.app.state.db
-    token = (body.token or "").strip() or await db.get_setting("zalo_token", "")
-    return await request.app.state.zalo.discover_chat_ids(token)
+    fam_id = request.state.family_id
+    token = (body.token or "").strip() or await db.get_family_setting(fam_id, "zalo_token", "")
+    return await request.app.state.bot_manager.get_zalo_worker(fam_id).discover_chat_ids(token)
 
 
 @system_router.get("/push/vapid-public-key")
@@ -570,40 +800,53 @@ async def test_web_push(request: Request) -> dict:
         "PIPO KidTV",
         "✅ Kết nối thông báo đẩy Web Push thành công!",
         "/",
+        family_id=request.state.family_id,
         force=True,
     )
 
 
 @system_router.get("/push/subscriptions")
 async def list_push_subscriptions(request: Request) -> dict:
-    rows = await request.app.state.db.fetch_all("SELECT * FROM push_subscriptions ORDER BY created_at DESC")
+    rows = await request.app.state.db.fetch_all(
+        "SELECT * FROM push_subscriptions WHERE family_id = ? ORDER BY created_at DESC",
+        (request.state.family_id,),
+    )
     return {"subscriptions": [format_push_summary(r) for r in rows]}
 
 
-@system_router.post("/push/subscribe")
+@system_router.post("/push/subscribe", dependencies=[ActiveFamilyDep])
 async def subscribe_push(body: PushSubscribeBody, request: Request) -> dict:
     db = request.app.state.db
+    principal: Principal = request.state.principal
+    fam_id = principal.family_id
     sid = f"ps_{uuid.uuid4().hex[:10]}"
     ts = now_iso(db.settings.timezone)
     await db.execute(
         """
-        INSERT INTO push_subscriptions (id, endpoint, p256dh, auth, user_agent, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO push_subscriptions (id, family_id, user_id, endpoint, p256dh, auth, user_agent, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(endpoint) DO UPDATE SET
+            family_id = excluded.family_id,
+            user_id = excluded.user_id,
             p256dh = excluded.p256dh,
             auth = excluded.auth,
             user_agent = excluded.user_agent
         """,
-        (sid, body.endpoint, body.p256dh, body.auth, body.user_agent, ts),
+        (sid, fam_id, principal.user_id, body.endpoint, body.p256dh, body.auth, body.user_agent, ts),
     )
-    if (await db.get_setting("web_push_enabled", "false")).lower() != "true":
-        await db.set_setting("web_push_enabled", "true")
+    if (await db.get_family_setting(fam_id, "web_push_enabled", "false")).lower() != "true":
+        await db.set_family_setting(fam_id, "web_push_enabled", "true")
+        if fam_id == OWNER_FAMILY_ID:
+            await db.set_setting("web_push_enabled", "true")
     return {"ok": True}
 
 
 @system_router.delete("/push/subscribe")
 async def unsubscribe_push(request: Request, endpoint: str = Query(...)) -> dict:
-    await request.app.state.db.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,))
+    await request.app.state.db.execute(
+        "DELETE FROM push_subscriptions WHERE endpoint = ? AND family_id = ?",
+        (endpoint, request.state.family_id),
+    )
     return {"ok": True}
 
 
@@ -630,7 +873,7 @@ def _validate_sqlite_backup(db_file: Path) -> None:
         raise ValueError(f"Bản sao lưu thiếu bảng bắt buộc: {', '.join(sorted(missing))}.")
 
 
-@system_router.get("/backup")
+@system_router.get("/backup", dependencies=[SuperDep])
 async def download_system_backup(request: Request) -> FileResponse:
     db = request.app.state.db
     media_dir: Path = db.settings.media_dir
@@ -664,7 +907,7 @@ async def download_system_backup(request: Request) -> FileResponse:
     )
 
 
-@system_router.post("/restore")
+@system_router.post("/restore", dependencies=[SuperDep])
 async def restore_system_backup(request: Request, file: UploadFile = File(...)) -> dict:
     raw = await file.read()
     if not raw:
@@ -730,8 +973,7 @@ async def restore_system_backup(request: Request, file: UploadFile = File(...)) 
         await db.connect()
         request.app.state.secret_key = await db.get_setting("secret_key")
         request.app.state.tv_token = await db.get_setting("tv_token")
-        await request.app.state.hub.broadcast_to_tv("config_updated", {"scope": "all"})
-        await request.app.state.hub.broadcast_to_parents("config_updated", {"scope": "all"})
+        await request.app.state.hub.broadcast_all_families("config_updated", {"scope": "all"})
         return {"ok": True, "restored_media": restored_media}
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

@@ -1,0 +1,3644 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PIPO KidTV — Mockup Nâng cấp Đa Gia Đình (Multi-Family)</title>
+    <style>
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Regular.woff2") format("woff2");
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Medium.woff2") format("woff2");
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-SemiBold.woff2") format("woff2");
+        font-weight: 600;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Bold.woff2") format("woff2");
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-XBold.woff2") format("woff2");
+        font-weight: 800;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "SVN-Gilroy";
+        src: url("../../parent-web/public/fonts/SVN-Gilroy-Black.woff2") format("woff2");
+        font-weight: 900;
+        font-style: normal;
+        font-display: swap;
+      }
+
+      :root {
+        --pipo-pink: #E41E66;
+        --primary-hover: #D81B60;
+        --pipo-pink-soft: rgba(228, 30, 102, 0.09);
+        --pipo-green: #48B158;
+        --pipo-green-soft: rgba(72, 177, 88, 0.13);
+        --pipo-orange: #F97316;
+        --pipo-orange-soft: rgba(249, 115, 22, 0.13);
+        --pipo-blue: #0284C7;
+        --pipo-blue-soft: rgba(2, 132, 199, 0.12);
+        --pipo-purple: #7C3AED;
+        --pipo-purple-soft: rgba(124, 58, 237, 0.11);
+        --pipo-rose: #BE123C;
+        --pipo-rose-soft: #FFF1F2;
+        --background: #F8FAFC;
+        --surface: #FFFFFF;
+        --text-strong: #0F172A;
+        --text-main: #334155;
+        --text-muted: #64748B;
+        --border: #E2E8F0;
+        --divider: #F1F5F9;
+        --readonly-bg: #F1F5F9;
+        --shadow-std: 0 20px 50px rgba(15, 23, 42, 0.06);
+        --shadow-lg: 0 20px 60px rgba(15, 23, 42, 0.08);
+        --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.05);
+        --shadow-pink: 0 10px 24px rgba(228, 30, 102, 0.24);
+        --shadow-green: 0 10px 22px rgba(72, 177, 88, 0.22);
+        --tv-bg: linear-gradient(135deg, #FFFDF7 0%, #F0F9FF 52%, #FFF5F8 100%);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body,
+      button,
+      input,
+      select,
+      textarea {
+        font-family: "SVN-Gilroy", system-ui, -apple-system, sans-serif;
+      }
+
+      body {
+        margin: 0;
+        padding: 0;
+        background: #EEF2F7;
+        color: var(--text-main);
+        -webkit-font-smoothing: antialiased;
+        min-height: 100vh;
+      }
+
+      button {
+        cursor: pointer;
+        border: none;
+        background: none;
+        color: inherit;
+      }
+
+      /* ===== Brand ===== */
+      .pink-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        background: var(--pipo-pink);
+        box-shadow: 0 4px 12px rgba(228, 30, 102, 0.35);
+        flex-shrink: 0;
+        display: inline-block;
+      }
+
+      .brand-title {
+        font-weight: 900;
+        letter-spacing: -0.02em;
+        color: var(--text-strong);
+      }
+
+      .brand-title span {
+        color: var(--pipo-pink);
+      }
+
+      /* ===== Sticky Mockup Toolbar ===== */
+      .studio-bar {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(14px);
+        border-bottom: 1px solid var(--border);
+        padding: 10px 18px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        box-shadow: 0 6px 20px rgba(15, 23, 42, 0.04);
+      }
+
+      .studio-brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+
+      .studio-tag {
+        font-size: 0.68rem;
+        font-weight: 800;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--pipo-pink-soft);
+        color: var(--pipo-pink);
+        white-space: nowrap;
+      }
+
+      .studio-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+
+      .studio-tab {
+        padding: 8px 13px;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: var(--text-muted);
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        transition: all 0.16s ease;
+        white-space: nowrap;
+      }
+
+      .studio-tab:hover {
+        color: var(--text-strong);
+        border-color: #CBD5E1;
+        background: #FFFFFF;
+      }
+
+      .studio-tab.active {
+        background: var(--pipo-pink);
+        border-color: var(--pipo-pink);
+        color: #FFFFFF;
+        box-shadow: var(--shadow-pink);
+      }
+
+      .studio-stage {
+        padding: 24px 16px 64px;
+        max-width: 1200px;
+        margin: 0 auto;
+      }
+
+      .view-panel {
+        display: none;
+        animation: fadeIn 0.2s ease;
+      }
+
+      .view-panel.active {
+        display: block;
+      }
+
+      @keyframes fadeIn {
+        from { opacity: 0; transform: translateY(6px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+
+      .stage-caption {
+        max-width: 820px;
+        margin: 0 auto 18px;
+        text-align: center;
+      }
+
+      .stage-caption h2 {
+        margin: 0 0 4px;
+        font-size: 1.1rem;
+        font-weight: 800;
+        color: var(--text-strong);
+      }
+
+      .stage-caption p {
+        margin: 0;
+        font-size: 0.82rem;
+        color: var(--text-muted);
+        line-height: 1.45;
+      }
+
+      /* ===== Shared UI Components ===== */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        padding: 12px 18px;
+        border-radius: 16px;
+        font-size: 0.84rem;
+        font-weight: 800;
+        transition: transform 0.12s ease, background 0.16s ease, box-shadow 0.16s ease;
+        white-space: nowrap;
+      }
+
+      .btn:active {
+        transform: scale(0.98);
+      }
+
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+        transform: none;
+      }
+
+      .btn-sm {
+        padding: 8px 12px;
+        border-radius: 12px;
+        font-size: 0.76rem;
+      }
+
+      .btn-xs {
+        padding: 5px 10px;
+        border-radius: 10px;
+        font-size: 0.72rem;
+        font-weight: 700;
+      }
+
+      .btn-pink {
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        box-shadow: var(--shadow-pink);
+      }
+
+      .btn-pink:hover:not(:disabled) {
+        background: var(--primary-hover);
+      }
+
+      .btn-green {
+        background: var(--pipo-green);
+        color: #FFFFFF;
+        box-shadow: var(--shadow-green);
+      }
+
+      .btn-green:hover:not(:disabled) {
+        background: #3EA04C;
+      }
+
+      .btn-soft {
+        background: var(--background);
+        color: var(--text-main);
+        border: 1.5px solid var(--border);
+      }
+
+      .btn-soft:hover:not(:disabled) {
+        background: #FFFFFF;
+        border-color: #CBD5E1;
+      }
+
+      .btn-soft-pink {
+        background: var(--pipo-pink-soft);
+        color: var(--pipo-pink);
+      }
+
+      .btn-soft-pink:hover:not(:disabled) {
+        background: rgba(228, 30, 102, 0.14);
+      }
+
+      .btn-soft-blue {
+        background: var(--pipo-blue-soft);
+        color: #0369A1;
+      }
+
+      .btn-soft-orange {
+        background: var(--pipo-orange-soft);
+        color: #C2410C;
+      }
+
+      .btn-soft-danger {
+        background: var(--pipo-rose-soft);
+        color: var(--pipo-rose);
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 9px;
+        border-radius: 999px;
+        font-size: 0.69rem;
+        font-weight: 800;
+        white-space: nowrap;
+        line-height: 1.2;
+      }
+
+      .badge-green { background: var(--pipo-green-soft); color: #166534; }
+      .badge-pink { background: var(--pipo-pink-soft); color: var(--pipo-pink); }
+      .badge-orange { background: var(--pipo-orange-soft); color: #C2410C; }
+      .badge-blue { background: var(--pipo-blue-soft); color: #0369A1; }
+      .badge-purple { background: var(--pipo-purple-soft); color: var(--pipo-purple); }
+      .badge-rose { background: var(--pipo-rose-soft); color: var(--pipo-rose); }
+      .badge-muted { background: var(--readonly-bg); color: var(--text-muted); }
+
+      .pipo-card {
+        background: var(--surface);
+        border-radius: 24px;
+        padding: 18px;
+        box-shadow: var(--shadow-card);
+        border: 1px solid rgba(226, 232, 240, 0.85);
+        overflow: hidden;
+        min-width: 0;
+      }
+
+      .pipo-card-lg {
+        border-radius: 32px;
+        box-shadow: var(--shadow-std);
+      }
+
+      .card-title {
+        margin: 0 0 12px;
+        font-size: 0.9rem;
+        font-weight: 800;
+        color: var(--text-strong);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        letter-spacing: -0.01em;
+      }
+
+      .field-label {
+        display: block;
+        margin-bottom: 6px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: var(--text-main);
+      }
+
+      .pipo-input,
+      .pipo-select,
+      .pipo-textarea {
+        width: 100%;
+        padding: 11px 14px;
+        border-radius: 14px;
+        border: 1.5px solid var(--border);
+        background: var(--background);
+        color: var(--text-strong);
+        font-size: 0.86rem;
+        font-weight: 600;
+        outline: none;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+      }
+
+      .pipo-input:focus,
+      .pipo-select:focus,
+      .pipo-textarea:focus {
+        background: #FFFFFF;
+        border-color: var(--pipo-pink);
+        box-shadow: 0 0 0 3px rgba(228, 30, 102, 0.12);
+      }
+
+      .pipo-input[readonly] {
+        background: var(--readonly-bg);
+        cursor: default;
+        color: var(--text-muted);
+      }
+
+      input[type="date"].pipo-input {
+        padding-right: 32px;
+      }
+
+      .onboard-hint {
+        font-size: 0.75rem;
+        font-style: italic;
+        color: var(--text-muted);
+        line-height: 1.4;
+        margin-top: 6px;
+      }
+
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .grid-4 {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .grid-item {
+        min-width: 0;
+      }
+
+      .pw-wrap {
+        position: relative;
+      }
+
+      .pw-wrap .pipo-input {
+        padding-right: 44px;
+      }
+
+      .pw-eye {
+        position: absolute;
+        right: 10px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 30px;
+        height: 30px;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-muted);
+        font-size: 0.9rem;
+      }
+
+      .pw-eye:hover {
+        background: var(--divider);
+        color: var(--text-strong);
+      }
+
+      .seg-toggle {
+        display: inline-flex;
+        background: var(--readonly-bg);
+        padding: 4px;
+        border-radius: 999px;
+        gap: 4px;
+        border: 1px solid var(--border);
+      }
+
+      .seg-btn {
+        padding: 8px 16px;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 800;
+        color: var(--text-muted);
+        transition: all 0.16s ease;
+        white-space: nowrap;
+      }
+
+      .seg-btn.active {
+        background: #FFFFFF;
+        color: var(--pipo-pink);
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+      }
+
+      .progress-track {
+        width: 100%;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--readonly-bg);
+        overflow: hidden;
+      }
+
+      .progress-fill {
+        height: 100%;
+        border-radius: 999px;
+        transition: width 0.25s ease;
+      }
+
+      /* Toggle switch */
+      .switch {
+        position: relative;
+        width: 44px;
+        height: 24px;
+        display: inline-block;
+        flex-shrink: 0;
+      }
+
+      .switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+      }
+
+      .switch-slider {
+        position: absolute;
+        inset: 0;
+        background: #CBD5E1;
+        border-radius: 999px;
+        transition: 0.2s;
+        cursor: pointer;
+      }
+
+      .switch-slider::before {
+        content: "";
+        position: absolute;
+        width: 18px;
+        height: 18px;
+        left: 3px;
+        top: 3px;
+        background: #FFFFFF;
+        border-radius: 999px;
+        transition: 0.2s;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
+      }
+
+      .switch input:checked + .switch-slider {
+        background: var(--pipo-green);
+      }
+
+      .switch input:checked + .switch-slider::before {
+        transform: translateX(20px);
+      }
+
+      /* ===== View 1: Login & Activation ===== */
+      .auth-stage {
+        min-height: 620px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 28px 16px;
+        border-radius: 32px;
+        background:
+          radial-gradient(circle at 12% 18%, rgba(228, 30, 102, 0.08), transparent 44%),
+          radial-gradient(circle at 88% 82%, rgba(72, 177, 88, 0.09), transparent 42%),
+          var(--background);
+        border: 1px solid rgba(226, 232, 240, 0.9);
+        box-shadow: var(--shadow-std);
+      }
+
+      .auth-card {
+        width: 100%;
+        max-width: 450px;
+        background: var(--surface);
+        border-radius: 32px;
+        padding: 32px 28px;
+        box-shadow: var(--shadow-lg);
+        border: 1px solid rgba(226, 232, 240, 0.85);
+      }
+
+      .demo-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 10px;
+      }
+
+      .demo-chip {
+        padding: 5px 10px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        background: var(--background);
+        border: 1px solid var(--border);
+        color: var(--text-main);
+        transition: all 0.14s ease;
+      }
+
+      .demo-chip:hover {
+        border-color: var(--pipo-pink);
+        color: var(--pipo-pink);
+        background: var(--pipo-pink-soft);
+      }
+
+      .auth-divider {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 18px 0 14px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: var(--text-muted);
+      }
+
+      .auth-divider::before,
+      .auth-divider::after {
+        content: "";
+        flex: 1;
+        height: 1px;
+        background: var(--border);
+      }
+
+      .wizard-steps {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 18px;
+      }
+
+      .wizard-step {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 14px;
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        font-size: 0.74rem;
+        font-weight: 800;
+        color: var(--text-muted);
+      }
+
+      .wizard-step.active {
+        background: var(--pipo-pink-soft);
+        border-color: var(--pipo-pink);
+        color: var(--pipo-pink);
+      }
+
+      .wizard-step.done {
+        background: var(--pipo-green-soft);
+        border-color: var(--pipo-green);
+        color: #166534;
+      }
+
+      .wizard-num {
+        width: 22px;
+        height: 22px;
+        border-radius: 999px;
+        background: #FFFFFF;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.72rem;
+        font-weight: 900;
+        flex-shrink: 0;
+      }
+
+      .verified-plan-box {
+        background: linear-gradient(135deg, rgba(72, 177, 88, 0.08), rgba(2, 132, 199, 0.06));
+        border: 1.5px solid rgba(72, 177, 88, 0.42);
+        border-radius: 18px;
+        padding: 14px;
+        margin-top: 12px;
+      }
+
+      .error-plan-box {
+        background: var(--pipo-rose-soft);
+        border: 1.5px solid rgba(190, 18, 60, 0.35);
+        border-radius: 16px;
+        padding: 12px 14px;
+        margin-top: 12px;
+        font-size: 0.8rem;
+        font-weight: 700;
+        color: var(--pipo-rose);
+      }
+
+      /* ===== View 2 & 3: Mobile Parent PWA Frame ===== */
+      .pwa-frame {
+        max-width: 600px;
+        margin: 0 auto;
+        background: var(--background);
+        border-radius: 34px;
+        border: 6px solid #1E293B;
+        box-shadow: 0 28px 70px rgba(15, 23, 42, 0.16);
+        overflow: hidden;
+      }
+
+      .pwa-header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 14px 16px;
+        background: rgba(255, 255, 255, 0.96);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--divider);
+      }
+
+      .online-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        background: var(--pipo-green-soft);
+        color: #166534;
+        font-size: 0.7rem;
+        font-weight: 800;
+        white-space: nowrap;
+      }
+
+      .online-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: var(--pipo-green);
+        box-shadow: 0 0 0 3px rgba(72, 177, 88, 0.22);
+      }
+
+      .pwa-body {
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .pwa-bottom-nav {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        padding: 8px 6px 12px;
+        background: rgba(255, 255, 255, 0.96);
+        border-top: 1px solid var(--divider);
+        gap: 2px;
+      }
+
+      .pwa-nav-item {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        padding: 6px 2px;
+        border-radius: 12px;
+        font-size: 0.65rem;
+        font-weight: 700;
+        color: var(--text-muted);
+      }
+
+      .pwa-nav-item.active {
+        color: var(--pipo-pink);
+        background: var(--pipo-pink-soft);
+      }
+
+      .pwa-nav-item svg {
+        width: 20px;
+        height: 20px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .plan-banner {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        padding: 12px 14px;
+        border-radius: 16px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        line-height: 1.45;
+      }
+
+      .plan-banner.warn {
+        background: var(--pipo-orange-soft);
+        border: 1.5px solid rgba(249, 115, 22, 0.45);
+        color: #9A3412;
+      }
+
+      .plan-banner.limit {
+        background: var(--pipo-rose-soft);
+        border: 1.5px solid rgba(190, 18, 60, 0.35);
+        color: var(--pipo-rose);
+      }
+
+      .star-balance {
+        font-size: 2rem;
+        font-weight: 900;
+        color: var(--pipo-orange);
+        letter-spacing: -0.03em;
+      }
+
+      .actor-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        background: linear-gradient(135deg, rgba(228, 30, 102, 0.05), rgba(2, 132, 199, 0.05));
+        border: 1px solid rgba(228, 30, 102, 0.16);
+        border-radius: 16px;
+        padding: 10px 12px;
+        font-size: 0.76rem;
+      }
+
+      .step-row {
+        display: flex;
+        gap: 12px;
+        padding: 12px;
+        border-radius: 16px;
+        background: var(--background);
+        border: 1px solid var(--border);
+        align-items: flex-start;
+      }
+
+      .step-badge {
+        width: 26px;
+        height: 26px;
+        border-radius: 999px;
+        background: var(--pipo-pink);
+        color: #FFFFFF;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.76rem;
+        font-weight: 900;
+        flex-shrink: 0;
+      }
+
+      .step-badge.done {
+        background: var(--pipo-green);
+      }
+
+      .member-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px;
+        border-radius: 16px;
+        background: var(--background);
+        border: 1px solid var(--border);
+        flex-wrap: wrap;
+      }
+
+      .member-avatar {
+        width: 40px;
+        height: 40px;
+        border-radius: 999px;
+        background: #FFFFFF;
+        border: 1.5px solid var(--border);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.25rem;
+        flex-shrink: 0;
+      }
+
+      .chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+
+      .filter-chip {
+        padding: 6px 11px;
+        border-radius: 999px;
+        font-size: 0.73rem;
+        font-weight: 700;
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        color: var(--text-muted);
+      }
+
+      .filter-chip.active {
+        background: var(--pipo-pink-soft);
+        border-color: var(--pipo-pink);
+        color: var(--pipo-pink);
+      }
+
+      .audit-item {
+        display: flex;
+        gap: 10px;
+        padding: 11px 0;
+        border-bottom: 1px solid var(--divider);
+        align-items: flex-start;
+      }
+
+      .audit-item:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+      }
+
+      .audit-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.95rem;
+        flex-shrink: 0;
+      }
+
+      .inline-request-card {
+        padding: 12px;
+        border-radius: 16px;
+        border: 1.5px solid var(--border);
+        background: var(--background);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .quota-box {
+        background: var(--background);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 11px 12px;
+      }
+
+      .accordion-btn {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        background: var(--pipo-blue-soft);
+        color: #0369A1;
+        font-size: 0.78rem;
+        font-weight: 800;
+        margin-top: 10px;
+      }
+
+      .accordion-panel {
+        display: none;
+        margin-top: 8px;
+        padding: 12px;
+        border-radius: 14px;
+        background: var(--background);
+        border: 1px dashed #93C5FD;
+        font-size: 0.77rem;
+        line-height: 1.55;
+        color: var(--text-main);
+      }
+
+      .accordion-panel.open {
+        display: block;
+      }
+
+      .accordion-panel code {
+        background: #FFFFFF;
+        border: 1px solid var(--border);
+        padding: 1px 6px;
+        border-radius: 6px;
+        font-weight: 800;
+        color: var(--pipo-pink);
+      }
+
+      .perm-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 9px;
+        border-radius: 999px;
+        background: #FFFFFF;
+        border: 1px solid var(--border);
+        font-size: 0.69rem;
+        font-weight: 700;
+        color: var(--text-main);
+      }
+
+      .ai-key-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 11px 12px;
+        border-radius: 14px;
+        background: var(--background);
+        border: 1px solid var(--border);
+        flex-wrap: wrap;
+      }
+
+      /* ===== View 4: Super Admin Desktop Console ===== */
+      .admin-shell {
+        max-width: 1120px;
+        margin: 0 auto;
+        background: var(--background);
+        border-radius: 32px;
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow-lg);
+        overflow: hidden;
+      }
+
+      .admin-header {
+        background: #FFFFFF;
+        border-bottom: 1px solid var(--divider);
+        padding: 16px 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+
+      .admin-body {
+        padding: 22px 24px 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+
+      .kpi-card {
+        background: #FFFFFF;
+        border-radius: 22px;
+        padding: 16px 18px;
+        border: 1px solid rgba(226, 232, 240, 0.85);
+        box-shadow: var(--shadow-card);
+        min-width: 0;
+      }
+
+      .kpi-label {
+        font-size: 0.75rem;
+        font-weight: 700;
+        color: var(--text-muted);
+      }
+
+      .kpi-val {
+        font-size: 1.55rem;
+        font-weight: 900;
+        color: var(--text-strong);
+        letter-spacing: -0.03em;
+        margin: 4px 0 4px;
+      }
+
+      .kpi-sub {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+
+      .admin-subtabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        border-radius: 18px;
+        border: 1px solid var(--border);
+        background: #FFFFFF;
+      }
+
+      .pipo-table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 780px;
+      }
+
+      .pipo-table th {
+        text-align: left;
+        padding: 12px 14px;
+        font-size: 0.72rem;
+        font-weight: 800;
+        color: var(--text-muted);
+        background: var(--background);
+        border-bottom: 1px solid var(--border);
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        white-space: nowrap;
+      }
+
+      .pipo-table td {
+        padding: 13px 14px;
+        font-size: 0.81rem;
+        border-bottom: 1px solid var(--divider);
+        vertical-align: middle;
+      }
+
+      .pipo-table tr:last-child td {
+        border-bottom: none;
+      }
+
+      .pipo-table tr:hover td {
+        background: #FAFBFD;
+      }
+
+      .code-mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-weight: 800;
+        font-size: 0.8rem;
+        letter-spacing: 0.04em;
+        background: var(--background);
+        border: 1px solid var(--border);
+        padding: 4px 8px;
+        border-radius: 8px;
+        color: var(--text-strong);
+        display: inline-block;
+      }
+
+      /* ===== View 5: Dual TV / Tablet Preview ===== */
+      .tv-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+        max-width: 1160px;
+        margin: 0 auto;
+      }
+
+      .tv-bezel {
+        background: #0F172A;
+        padding: 12px;
+        border-radius: 26px;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+      }
+
+      .tv-screen {
+        aspect-ratio: 16 / 9;
+        border-radius: 16px;
+        background: var(--tv-bg);
+        padding: 20px 24px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        overflow: hidden;
+      }
+
+      .tv-card {
+        width: 100%;
+        max-width: 440px;
+        background: #FFFFFF;
+        border-radius: 22px;
+        padding: 18px 20px;
+        box-shadow: 0 18px 40px rgba(15, 23, 42, 0.08);
+        border: 1px solid rgba(226, 232, 240, 0.8);
+      }
+
+      .tv-field {
+        background: var(--background);
+        border: 1.5px solid var(--border);
+        border-radius: 12px;
+        padding: 8px 11px;
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: var(--text-strong);
+        margin-top: 4px;
+      }
+
+      .tv-field.focused {
+        border-color: var(--pipo-pink);
+        box-shadow: 0 0 0 3px rgba(228, 30, 102, 0.14);
+        background: #FFFFFF;
+      }
+
+      /* ===== Modal (NO overlay click close!) ===== */
+      .modal-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        background: rgba(15, 23, 42, 0.45);
+        backdrop-filter: blur(4px);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 18px;
+      }
+
+      .modal-overlay.open {
+        display: flex;
+      }
+
+      .modal-overlay * {
+        box-sizing: border-box;
+      }
+
+      .modal-box {
+        width: 100%;
+        max-width: 520px;
+        max-height: 90vh;
+        background: #FFFFFF;
+        border-radius: 24px;
+        box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        animation: modalPop 0.18s ease;
+      }
+
+      @keyframes modalPop {
+        from { opacity: 0; transform: scale(0.96); }
+        to { opacity: 1; transform: scale(1); }
+      }
+
+      .modal-header {
+        padding: 18px 22px;
+        border-bottom: 1px solid var(--divider);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .modal-header h3 {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 800;
+        color: var(--text-strong);
+      }
+
+      .modal-close {
+        width: 34px;
+        height: 34px;
+        border-radius: 12px;
+        background: var(--background);
+        color: var(--text-muted);
+        font-weight: 900;
+        font-size: 0.95rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .modal-close:hover {
+        background: var(--pipo-rose-soft);
+        color: var(--pipo-rose);
+      }
+
+      .modal-body {
+        padding: 18px 36px 20px 22px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .modal-footer {
+        padding: 14px 22px 18px;
+        border-top: 1px solid var(--divider);
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
+      }
+
+      /* ===== Toast Notifications ===== */
+      .toast-stack {
+        position: fixed;
+        right: 18px;
+        bottom: 18px;
+        z-index: 200;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        pointer-events: none;
+      }
+
+      .toast {
+        background: #0F172A;
+        color: #FFFFFF;
+        padding: 12px 16px;
+        border-radius: 16px;
+        font-size: 0.8rem;
+        font-weight: 700;
+        box-shadow: 0 16px 36px rgba(15, 23, 42, 0.28);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        max-width: 360px;
+        pointer-events: auto;
+        animation: toastIn 0.2s ease;
+      }
+
+      .toast.success { background: #166534; }
+      .toast.warning { background: #C2410C; }
+      .toast.error { background: #BE123C; }
+
+      @keyframes toastIn {
+        from { opacity: 0; transform: translateY(10px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+
+      .qr-box {
+        background: #FFFFFF;
+        border: 1.5px solid var(--border);
+        border-radius: 16px;
+        padding: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      /* ===== Responsive ===== */
+      @media (max-width: 960px) {
+        .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .tv-grid { grid-template-columns: 1fr; }
+      }
+
+      @media (max-width: 600px) {
+        .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+        .studio-bar { padding: 10px 12px; }
+        .studio-tab { padding: 7px 10px; font-size: 0.72rem; }
+        .admin-header, .admin-body { padding: 14px; }
+        .pwa-frame { border-width: 3px; border-radius: 26px; }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Sticky Top Toolbar -->
+    <header class="studio-bar">
+      <div class="studio-brand">
+        <span class="pink-dot"></span>
+        <span class="brand-title" style="font-size: 1.05rem">PIPO <span>KidTV</span></span>
+        <span class="studio-tag">Mockup Đa Gia Đình v2.0</span>
+      </div>
+      <nav class="studio-tabs" aria-label="Chọn màn hình mockup">
+        <button class="studio-tab active" data-view="auth" onclick="switchView('auth')">
+          🔐 Đăng nhập &amp; Kích hoạt
+        </button>
+        <button class="studio-tab" data-view="family" onclick="switchView('family')">
+          🏠 Gia đình, Thành viên &amp; Nhật ký
+        </button>
+        <button class="studio-tab" data-view="rewards" onclick="switchView('rewards')">
+          ⭐ Quà &amp; Sao
+        </button>
+        <button class="studio-tab" data-view="ai-bots" onclick="switchView('ai-bots')">
+          🤖 AI Kết hợp &amp; Bot riêng
+        </button>
+        <button class="studio-tab" data-view="admin" onclick="switchView('admin')">
+          👑 Super Admin Console
+        </button>
+        <button class="studio-tab" data-view="tv" onclick="switchView('tv')">
+          📺 App TV / Tablet
+        </button>
+      </nav>
+    </header>
+
+    <main class="studio-stage">
+      <!-- ==================== VIEW 1: LOGIN & ACTIVATION ==================== -->
+      <section id="view-auth" class="view-panel active">
+        <div class="stage-caption">
+          <h2>1. Đăng nhập tài khoản riêng &amp; Kích hoạt gia đình mới bằng mã</h2>
+          <p>
+            Nâng cấp từ màn hình 1 mật khẩu chung sang <strong>Tên đăng nhập + Mật khẩu</strong> cho từng người (Super Admin, Chủ nhà, Thành viên).
+            Bạn bè có mã kích hoạt bấm nút bên dưới để tự tạo gia đình theo đúng hạn mức bạn đã cấp.
+          </p>
+        </div>
+
+        <div class="auth-stage">
+          <div style="margin-bottom: 16px">
+            <div class="seg-toggle">
+              <button class="seg-btn active" id="auth-sub-login-btn" onclick="switchAuthSub('login')">
+                🔑 Đăng nhập
+              </button>
+              <button class="seg-btn" id="auth-sub-activate-btn" onclick="switchAuthSub('activate')">
+                🎟️ Kích hoạt gia đình mới
+              </button>
+            </div>
+          </div>
+
+          <!-- Login Card -->
+          <div class="auth-card" id="auth-login-card">
+            <div style="text-align: center; margin-bottom: 20px">
+              <div style="display: inline-flex; align-items: center; gap: 10px; margin-bottom: 10px">
+                <span class="pink-dot" style="width: 14px; height: 14px"></span>
+                <span class="brand-title" style="font-size: 1.5rem">PIPO <span>KidTV</span></span>
+              </div>
+              <p style="margin: 0; font-size: 0.84rem; color: var(--text-muted); line-height: 1.45">
+                Quản lý thời gian xem TV &amp; học tập thông minh cho bé.
+              </p>
+            </div>
+
+            <form onsubmit="handleDemoLogin(event)" style="display: flex; flex-direction: column; gap: 14px">
+              <div>
+                <label class="field-label" for="login-user">Tên đăng nhập hoặc Email</label>
+                <input id="login-user" class="pipo-input" value="bo.minh" placeholder="VD: bo.minh hoặc me.lan" />
+              </div>
+              <div>
+                <label class="field-label" for="login-pw">Mật khẩu</label>
+                <div class="pw-wrap">
+                  <input id="login-pw" type="password" class="pipo-input" value="••••••••" placeholder="Nhập mật khẩu..." />
+                  <button type="button" class="pw-eye" onclick="togglePw('login-pw', this)" aria-label="Hiện/ẩn mật khẩu">
+                    👁️
+                  </button>
+                </div>
+              </div>
+
+              <button type="submit" class="btn btn-pink" style="width: 100%; padding: 14px 20px; margin-top: 2px">
+                🔒 Đăng nhập
+              </button>
+            </form>
+
+            <div style="margin-top: 14px">
+              <div style="font-size: 0.7rem; font-weight: 800; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.03em">
+                Chọn nhanh tài khoản xem thử:
+              </div>
+              <div class="demo-chips">
+                <button type="button" class="demo-chip" onclick="fillDemoLogin('admin')">👑 Super Admin (admin)</button>
+                <button type="button" class="demo-chip" onclick="fillDemoLogin('bo.minh')">👨 Chủ gia đình (bo.minh)</button>
+                <button type="button" class="demo-chip" onclick="fillDemoLogin('me.lan')">👩 Thành viên (me.lan)</button>
+              </div>
+            </div>
+
+            <div class="auth-divider">HOẶC</div>
+
+            <button
+              type="button"
+              class="btn btn-soft-pink"
+              style="width: 100%"
+              onclick="switchAuthSub('activate')"
+            >
+              🎟️ Có mã kích hoạt? Tạo tài khoản gia đình mới
+            </button>
+          </div>
+
+          <!-- Activation Wizard Card -->
+          <div class="auth-card" id="auth-activate-card" style="display: none; max-width: 500px">
+            <div style="text-align: center; margin-bottom: 16px">
+              <div style="display: inline-flex; align-items: center; gap: 9px; margin-bottom: 6px">
+                <span class="pink-dot"></span>
+                <span class="brand-title" style="font-size: 1.25rem">PIPO <span>KidTV</span></span>
+              </div>
+              <div style="font-size: 0.84rem; color: var(--text-muted)">
+                Kích hoạt không gian quản lý riêng cho gia đình bạn
+              </div>
+            </div>
+
+            <div class="wizard-steps">
+              <div class="wizard-step active" id="wiz-step-1-pill">
+                <span class="wizard-num">1</span> Kiểm tra mã
+              </div>
+              <div class="wizard-step" id="wiz-step-2-pill">
+                <span class="wizard-num">2</span> Thiết lập gia đình
+              </div>
+            </div>
+
+            <!-- Step 1 -->
+            <div id="wiz-step-1">
+              <label class="field-label" for="act-code-input">Mã kích hoạt</label>
+              <div style="display: flex; gap: 8px">
+                <input
+                  id="act-code-input"
+                  class="pipo-input code-mono"
+                  style="font-size: 0.92rem; text-transform: uppercase"
+                  value="PIPO-8K4M-92QX"
+                  placeholder="PIPO-XXXX-XXXX"
+                />
+                <button type="button" class="btn btn-pink btn-sm" onclick="checkActivationCode()">
+                  Kiểm tra
+                </button>
+              </div>
+              <div class="demo-chips">
+                <button type="button" class="demo-chip" onclick="setSampleCode('PIPO-8K4M-92QX')">✅ Mã hợp lệ (1 năm)</button>
+                <button type="button" class="demo-chip" onclick="setSampleCode('PIPO-TEST-9999')">⏳ Mã đã hết hạn</button>
+              </div>
+
+              <div id="act-code-result"></div>
+
+              <div style="display: flex; justify-content: space-between; gap: 10px; margin-top: 18px">
+                <button type="button" class="btn btn-soft btn-sm" onclick="switchAuthSub('login')">
+                  ← Quay lại đăng nhập
+                </button>
+                <button type="button" class="btn btn-green btn-sm" id="wiz-next-btn" disabled onclick="goWizardStep(2)">
+                  Tiếp tục bước 2 →
+                </button>
+              </div>
+            </div>
+
+            <!-- Step 2 -->
+            <form id="wiz-step-2" style="display: none" onsubmit="completeActivation(event)">
+              <div style="display: flex; flex-direction: column; gap: 12px">
+                <div class="grid-2">
+                  <div class="grid-item">
+                    <label class="field-label">Tên gia đình</label>
+                    <input class="pipo-input" id="act-fam-name" value="Nhà anh Minh" required />
+                  </div>
+                  <div class="grid-item">
+                    <label class="field-label">Tên hiển thị của bạn</label>
+                    <input class="pipo-input" id="act-owner-name" value="Bố Minh" required />
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="grid-item">
+                    <label class="field-label">Tên đăng nhập (Chủ nhà)</label>
+                    <input class="pipo-input" id="act-username" value="bo.minh" required />
+                  </div>
+                  <div class="grid-item">
+                    <label class="field-label">Mã PIN Bố Mẹ trên TV</label>
+                    <input class="pipo-input" id="act-pin" value="2580" maxlength="6" pattern="[0-9]{4,6}" required />
+                  </div>
+                </div>
+                <div>
+                  <label class="field-label">Mật khẩu đăng nhập</label>
+                  <div class="pw-wrap">
+                    <input id="act-pw" type="password" class="pipo-input" value="minh12345" required />
+                    <button type="button" class="pw-eye" onclick="togglePw('act-pw', this)">👁️</button>
+                  </div>
+                  <div class="onboard-hint">
+                    Sau khi tạo xong, bạn có thể tạo thêm tài khoản riêng cho Mẹ, Ông Bà để biết ai duyệt giờ / tặng sao.
+                  </div>
+                </div>
+              </div>
+
+              <div style="display: flex; justify-content: space-between; gap: 10px; margin-top: 18px">
+                <button type="button" class="btn btn-soft btn-sm" onclick="goWizardStep(1)">
+                  ← Đổi mã khác
+                </button>
+                <button type="submit" class="btn btn-pink btn-sm">
+                  🚀 Hoàn tất &amp; Vào Dashboard
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 2: FAMILY, MEMBERS & AUDIT ==================== -->
+      <section id="view-family" class="view-panel">
+        <div class="stage-caption">
+          <h2>2. Giao diện Gia đình: Hướng dẫn TV/Tablet, Quản lý thành viên &amp; Nhật ký hoạt động</h2>
+          <p>
+            Mỗi người trong nhà có tài khoản riêng. Mọi thao tác <strong>duyệt xin thêm giờ, tạo quà, đổi quà, tặng/trừ sao, gửi tin TV</strong> đều ghi rõ ai thực hiện.
+            Đổi người ở thanh "Đang xem với tư cách" rồi bấm thử nút Duyệt để xem nhật ký cập nhật trực tiếp!
+          </p>
+        </div>
+
+        <div class="pwa-frame">
+          <div class="pwa-header">
+            <div style="display: flex; align-items: center; gap: 9px; min-width: 0">
+              <span class="pink-dot"></span>
+              <div style="min-width: 0">
+                <div class="brand-title" style="font-size: 1rem">PIPO <span>KidTV</span></div>
+                <div id="pwa-header-sub" style="font-size: 0.7rem; font-weight: 700; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">
+                  🏠 Nhà anh Minh · 👨 Bố Minh (Chủ nhà)
+                </div>
+              </div>
+            </div>
+            <span class="online-pill"><span class="online-dot"></span>2 thiết bị online</span>
+          </div>
+
+          <div class="pwa-body">
+            <div id="plan-banner"></div>
+
+            <!-- Super Admin quick switch (chỉ hiện với Super Admin) -->
+            <div class="actor-bar" style="background: var(--pipo-purple-soft); border-color: rgba(124,58,237,0.25)">
+              <span style="font-weight: 800; color: var(--text-strong)">👑 Bạn là Super Admin</span>
+              <div class="seg-toggle">
+                <button class="seg-btn active" style="padding: 6px 12px; font-size: 0.74rem">Nhà của tôi</button>
+                <button class="seg-btn" style="padding: 6px 12px; font-size: 0.74rem" onclick="switchView('admin')">Quản trị hệ thống</button>
+              </div>
+              <div class="onboard-hint" style="width: 100%; margin: 0">Nút này chỉ hiện với tài khoản Super Admin. Chủ nhà và thành viên không thấy.</div>
+            </div>
+
+            <!-- Demo: trạng thái gói -->
+            <div class="actor-bar">
+              <span style="font-weight: 800; color: var(--text-strong)">🧪 Xem thử trạng thái gói:</span>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                <button class="filter-chip active" id="plan-chip-normal" onclick="setPlanState('normal')">Bình thường</button>
+                <button class="filter-chip" id="plan-chip-expiring" onclick="setPlanState('expiring')">Sắp hết hạn</button>
+                <button class="filter-chip" id="plan-chip-full" onclick="setPlanState('full')">Đã đạt hạn mức bé</button>
+              </div>
+            </div>
+
+            <!-- Quick Actor Switcher (Demo) -->
+            <div class="actor-bar">
+              <span style="font-weight: 800; color: var(--text-strong)">👤 Đang xem với tư cách:</span>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                <button class="filter-chip active" id="actor-bo" onclick="setActor('👨 Bố Minh', 'Chủ nhà')">👨 Bố Minh</button>
+                <button class="filter-chip" id="actor-me" onclick="setActor('👩 Mẹ Lan', 'Thành viên')">👩 Mẹ Lan</button>
+              </div>
+            </div>
+
+            <!-- Onboarding Card (Collapsible) -->
+            <div class="pipo-card" style="background: linear-gradient(135deg, rgba(228,30,102,0.03), rgba(72,177,88,0.04))">
+              <div class="card-title" style="margin-bottom: 8px">
+                <span>🚀 Hướng dẫn bắt đầu nhanh (3 bước)</span>
+                <button class="btn btn-soft btn-xs" onclick="toggleOnboarding()" id="onb-toggle-btn">Thu gọn</button>
+              </div>
+              <div id="onboarding-body" style="display: flex; flex-direction: column; gap: 10px">
+                <div class="step-row">
+                  <span class="step-badge done">✓</span>
+                  <div style="flex: 1; min-width: 0">
+                    <div style="font-size: 0.82rem; font-weight: 800; color: var(--text-strong)">
+                      Bước 1: Tạo hồ sơ bé <span class="badge badge-green">2 / 3 bé</span>
+                    </div>
+                    <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px">
+                      Đã tạo: Bé Bông (Lớp 4) &amp; Bé Bắp (Lớp 1).
+                    </div>
+                  </div>
+                </div>
+
+                <div class="step-row">
+                  <span class="step-badge">2</span>
+                  <div style="flex: 1; min-width: 0">
+                    <div style="font-size: 0.82rem; font-weight: 800; color: var(--text-strong)">
+                      Bước 2: Cài App APK lên Android TV / TV Box / Điện thoại bé
+                    </div>
+                    <div style="font-size: 0.74rem; color: var(--text-muted); margin: 3px 0 10px; line-height: 1.45">
+                      Quét QR để tải <strong>Pipo KidTV APK v1.4.1</strong>, sau đó nhập mã ghép nối 6 số trên màn hình TV/điện thoại.
+                    </div>
+                    <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap">
+                      <div class="qr-box" id="onb-apk-qr" style="width: 78px; height: 78px; padding: 6px"></div>
+                      <div style="flex: 1; min-width: 170px; display: flex; flex-direction: column; gap: 6px">
+                        <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-main); word-break: break-all">
+                          https://kidtv.pipotools.io.vn/apk
+                        </div>
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                          <button class="btn btn-pink btn-xs" onclick="openPairCodeModal()">🔑 Tạo mã ghép nối 6 số</button>
+                          <button class="btn btn-soft btn-xs" onclick="copyText('https://kidtv.pipotools.io.vn/apk', 'Đã copy link tải APK!')">Copy link</button>
+                        </div>
+                      </div>
+                    </div>
+                    <div style="display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px">
+                      <span class="perm-pill">✅ Trợ năng (Accessibility)</span>
+                      <span class="perm-pill">✅ Lớp phủ (Overlay)</span>
+                      <span class="perm-pill">✅ Thống kê (UsageStats)</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="step-row">
+                  <span class="step-badge">3</span>
+                  <div style="flex: 1; min-width: 0">
+                    <div style="font-size: 0.82rem; font-weight: 800; color: var(--text-strong)">
+                      Bước 3: Mời Vợ/Chồng &amp; cài Bot thông báo riêng
+                    </div>
+                    <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px">
+                      Tạo tài khoản cho Mẹ/Ông Bà bên dưới và thiết lập Bot Telegram/Zalo ở tab Hệ thống.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Family Quota Card -->
+            <div class="pipo-card">
+              <div class="card-title">
+                <span>📦 Gói &amp; Hạn mức Nhà anh Minh</span>
+                <span class="badge badge-green" id="plan-expiry-badge">Còn 365 ngày · 30/12/2027</span>
+              </div>
+              <div class="grid-3">
+                <div class="quota-box">
+                  <div style="display: flex; justify-content: space-between; font-size: 0.74rem; font-weight: 800; margin-bottom: 6px">
+                    <span>Hồ sơ bé</span><span id="quota-kids-text">2 / 3</span>
+                  </div>
+                  <div class="progress-track"><div id="quota-kids-fill" class="progress-fill" style="width: 66%; background: var(--pipo-pink)"></div></div>
+                </div>
+                <div class="quota-box">
+                  <div style="display: flex; justify-content: space-between; font-size: 0.74rem; font-weight: 800; margin-bottom: 6px">
+                    <span>Thiết bị</span><span>2 / 3</span>
+                  </div>
+                  <div class="progress-track"><div class="progress-fill" style="width: 66%; background: var(--pipo-blue)"></div></div>
+                </div>
+                <div class="quota-box">
+                  <div style="display: flex; justify-content: space-between; font-size: 0.74rem; font-weight: 800; margin-bottom: 6px">
+                    <span>AI Pipo</span><span>6 / 10</span>
+                  </div>
+                  <div class="progress-track"><div class="progress-fill" style="width: 60%; background: var(--pipo-orange)"></div></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Quota-aware actions -->
+            <div class="pipo-card">
+              <div class="card-title"><span>➕ Thêm hồ sơ bé &amp; thiết bị</span></div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                <button class="btn btn-pink btn-sm" id="add-kid-btn" onclick="addKid()">+ Thêm hồ sơ bé</button>
+                <button class="btn btn-soft btn-sm" onclick="openPairCodeModal()">+ Ghép thiết bị mới</button>
+              </div>
+              <div class="onboard-hint" id="add-kid-hint">Còn thêm được 1 bé.</div>
+            </div>
+
+            <!-- Family Members Card -->
+            <div class="pipo-card">
+              <div class="card-title">
+                <span>👨‍👩‍👧 Thành viên quản lý gia đình</span>
+                <button class="btn btn-pink btn-xs" id="add-member-btn" onclick="openModal('modal-add-member')">+ Thêm thành viên</button>
+              </div>
+              <div id="member-list" style="display: flex; flex-direction: column; gap: 9px"></div>
+              <div class="onboard-hint">
+                Mỗi tài khoản có mật khẩu đăng nhập riêng. Khi duyệt giờ, trao quà hay tặng sao, tên tài khoản sẽ được lưu vào nhật ký bên dưới.
+              </div>
+            </div>
+
+            <!-- Inline Actor Attribution Preview -->
+            <div class="pipo-card">
+              <div class="card-title">
+                <span>📌 Minh họa thẻ yêu cầu có ghi tên người xử lý</span>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 10px">
+                <div class="inline-request-card" id="demo-overtime-card">
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap">
+                    <div style="font-size: 0.82rem; font-weight: 800; color: var(--text-strong)">
+                      🙏 Bé Bông xin thêm +15 phút
+                    </div>
+                    <span class="badge badge-orange" id="demo-ot-badge">Chờ duyệt</span>
+                  </div>
+                  <div style="font-size: 0.75rem; color: var(--text-muted)">
+                    TV Phòng khách · Lý do: "Con xem nốt tập hoạt hình khoa học ạ"
+                  </div>
+                  <div id="demo-ot-actions" style="display: flex; gap: 8px; flex-wrap: wrap">
+                    <button class="btn btn-green btn-xs" onclick="demoApproveOvertime(true)">✅ Duyệt +15p</button>
+                    <button class="btn btn-soft-danger btn-xs" onclick="demoApproveOvertime(false)">✕ Từ chối</button>
+                  </div>
+                </div>
+
+                <div class="inline-request-card">
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap">
+                    <div style="font-size: 0.82rem; font-weight: 800; color: var(--text-strong)">
+                      🍦 Bé Bắp đổi "1 cây kem mát lạnh" (40 ⭐)
+                    </div>
+                    <span class="badge badge-green">Đã trao</span>
+                  </div>
+                  <div style="font-size: 0.73rem; font-weight: 700; color: #166534">
+                    Đã xác nhận trao bởi <strong>👩 Mẹ Lan</strong> · Hôm nay 14:20
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Audit Trail -->
+            <div class="pipo-card">
+              <div class="card-title">
+                <span>📜 Nhật ký hoạt động gia đình</span>
+                <span class="badge badge-muted" id="audit-count-badge">6 hoạt động</span>
+              </div>
+              <div class="chip-row" id="audit-filters"></div>
+              <div id="audit-list"></div>
+            </div>
+          </div>
+
+          <div class="pwa-bottom-nav">
+            <div class="pwa-nav-item"><span>📺</span>Live</div>
+            <div class="pwa-nav-item"><span>💬</span>Tin nhắn</div>
+            <div class="pwa-nav-item"><span>👧</span>Hồ sơ</div>
+            <div class="pwa-nav-item"><span>📚</span>Đề thi</div>
+            <div class="pwa-nav-item active"><span>⚙️</span>Hệ thống</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 3: HYBRID AI & PER-FAMILY BOTS ==================== -->
+      <section id="view-ai-bots" class="view-panel">
+        <div class="stage-caption">
+          <h2>3. AI Kết hợp (Dùng chung + Key riêng) &amp; Hướng dẫn tạo Bot Telegram / Zalo riêng</h2>
+          <p>
+            Mỗi gia đình được dùng <strong>quota AI Pipo hàng tháng</strong> và có thể gắn thêm <strong>API Key riêng (Gemini / OpenAI / Claude)</strong> để dùng không giới hạn.
+            Bot Telegram và Zalo chạy độc lập cho từng nhà kèm hướng dẫn từng bước ngay trong card.
+          </p>
+        </div>
+
+        <div class="pwa-frame">
+          <div class="pwa-header">
+            <div style="display: flex; align-items: center; gap: 9px">
+              <span class="pink-dot"></span>
+              <div>
+                <div class="brand-title" style="font-size: 1rem">PIPO <span>KidTV</span></div>
+                <div style="font-size: 0.7rem; font-weight: 700; color: var(--text-muted)">🏠 Nhà anh Minh · AI &amp; Thông báo</div>
+              </div>
+            </div>
+            <span class="badge badge-purple">🤖 AI Hybrid</span>
+          </div>
+
+          <div class="pwa-body">
+            <!-- Hybrid AI Card -->
+            <div class="pipo-card">
+              <div class="card-title">
+                <span>🤖 AI Sinh đề &amp; Smart Import PDF/Word</span>
+                <button class="btn btn-pink btn-xs" id="ai-add-key-btn" onclick="openModal('modal-add-ai-key')">+ Thêm API Key riêng</button>
+              </div>
+
+              <!-- Shared AI Section -->
+              <div class="quota-box" style="background: linear-gradient(135deg, rgba(124,58,237,0.06), rgba(228,30,102,0.04)); border-color: rgba(124,58,237,0.22); margin-bottom: 12px">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px">
+                  <span style="font-size: 0.8rem; font-weight: 800; color: var(--text-strong)">✨ AI Pipo dùng chung</span>
+                  <span class="badge badge-purple">6 / 10 lượt tháng này</span>
+                </div>
+                <div class="progress-track" style="margin-bottom: 6px">
+                  <div class="progress-fill" style="width: 60%; background: var(--pipo-purple)"></div>
+                </div>
+                <div style="font-size: 0.72rem; color: var(--text-muted)">
+                  Tự động làm mới vào ngày <strong>01 hàng tháng</strong>. Dùng được cho cả AI sinh câu hỏi &amp; đọc file đề cương PDF/Word.
+                </div>
+              </div>
+
+              <!-- Own Keys Section -->
+              <div style="font-size: 0.76rem; font-weight: 800; color: var(--text-strong); margin-bottom: 8px">
+                🔑 API Key riêng của nhà mình (Không giới hạn lượt)
+              </div>
+              <div id="family-ai-keys" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px"></div>
+
+              <div>
+                <label class="field-label">Thứ tự ưu tiên khi gọi AI</label>
+                <select class="pipo-select" onchange="showToast('Đã lưu thứ tự ưu tiên: ' + this.value, 'success')">
+                  <option value="Ưu tiên Key riêng → lỗi mới dùng AI Pipo">Ưu tiên dùng Key riêng → hết hạn/lỗi mới dùng AI Pipo</option>
+                  <option value="Dùng hết lượt AI Pipo chung trước → sau đó dùng Key riêng">Dùng AI Pipo chung trước → hết lượt chuyển sang Key riêng</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- 2-Tier Question Bank Preview -->
+            <div class="pipo-card">
+              <div class="card-title">
+                <span>📚 Ngân hàng câu hỏi 2 tầng</span>
+              </div>
+              <div class="seg-toggle" style="width: 100%; display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 10px">
+                <button class="seg-btn active" id="bank-tab-shared" onclick="switchBankTier('shared')">
+                  📚 Kho chuẩn Pipo (850)
+                </button>
+                <button class="seg-btn" id="bank-tab-family" onclick="switchBankTier('family')">
+                  🏠 Đề riêng nhà mình (42)
+                </button>
+              </div>
+              <div id="bank-tier-preview" style="font-size: 0.78rem; color: var(--text-main); line-height: 1.5"></div>
+            </div>
+
+            <!-- Telegram Bot Card -->
+            <div class="pipo-card">
+              <div class="card-title">
+                <span>✈️ Telegram Bot riêng của gia đình</span>
+                <label class="switch">
+                  <input type="checkbox" checked onchange="showToast(this.checked ? 'Đã bật Telegram Bot riêng' : 'Đã tắt Telegram Bot riêng', 'info')" />
+                  <span class="switch-slider"></span>
+                </label>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 10px">
+                <div>
+                  <label class="field-label">Bot Token (từ @BotFather)</label>
+                  <input class="pipo-input" value="741829••••••AAH2k" />
+                </div>
+                <div>
+                  <label class="field-label">Chat ID nhận thông báo (nhóm bố mẹ)</label>
+                  <input class="pipo-input" value="-100238912041" />
+                </div>
+                <button class="btn btn-soft-blue btn-sm" onclick="showToast('✅ Đã gửi tin nhắn test tới nhóm Telegram Nhà anh Minh!', 'success')">
+                  📨 Gửi tin test Telegram
+                </button>
+              </div>
+
+              <button type="button" class="accordion-btn" onclick="toggleAccordion('guide-tg', this)">
+                <span>📖 Hướng dẫn tự tạo Telegram Bot (3 bước — 2 phút)</span>
+                <span>▾</span>
+              </button>
+              <div class="accordion-panel" id="guide-tg">
+                <strong>Bước 1:</strong> Mở Telegram, tìm <code>@BotFather</code> → bấm Start → gõ <code>/newbot</code> → đặt tên (VD: <em>Bot Nhà Anh Minh</em>) → copy mã <strong>Bot Token</strong>.<br />
+                <strong>Bước 2:</strong> Mở bot vừa tạo bấm <code>Start</code> (hoặc thêm bot vào nhóm chat của Bố &amp; Mẹ).<br />
+                <strong>Bước 3:</strong> Thêm <code>@userinfobot</code> hoặc forward tin nhắn để lấy <strong>Chat ID</strong>, dán vào ô trên rồi bấm <em>Gửi tin test</em>.
+              </div>
+            </div>
+
+            <!-- Zalo Bot Card -->
+            <div class="pipo-card">
+              <div class="card-title">
+                <span>💬 Zalo Bot riêng của gia đình</span>
+                <label class="switch">
+                  <input type="checkbox" onchange="showToast(this.checked ? 'Đã bật Zalo Bot riêng' : 'Đã tắt Zalo Bot riêng', 'info')" />
+                  <span class="switch-slider"></span>
+                </label>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 10px">
+                <div>
+                  <label class="field-label">Zalo Bot Token</label>
+                  <input class="pipo-input" placeholder="Dán Zalo Bot Token..." />
+                </div>
+                <div>
+                  <label class="field-label">Zalo Chat ID</label>
+                  <input class="pipo-input" placeholder="VD: 849123456789 hoặc nhóm..." />
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                  <button class="btn btn-soft btn-sm" onclick="showToast('Đang lắng nghe tin nhắn Zalo để tìm Chat ID...', 'info')">
+                    🔍 Tìm Chat ID tự động
+                  </button>
+                  <button class="btn btn-soft-blue btn-sm" onclick="showToast('Vui lòng nhập Zalo Bot Token trước khi gửi test.', 'warning')">
+                    📨 Gửi tin test Zalo
+                  </button>
+                </div>
+              </div>
+
+              <button type="button" class="accordion-btn" onclick="toggleAccordion('guide-zalo', this)">
+                <span>📖 Hướng dẫn tự tạo Zalo Bot (3 bước)</span>
+                <span>▾</span>
+              </button>
+              <div class="accordion-panel" id="guide-zalo">
+                <strong>Bước 1:</strong> Đăng nhập <code>bot.zaloplatforms.com</code> bằng tài khoản Zalo → chọn <strong>Tạo Bot mới</strong>.<br />
+                <strong>Bước 2:</strong> Copy <strong>Bot Token</strong> và dán vào ô trên (chỉ cần tạo 1 lần).<br />
+                <strong>Bước 3:</strong> Nhắn 1 câu bất kỳ cho bot (hoặc thêm bot vào nhóm gia đình) rồi bấm <strong>Tìm Chat ID tự động</strong> để hệ thống điền sẵn.
+              </div>
+            </div>
+          </div>
+
+          <div class="pwa-bottom-nav">
+            <div class="pwa-nav-item"><span>📺</span>Live</div>
+            <div class="pwa-nav-item"><span>💬</span>Tin nhắn</div>
+            <div class="pwa-nav-item"><span>👧</span>Hồ sơ</div>
+            <div class="pwa-nav-item"><span>📚</span>Đề thi</div>
+            <div class="pwa-nav-item active"><span>⚙️</span>Hệ thống</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 4: SUPER ADMIN CONSOLE ==================== -->
+      <section id="view-admin" class="view-panel">
+        <div class="stage-caption">
+          <h2>4. Super Admin Console — Quản trị tập trung cho chủ hệ thống</h2>
+          <p>
+            Cùng 1 tài khoản đăng nhập của bạn: bấm nút chuyển nhanh để vừa quản lý TV nhà mình, vừa cấp mã kích hoạt, chỉnh hạn mức, gia hạn, tạm khóa và quản trị toàn server.
+          </p>
+        </div>
+
+        <div class="admin-shell">
+          <div class="admin-header">
+            <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+              <div style="display: inline-flex; align-items: center; gap: 9px">
+                <span class="pink-dot" style="width: 13px; height: 13px"></span>
+                <span class="brand-title" style="font-size: 1.15rem">PIPO <span>KidTV</span></span>
+              </div>
+              <span class="badge badge-purple">👑 Super Admin</span>
+              <span class="badge badge-green">● LXC 192.168.1.22 · 78 MB RAM · APK v1.4.1</span>
+            </div>
+
+            <div class="seg-toggle">
+              <button class="seg-btn" onclick="switchView('family')">🏠 Nhà của tôi</button>
+              <button class="seg-btn active">👑 Quản trị hệ thống</button>
+            </div>
+          </div>
+
+          <div class="admin-body">
+            <!-- KPI Row -->
+            <div class="grid-4">
+              <div class="kpi-card">
+                <div class="kpi-label">Gia đình hoạt động</div>
+                <div class="kpi-val" id="kpi-families">3 / 4</div>
+                <div class="kpi-sub">1 gia đình tạm khóa · 1 sắp hết hạn</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Thiết bị Online</div>
+                <div class="kpi-val">11</div>
+                <div class="kpi-sub">7 Android TV / Box · 4 Phone/Tablet</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Mã kích hoạt còn hiệu lực</div>
+                <div class="kpi-val" id="kpi-codes">2 mã</div>
+                <div class="kpi-sub">Sẵn sàng gửi cho bạn bè</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">AI hệ thống tháng này</div>
+                <div class="kpi-val">42 / 150</div>
+                <div class="kpi-sub">Còn 108 lượt chung (reset 01/01)</div>
+              </div>
+            </div>
+
+            <!-- Sub-tab Bar -->
+            <div class="admin-subtabs">
+              <div class="seg-toggle">
+                <button class="seg-btn active" id="adm-tab-families" onclick="switchAdminTab('families')">
+                  👨‍👩‍👧 Danh sách Gia đình
+                </button>
+                <button class="seg-btn" id="adm-tab-codes" onclick="switchAdminTab('codes')">
+                  🎟️ Mã kích hoạt
+                </button>
+                <button class="seg-btn" id="adm-tab-platform" onclick="switchAdminTab('platform')">
+                  ⚙️ Cài đặt Hệ thống
+                </button>
+              </div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                <button class="btn btn-soft btn-sm" onclick="openModal('modal-create-family')">+ Tạo gia đình trực tiếp</button>
+                <button class="btn btn-pink btn-sm" onclick="openModal('modal-create-code')">🎟️ Tạo mã kích hoạt mới</button>
+              </div>
+            </div>
+
+            <!-- Sub-tab A: Families -->
+            <div id="adm-panel-families">
+              <div style="display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px">
+                <input
+                  id="fam-search"
+                  class="pipo-input"
+                  style="max-width: 300px; padding: 9px 14px"
+                  placeholder="Tìm tên gia đình hoặc tài khoản chủ nhà..."
+                  oninput="renderAdminFamilies()"
+                />
+                <div class="chip-row" style="margin-bottom: 0" id="fam-status-filters"></div>
+              </div>
+              <div class="table-wrap">
+                <table class="pipo-table">
+                  <thead>
+                    <tr>
+                      <th>Gia đình &amp; Thành viên</th>
+                      <th>Hồ sơ bé</th>
+                      <th>Thiết bị</th>
+                      <th>AI tháng</th>
+                      <th>Hạn sử dụng</th>
+                      <th>Trạng thái</th>
+                      <th style="text-align: right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody id="admin-families-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Sub-tab B: Activation Codes -->
+            <div id="adm-panel-codes" style="display: none">
+              <div class="table-wrap">
+                <table class="pipo-table">
+                  <thead>
+                    <tr>
+                      <th>Mã kích hoạt</th>
+                      <th>Ghi chú</th>
+                      <th>Hạn mức cấp</th>
+                      <th>Thời hạn</th>
+                      <th>Trạng thái</th>
+                      <th style="text-align: right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody id="admin-codes-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Sub-tab C: Platform Settings -->
+            <div id="adm-panel-platform" style="display: none">
+              <div class="grid-2">
+                <div class="pipo-card">
+                  <div class="card-title">🌐 Địa chỉ Public URL &amp; Ghép nối</div>
+                  <div style="display: flex; flex-direction: column; gap: 10px">
+                    <div>
+                      <label class="field-label">Public URL (mặc định trả về cho TV APK &amp; Link mời)</label>
+                      <input class="pipo-input" value="https://kidtv.pipotools.io.vn" />
+                    </div>
+                    <div class="onboard-hint">
+                      Riêng thiết bị trong mạng LAN nhà bạn vẫn có thể giữ IP nội bộ <code>http://192.168.1.22:8091</code>.
+                    </div>
+                    <button class="btn btn-pink btn-sm" style="align-self: flex-start" onclick="showToast('Đã lưu Public URL toàn hệ thống!', 'success')">
+                      Lưu cấu hình
+                    </button>
+                  </div>
+                </div>
+
+                <div class="pipo-card">
+                  <div class="card-title">🤖 Pool AI dùng chung toàn hệ thống</div>
+                  <div style="display: flex; flex-direction: column; gap: 10px">
+                    <div>
+                      <label class="field-label">Key chính</label>
+                      <input class="pipo-input" readonly value="Gemini 2.5 Flash · ••••K91P (Hoạt động)" />
+                    </div>
+                    <div>
+                      <label class="field-label">Quota mặc định cho mã kích hoạt mới (lượt/tháng)</label>
+                      <input class="pipo-input" type="number" value="10" min="0" max="500" />
+                    </div>
+                    <div style="font-size: 0.74rem; color: var(--text-muted)">
+                      Tổng hạn mức server đặt: <strong>150 lượt/tháng</strong> · Đã dùng 42 lượt.
+                    </div>
+                  </div>
+                </div>
+
+                <div class="pipo-card">
+                  <div class="card-title">📦 Phát hành APK &amp; Phân bổ phiên bản</div>
+                  <div style="display: flex; flex-direction: column; gap: 8px; font-size: 0.8rem">
+                    <div style="display: flex; justify-content: space-between">
+                      <span>Phiên bản phát hành mới nhất:</span>
+                      <span class="badge badge-green">v1.4.1 (code 15)</span>
+                    </div>
+                    <div style="display: flex; justify-content: space-between">
+                      <span>Thiết bị đang chạy v1.4.1:</span><strong>9 / 11 thiết bị</strong>
+                    </div>
+                    <div style="display: flex; justify-content: space-between">
+                      <span>Thiết bị còn bản cũ (v1.4.0):</span><strong>2 thiết bị (Nhà chị Hương)</strong>
+                    </div>
+                    <button class="btn btn-soft-blue btn-sm" style="align-self: flex-start; margin-top: 6px" onclick="showToast('Đã gửi lệnh gợi ý cập nhật OTA tới 2 thiết bị cũ!', 'success')">
+                      🔔 Đẩy thông báo cập nhật OTA
+                    </button>
+                  </div>
+                </div>
+
+                <div class="pipo-card" style="border-color: rgba(228,30,102,0.28)">
+                  <div class="card-title">
+                    <span>🗄️ Sao lưu &amp; Khôi phục toàn Server</span>
+                    <span class="badge badge-rose">Chỉ Super Admin</span>
+                  </div>
+                  <p style="margin: 0 0 12px; font-size: 0.78rem; color: var(--text-muted); line-height: 1.5">
+                    Chứa toàn bộ SQLite của tất cả các gia đình, mã kích hoạt và ảnh media. Tài khoản Family Admin sẽ <strong>không</strong> thấy chức năng này.
+                  </p>
+                  <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                    <button class="btn btn-pink btn-sm" onclick="showToast('Đang đóng gói Full Backup ZIP (SQLite + Media)...', 'info')">
+                      ⬇️ Tải Full Backup ZIP
+                    </button>
+                    <button class="btn btn-soft btn-sm" onclick="showToast('Chức năng khôi phục toàn server yêu cầu xác nhận mật khẩu Super Admin.', 'warning')">
+                      ⬆️ Khôi phục từ ZIP
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 5: TV / TABLET DUAL PREVIEW ==================== -->
+      <section id="view-tv" class="view-panel">
+        <div class="stage-caption">
+          <h2>5. App Android TV / TV Box / Tablet — Ghép nối Public URL &amp; Chế độ an toàn</h2>
+          <p>
+            Cơ chế ghép nối mã 6 số hiện có được giữ nguyên! Chỉ đổi URL mặc định sang <strong>Public URL</strong> để bạn bè không cần gõ IP LAN,
+            đồng thời thêm màn hình thông báo mềm khi tài khoản gia đình hết hạn hoặc tạm khóa — <strong>tuyệt đối không khóa cứng TV</strong>.
+          </p>
+        </div>
+
+        <div class="tv-grid">
+          <!-- Frame A: SetupScreen -->
+          <div>
+            <div style="font-size: 0.84rem; font-weight: 800; color: var(--text-strong); margin: 0 0 10px 4px">
+              Frame A — Màn hình SetupScreen (Ghép nối thiết bị mới)
+            </div>
+            <div class="tv-bezel">
+              <div class="tv-screen">
+                <div class="tv-card">
+                  <div style="display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 4px">
+                    <span class="pink-dot" style="width: 11px; height: 11px"></span>
+                    <span class="brand-title" style="font-size: 1.05rem">PIPO <span>KidTV</span></span>
+                  </div>
+                  <div style="text-align: center; font-size: 0.68rem; color: var(--text-muted); margin-bottom: 10px">
+                    Ghép đôi Android TV / TV Box / Điện thoại / Tablet
+                  </div>
+                  <div style="display: flex; justify-content: center; gap: 6px; margin-bottom: 10px">
+                    <span class="badge badge-pink">🔑 Mã 6 số</span>
+                    <span class="badge badge-muted">🔐 Token dài</span>
+                  </div>
+                  <div style="font-size: 0.66rem; font-weight: 700; color: var(--text-muted)">
+                    Địa chỉ Server (tự động điền Public URL)
+                  </div>
+                  <div class="tv-field">https://kidtv.pipotools.io.vn</div>
+
+                  <div style="font-size: 0.66rem; font-weight: 700; color: var(--text-muted); margin-top: 8px">
+                    Mã ghép nối 6 số (xem trên Web Bố Mẹ)
+                  </div>
+                  <div class="tv-field focused" style="text-align: center; font-size: 1.05rem; letter-spacing: 0.25em; color: var(--pipo-pink)">
+                    482 913
+                  </div>
+
+                  <div style="margin-top: 12px; background: var(--pipo-pink); color: #FFFFFF; text-align: center; padding: 9px; border-radius: 12px; font-size: 0.78rem; font-weight: 800; box-shadow: var(--shadow-pink)">
+                    Kết nối thiết bị ngay
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Frame B: Graceful Expired / Suspended Screen -->
+          <div>
+            <div style="font-size: 0.84rem; font-weight: 800; color: var(--text-strong); margin: 0 0 10px 4px">
+              Frame B — Thông báo an toàn khi hết hạn / tạm khóa (Không khóa cứng TV)
+            </div>
+            <div class="tv-bezel">
+              <div class="tv-screen">
+                <div class="tv-card" style="text-align: center; border-color: rgba(249, 115, 22, 0.35)">
+                  <div style="font-size: 2rem; margin-bottom: 6px">⏳</div>
+                  <div style="font-size: 0.96rem; font-weight: 900; color: var(--text-strong); margin-bottom: 6px">
+                    Tài khoản Nhà anh Minh đã hết hạn sử dụng
+                  </div>
+                  <p style="margin: 0 0 14px; font-size: 0.72rem; color: var(--text-muted); line-height: 1.5">
+                    Chế độ khóa TV đang <strong>tạm ngừng tự động</strong> để không làm ảnh hưởng sinh hoạt của gia đình.
+                    Bố Mẹ vui lòng liên hệ quản trị viên để gia hạn tài khoản.
+                  </p>
+                  <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap">
+                    <button
+                      type="button"
+                      class="btn btn-soft-blue btn-xs"
+                      onclick="showToast('Đang kiểm tra lại trạng thái gia đình từ server...', 'info')"
+                    >
+                      🔄 Kiểm tra lại
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-green btn-xs"
+                      onclick="showToast('Đã mở TV chế độ bình thường bằng PIN Bố Mẹ!', 'success')"
+                    >
+                      🔓 Mở TV bình thường / Nhập PIN
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    <!-- ==================== VIEW 6: REWARDS & STARS ==================== -->
+      <section id="view-rewards" class="view-panel">
+        <div class="stage-caption">
+          <h2>6. Quà &amp; Sao — mọi thao tác đều ghi tên người thực hiện</h2>
+          <p>Tặng/trừ sao, tạo quà, trao hoặc từ chối đổi quà. Đổi người ở thanh bên dưới để thấy tên ghi nhận thay đổi theo.</p>
+        </div>
+        <div class="pwa-frame">
+          <div class="pwa-header">
+            <div style="display: flex; align-items: center; gap: 9px">
+              <span class="pink-dot"></span>
+              <div>
+                <div class="brand-title" style="font-size: 1rem">PIPO <span>KidTV</span></div>
+                <div style="font-size: 0.7rem; font-weight: 700; color: var(--text-muted)">🏠 Nhà anh Minh · Quà &amp; Sao</div>
+              </div>
+            </div>
+            <span class="badge badge-orange">⭐ Thưởng</span>
+          </div>
+          <div class="pwa-body">
+            <div class="actor-bar">
+              <span style="font-weight: 800; color: var(--text-strong)">👤 Thao tác với tư cách:</span>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                <button class="filter-chip" id="rw-actor-bo" onclick="setActor('👨 Bố Minh', 'Chủ nhà')">👨 Bố Minh</button>
+                <button class="filter-chip" id="rw-actor-me" onclick="setActor('👩 Mẹ Lan', 'Thành viên')">👩 Mẹ Lan</button>
+              </div>
+            </div>
+
+            <div class="pipo-card">
+              <div class="card-title"><span>⭐ Tặng / trừ sao</span></div>
+              <div class="chip-row" id="rw-child-chips"></div>
+              <div style="display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px">
+                <span class="star-balance" id="rw-balance">128</span>
+                <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-muted)">⭐ hiện có</span>
+              </div>
+              <div class="chip-row">
+                <button class="filter-chip" onclick="quickStars(5)">+5</button>
+                <button class="filter-chip" onclick="quickStars(10)">+10</button>
+                <button class="filter-chip" onclick="quickStars(20)">+20</button>
+                <button class="filter-chip" onclick="quickStars(-5)">−5</button>
+              </div>
+              <div class="grid-2">
+                <div class="grid-item">
+                  <label class="field-label">Số sao (+ tặng, − trừ)</label>
+                  <input class="pipo-input" id="rw-delta" type="number" value="10" />
+                </div>
+                <div class="grid-item">
+                  <label class="field-label">Lý do</label>
+                  <input class="pipo-input" id="rw-reason" placeholder="VD: Tự giác dọn bàn học" />
+                </div>
+              </div>
+              <button class="btn btn-pink btn-sm" style="margin-top: 12px" onclick="submitStars()">Xác nhận</button>
+              <div class="onboard-hint" id="rw-actor-hint"></div>
+            </div>
+
+            <div class="pipo-card">
+              <div class="card-title">
+                <span>🎁 Kho quà của nhà</span>
+                <button class="btn btn-pink btn-xs" onclick="openModal('modal-create-reward')">+ Tạo quà mới</button>
+              </div>
+              <div id="rw-gift-list" style="display: flex; flex-direction: column; gap: 8px"></div>
+            </div>
+
+            <div class="pipo-card">
+              <div class="card-title"><span>🕒 Yêu cầu đổi quà đang chờ</span></div>
+              <div id="rw-pending"></div>
+            </div>
+
+            <div class="pipo-card">
+              <div class="card-title"><span>📒 Lịch sử sao gần đây</span></div>
+              <div id="rw-tx-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== MODALS (NO OVERLAY CLICK DISMISS) ==================== -->
+
+    <!-- Modal: Add Member -->
+    <div class="modal-overlay" id="modal-add-member">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h3>👨‍👩‍👧 Thêm thành viên quản lý gia đình</h3>
+          <button class="modal-close" onclick="closeModal('modal-add-member')" aria-label="Đóng">✕</button>
+        </div>
+        <form onsubmit="submitAddMember(event)">
+          <div class="modal-body">
+            <div class="grid-2">
+              <div class="grid-item">
+                <label class="field-label">Xưng hô / Biểu tượng</label>
+                <select class="pipo-select" id="mem-emoji">
+                  <option value="👩">👩 Mẹ / Cô</option>
+                  <option value="👨">👨 Bố / Chú</option>
+                  <option value="👵">👵 Bà</option>
+                  <option value="👴">👴 Ông</option>
+                  <option value="🧑">🧑 Anh / Chị</option>
+                </select>
+              </div>
+              <div class="grid-item">
+                <label class="field-label">Tên hiển thị</label>
+                <input class="pipo-input" id="mem-name" placeholder="VD: Ông Nội" required />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="grid-item">
+                <label class="field-label">Tên đăng nhập</label>
+                <input class="pipo-input" id="mem-username" placeholder="VD: ong.noi" required />
+              </div>
+              <div class="grid-item">
+                <label class="field-label">Mật khẩu tạm</label>
+                <input class="pipo-input" id="mem-pw" value="pipo1234" required />
+              </div>
+            </div>
+            <div class="onboard-hint">
+              Thành viên có quyền duyệt giờ, tặng sao, tạo/trao quà và nhắn TV — không có quyền xóa tài khoản Chủ gia đình.
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-soft btn-sm" onclick="closeModal('modal-add-member')">Hủy</button>
+            <button type="submit" class="btn btn-pink btn-sm">Tạo tài khoản</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: 6-digit Pairing Code -->
+    <div class="modal-overlay" id="modal-pair-code">
+      <div class="modal-box" style="max-width: 440px">
+        <div class="modal-header">
+          <h3>🔑 Mã ghép nối thiết bị mới</h3>
+          <button class="modal-close" onclick="closeModal('modal-pair-code')" aria-label="Đóng">✕</button>
+        </div>
+        <div class="modal-body" style="align-items: center; text-align: center; padding-right: 22px">
+          <div style="font-size: 0.8rem; color: var(--text-muted)">
+            Nhập mã này trên màn hình <strong>Pipo KidTV APK</strong> (TV / TV Box / Điện thoại):
+          </div>
+          <div id="pair-code-display" style="font-size: 2.3rem; font-weight: 900; letter-spacing: 0.18em; color: var(--pipo-pink); background: var(--pipo-pink-soft); padding: 14px 24px; border-radius: 20px; width: 100%">
+            482 913
+          </div>
+          <div style="font-size: 0.74rem; font-weight: 700; color: var(--text-muted)">
+            Server: <code>https://kidtv.pipotools.io.vn</code> · Hết hạn sau 5 phút
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-soft btn-sm" onclick="openPairCodeModal()">Tạo mã khác</button>
+          <button type="button" class="btn btn-pink btn-sm" onclick="copyText(document.getElementById('pair-code-display').textContent.replace(/\s+/g,''), 'Đã sao chép mã ghép nối 6 số!')">Copy mã</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Add AI Key -->
+    <div class="modal-overlay" id="modal-add-ai-key">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h3>🔑 Thêm API Key AI riêng</h3>
+          <button class="modal-close" onclick="closeModal('modal-add-ai-key')" aria-label="Đóng">✕</button>
+        </div>
+        <form onsubmit="submitAddAiKey(event)">
+          <div class="modal-body">
+            <div class="grid-2">
+              <div class="grid-item">
+                <label class="field-label">Nhà cung cấp</label>
+                <select class="pipo-select" id="ai-provider">
+                  <option value="Gemini">Google Gemini</option>
+                  <option value="OpenAI">OpenAI (GPT)</option>
+                  <option value="Claude">Anthropic Claude</option>
+                </select>
+              </div>
+              <div class="grid-item">
+                <label class="field-label">Model</label>
+                <input class="pipo-input" id="ai-model" value="gemini-2.5-flash" required />
+              </div>
+            </div>
+            <div>
+              <label class="field-label">Tên gợi nhớ</label>
+              <input class="pipo-input" id="ai-name" placeholder="VD: Key Gemini của Bố" required />
+            </div>
+            <div>
+              <label class="field-label">API Key</label>
+              <input class="pipo-input" id="ai-key" placeholder="Dán API Key (sẽ được mã hóa trên server)..." required minlength="8" />
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-soft btn-sm" onclick="closeModal('modal-add-ai-key')">Hủy</button>
+            <button type="submit" class="btn btn-pink btn-sm">Lưu API Key</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Create Activation Code -->
+    <div class="modal-overlay" id="modal-create-code">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h3>🎟️ Tạo mã kích hoạt mới</h3>
+          <button class="modal-close" onclick="closeModal('modal-create-code')" aria-label="Đóng">✕</button>
+        </div>
+        <form onsubmit="submitCreateCode(event)">
+          <div class="modal-body">
+            <div class="grid-2">
+              <div class="grid-item">
+                <label class="field-label">Ghi chú (tặng ai)</label>
+                <input class="pipo-input" id="code-note" placeholder="VD: Nhà anh Hùng" required />
+              </div>
+              <div class="grid-item">
+                <label class="field-label">Số lượng mã tạo</label>
+                <input class="pipo-input" id="code-count" type="number" min="1" max="10" value="1" />
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="grid-item">
+                <label class="field-label">Thời hạn sử dụng</label>
+                <select class="pipo-select" id="code-duration" onchange="toggleCustomDate()">
+                  <option value="30d">30 ngày</option>
+                  <option value="90d">90 ngày</option>
+                  <option value="365d" selected>1 năm (365 ngày)</option>
+                  <option value="forever">Vĩnh viễn</option>
+                  <option value="custom">Chọn ngày hết hạn cụ thể</option>
+                </select>
+              </div>
+              <div class="grid-item" id="code-custom-date-wrap" style="display: none">
+                <label class="field-label">Ngày hết hạn</label>
+                <input class="pipo-input" id="code-custom-date" type="date" value="2027-12-30" />
+              </div>
+              <div class="grid-item" id="code-ai-wrap">
+                <label class="field-label">AI hệ thống / tháng</label>
+                <select class="pipo-select" id="code-ai-quota">
+                  <option value="0">0 lượt (chỉ tự nhập Key)</option>
+                  <option value="10" selected>10 lượt / tháng</option>
+                  <option value="30">30 lượt / tháng</option>
+                  <option value="50">50 lượt / tháng</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="grid-item">
+                <label class="field-label">Giới hạn số hồ sơ bé</label>
+                <select class="pipo-select" id="code-max-kids">
+                  <option value="1">Tối đa 1 bé</option>
+                  <option value="2">Tối đa 2 bé</option>
+                  <option value="3" selected>Tối đa 3 bé</option>
+                  <option value="5">Tối đa 5 bé</option>
+                  <option value="10">Tối đa 10 bé</option>
+                  <option value="99">Không giới hạn</option>
+                </select>
+              </div>
+              <div class="grid-item">
+                <label class="field-label">Giới hạn số thiết bị</label>
+                <select class="pipo-select" id="code-max-devs">
+                  <option value="1">Tối đa 1 thiết bị</option>
+                  <option value="2">Tối đa 2 thiết bị</option>
+                  <option value="3" selected>Tối đa 3 thiết bị</option>
+                  <option value="5">Tối đa 5 thiết bị</option>
+                  <option value="10">Tối đa 10 thiết bị</option>
+                  <option value="99">Không giới hạn</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-soft btn-sm" onclick="closeModal('modal-create-code')">Hủy</button>
+            <button type="submit" class="btn btn-pink btn-sm">Tạo &amp; Mở QR chia sẻ</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Share Invite -->
+    <div class="modal-overlay" id="modal-share-invite">
+      <div class="modal-box" style="max-width: 460px">
+        <div class="modal-header">
+          <h3>📤 Gửi lời mời kích hoạt</h3>
+          <button class="modal-close" onclick="closeModal('modal-share-invite')" aria-label="Đóng">✕</button>
+        </div>
+        <div class="modal-body" style="align-items: center; text-align: center; padding-right: 22px">
+          <div class="qr-box" id="share-invite-qr" style="width: 146px; height: 146px"></div>
+          <div style="width: 100%">
+            <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); margin-bottom: 4px">Mã kích hoạt</div>
+            <div class="code-mono" id="share-invite-code" style="font-size: 1.15rem; padding: 8px 16px; color: var(--pipo-pink)"></div>
+          </div>
+          <div style="width: 100%; text-align: left">
+            <label class="field-label">Link mời gửi qua Zalo</label>
+            <input class="pipo-input" id="share-invite-url" readonly />
+          </div>
+          <div id="share-invite-meta" style="font-size: 0.75rem; color: var(--text-muted)"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-soft btn-sm" onclick="copyText(document.getElementById('share-invite-code').textContent, 'Đã copy mã kích hoạt!')">Copy mã</button>
+          <button type="button" class="btn btn-pink btn-sm" onclick="copyText(document.getElementById('share-invite-url').value, 'Đã copy link mời gửi Zalo!')">Copy link mời</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Edit Family Quota / Expiry -->
+    <div class="modal-overlay" id="modal-edit-family">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h3 id="edit-fam-title">⚙️ Chỉnh hạn mức &amp; gia hạn</h3>
+          <button class="modal-close" onclick="closeModal('modal-edit-family')" aria-label="Đóng">✕</button>
+        </div>
+        <form onsubmit="submitEditFamily(event)">
+          <div class="modal-body">
+            <input type="hidden" id="edit-fam-id" />
+            <div class="grid-2">
+              <div class="grid-item">
+                <label class="field-label">Hồ sơ bé tối đa</label>
+                <input class="pipo-input" type="number" id="edit-fam-kids" min="1" max="99" required />
+              </div>
+              <div class="grid-item">
+                <label class="field-label">Thiết bị tối đa</label>
+                <input class="pipo-input" type="number" id="edit-fam-devs" min="1" max="99" required />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="grid-item">
+                <label class="field-label">Quota AI hệ thống / tháng</label>
+                <input class="pipo-input" type="number" id="edit-fam-ai" min="0" max="500" required />
+              </div>
+              <div class="grid-item">
+                <label class="field-label">Hạn sử dụng (bỏ trống = Vĩnh viễn)</label>
+                <input class="pipo-input" type="date" id="edit-fam-exp" />
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-soft btn-sm" onclick="closeModal('modal-edit-family')">Hủy</button>
+            <button type="submit" class="btn btn-pink btn-sm">Lưu thay đổi</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Reset Password -->
+    <div class="modal-overlay" id="modal-reset-pw">
+      <div class="modal-box" style="max-width: 440px">
+        <div class="modal-header">
+          <h3>🔑 Đặt lại mật khẩu tạm</h3>
+          <button class="modal-close" onclick="closeModal('modal-reset-pw')" aria-label="Đóng">✕</button>
+        </div>
+        <div class="modal-body" style="padding-right: 22px">
+          <div style="font-size: 0.82rem; color: var(--text-main)" id="reset-pw-desc"></div>
+          <div style="display: flex; gap: 8px">
+            <input class="pipo-input code-mono" id="reset-pw-val" readonly style="font-size: 1rem" />
+            <button type="button" class="btn btn-pink btn-sm" onclick="copyText(document.getElementById('reset-pw-val').value, 'Đã sao chép mật khẩu tạm!')">
+              Copy
+            </button>
+          </div>
+          <div class="onboard-hint">Các phiên đăng nhập cũ của tài khoản này sẽ tự động đăng xuất để đảm bảo an toàn.</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-soft btn-sm" onclick="closeModal('modal-reset-pw')">Đóng</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Create Family Directly -->
+    <div class="modal-overlay" id="modal-create-family">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h3>🏠 Tạo gia đình trực tiếp (Pre-provision)</h3>
+          <button class="modal-close" onclick="closeModal('modal-create-family')" aria-label="Đóng">✕</button>
+        </div>
+        <form onsubmit="submitCreateFamily(event)">
+          <div class="modal-body">
+            <div class="grid-2">
+              <div class="grid-item">
+                <label class="field-label">Tên gia đình</label>
+                <input class="pipo-input" id="cf-name" placeholder="VD: Nhà anh Nam" required />
+              </div>
+              <div class="grid-item">
+                <label class="field-label">Tên đăng nhập chủ nhà</label>
+                <input class="pipo-input" id="cf-owner" placeholder="VD: bo.nam" required />
+              </div>
+            </div>
+            <div class="grid-3">
+              <div class="grid-item">
+                <label class="field-label">Bé tối đa</label>
+                <input class="pipo-input" type="number" id="cf-kids" value="3" min="1" max="99" />
+              </div>
+              <div class="grid-item">
+                <label class="field-label">Thiết bị tối đa</label>
+                <input class="pipo-input" type="number" id="cf-devs" value="3" min="1" max="99" />
+              </div>
+              <div class="grid-item">
+                <label class="field-label">AI/tháng</label>
+                <input class="pipo-input" type="number" id="cf-ai" value="10" min="0" max="500" />
+              </div>
+            </div>
+            <div class="onboard-hint">
+              Dành cho bạn bè ít rành công nghệ: hệ thống sẽ tạo sẵn tài khoản + mật khẩu tạm để bạn gửi họ đăng nhập ngay.
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-soft btn-sm" onclick="closeModal('modal-create-family')">Hủy</button>
+            <button type="submit" class="btn btn-pink btn-sm">Tạo gia đình</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Create Reward -->
+    <div class="modal-overlay" id="modal-create-reward">
+      <div class="modal-box">
+        <div class="modal-header">
+          <h3>🎁 Tạo quà mới</h3>
+          <button class="modal-close" onclick="closeModal('modal-create-reward')" aria-label="Đóng">✕</button>
+        </div>
+        <form onsubmit="submitCreateReward(event)">
+          <div class="modal-body">
+            <div class="grid-2">
+              <div class="grid-item">
+                <label class="field-label">Biểu tượng</label>
+                <select class="pipo-select" id="nr-icon">
+                  <option value="🎁">🎁 Quà</option>
+                  <option value="🍦">🍦 Kem</option>
+                  <option value="📖">📖 Truyện</option>
+                  <option value="🎡">🎡 Vui chơi</option>
+                  <option value="🧱">🧱 Lego</option>
+                </select>
+              </div>
+              <div class="grid-item">
+                <label class="field-label">Giá (số sao)</label>
+                <input class="pipo-input" id="nr-cost" type="number" min="1" value="60" required />
+              </div>
+            </div>
+            <div>
+              <label class="field-label">Tên món quà</label>
+              <input class="pipo-input" id="nr-title" placeholder="VD: Đi nhà sách cuối tuần" required />
+            </div>
+            <div class="onboard-hint" id="nr-hint"></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-soft btn-sm" onclick="closeModal('modal-create-reward')">Hủy</button>
+            <button type="submit" class="btn btn-pink btn-sm">Tạo quà</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div class="toast-stack" id="toast-stack"></div>
+
+    <script>
+      // ==================== State ====================
+      let currentActor = { label: "👨 Bố Minh", role: "Chủ nhà" };
+      let auditFilter = "Tất cả";
+      let famStatusFilter = "all";
+      let verifiedCodeObj = null;
+
+      let members = [
+        { id: "m1", emoji: "👨", name: "Bố Minh", username: "bo.minh", role: "owner", active: true },
+        { id: "m2", emoji: "👩", name: "Mẹ Lan", username: "me.lan", role: "member", active: true },
+        { id: "m3", emoji: "👵", name: "Bà Ngoại", username: "ba.ngoai", role: "member", active: true },
+      ];
+
+      let auditLogs = [
+        { id: "a1", actor: "👩 Mẹ Lan", cat: "Quà & Sao", icon: "🎁", bg: "var(--pipo-green-soft)", text: "Xác nhận trao <strong>1 cây kem mát lạnh</strong> (40 ⭐) cho Bé Bắp", time: "Hôm nay · 14:20" },
+        { id: "a2", actor: "👨 Bố Minh", cat: "Xin giờ", icon: "⏱️", bg: "var(--pipo-blue-soft)", text: "Duyệt xin thêm <strong>+10 phút</strong> cho Bé Bông trên TV Phòng khách", time: "Hôm nay · 13:05" },
+        { id: "a3", actor: "👨 Bố Minh", cat: "Quà & Sao", icon: "⭐", bg: "var(--pipo-orange-soft)", text: "Tặng thưởng <strong>+15 ⭐</strong> cho Bé Bông (tự giác dọn bàn học)", time: "Hôm nay · 11:42" },
+        { id: "a4", actor: "👩 Mẹ Lan", cat: "Quà & Sao", icon: "🛍️", bg: "var(--pipo-pink-soft)", text: "Tạo món quà mới: <strong>Cuối tuần đi nhà sách</strong> (90 ⭐)", time: "Hôm qua · 20:15" },
+        { id: "a5", actor: "👵 Bà Ngoại", cat: "Tin nhắn TV", icon: "💬", bg: "var(--pipo-purple-soft)", text: "Gửi tin nhắn TV: <em>\"Xuống ăn cơm con ơi!\"</em>", time: "Hôm qua · 18:30" },
+        { id: "a6", actor: "👩 Mẹ Lan", cat: "Quà & Sao", icon: "↩️", bg: "var(--pipo-rose-soft)", text: "Từ chối đổi quà <strong>Bộ xếp hình lớn</strong> và hoàn 120 ⭐ cho Bé Bắp", time: "28/12 · 21:04" },
+      ];
+
+      let familyAiKeys = [
+        { id: "k1", name: "Key Gemini nhà mình", provider: "Gemini", model: "gemini-2.5-flash", tail: "9A2F", enabled: true },
+      ];
+
+      let families = [
+        { id: "f1", name: "Nhà tôi (Chủ hệ thống)", owner: "admin", membersCount: 2, kids: 2, maxKids: 99, devsOnline: 2, devsTotal: 3, maxDevs: 99, aiUsed: 18, aiLimit: 999, byok: true, expiresAt: "", status: "active" },
+        { id: "f2", name: "Nhà anh Minh", owner: "bo.minh", membersCount: 3, kids: 2, maxKids: 3, devsOnline: 2, devsTotal: 2, maxDevs: 3, aiUsed: 6, aiLimit: 10, byok: true, expiresAt: "2027-12-30", status: "active" },
+        { id: "f3", name: "Nhà chị Hương", owner: "me.huong", membersCount: 2, kids: 1, maxKids: 2, devsOnline: 1, devsTotal: 2, maxDevs: 2, aiUsed: 9, aiLimit: 10, byok: false, expiresAt: "2027-01-08", status: "expiring" },
+        { id: "f4", name: "Nhà Tuấn Anh", owner: "tuan.anh", membersCount: 1, kids: 2, maxKids: 2, devsOnline: 0, devsTotal: 1, maxDevs: 2, aiUsed: 9, aiLimit: 10, byok: false, expiresAt: "2026-12-20", status: "suspended" },
+      ];
+
+      let activationCodes = [
+        { code: "PIPO-8K4M-92QX", note: "Gói mẫu thử nghiệm", maxKids: 3, maxDevs: 3, aiQuota: 10, durationLabel: "1 năm", status: "unused", usedBy: "" },
+        { code: "PIPO-HUNG-47AB", note: "Tặng nhà anh Hùng", maxKids: 2, maxDevs: 2, aiQuota: 10, durationLabel: "90 ngày", status: "unused", usedBy: "" },
+        { code: "PIPO-MINH-1029", note: "Nhà anh Minh - đồng nghiệp", maxKids: 3, maxDevs: 3, aiQuota: 10, durationLabel: "1 năm", status: "used", usedBy: "Nhà anh Minh (bo.minh)" },
+        { code: "PIPO-TEST-9999", note: "Mã thử nội bộ", maxKids: 2, maxDevs: 2, aiQuota: 0, durationLabel: "30 ngày", status: "expired", usedBy: "" },
+      ];
+
+      // ==================== Helpers ====================
+      function showToast(msg, type = "info") {
+        const stack = document.getElementById("toast-stack");
+        const el = document.createElement("div");
+        el.className = "toast " + type;
+        el.textContent = msg;
+        stack.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = "0";
+          el.style.transform = "translateY(8px)";
+          el.style.transition = "all 0.2s ease";
+          setTimeout(() => el.remove(), 220);
+        }, 3000);
+      }
+
+      function copyText(text, okMsg) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+        showToast(okMsg || "Đã sao chép!", "success");
+      }
+
+      function openModal(id) {
+        document.getElementById(id).classList.add("open");
+      }
+
+      function closeModal(id) {
+        document.getElementById(id).classList.remove("open");
+      }
+
+      function togglePw(inputId, btn) {
+        const inp = document.getElementById(inputId);
+        const isPw = inp.type === "password";
+        inp.type = isPw ? "text" : "password";
+        btn.textContent = isPw ? "🙈" : "👁️";
+      }
+
+      function toggleAccordion(id, btn) {
+        const panel = document.getElementById(id);
+        const open = panel.classList.toggle("open");
+        const arrow = btn.querySelector("span:last-child");
+        if (arrow) arrow.textContent = open ? "▴" : "▾";
+      }
+
+      function formatDateVN(iso) {
+        if (!iso) return "Vĩnh viễn";
+        const [y, m, d] = iso.split("-");
+        if (!y || !m || !d) return iso;
+        return `${d}/${m}/${y}`;
+      }
+
+      function randomCode() {
+        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        const pick = (n) => Array.from({ length: n }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+        return `PIPO-${pick(4)}-${pick(4)}`;
+      }
+
+      // Deterministic inline SVG QR code (visual mockup, zero external requests)
+      function renderQrSvg(containerId, seedStr) {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        const size = 21;
+        let hash = 0;
+        for (let i = 0; i < seedStr.length; i++) {
+          hash = ((hash << 5) - hash + seedStr.charCodeAt(i)) | 0;
+        }
+        const cells = [];
+        const inFinder = (r, c) =>
+          (r < 7 && c < 7) || (r < 7 && c >= size - 7) || (r >= size - 7 && c < 7);
+        const finderFill = (r, c, r0, c0) => {
+          const dr = r - r0;
+          const dc = c - c0;
+          if (dr === 0 || dr === 6 || dc === 0 || dc === 6) return true;
+          if (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4) return true;
+          return false;
+        };
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c < size; c++) {
+            let on = false;
+            if (r < 7 && c < 7) on = finderFill(r, c, 0, 0);
+            else if (r < 7 && c >= size - 7) on = finderFill(r, c, 0, size - 7);
+            else if (r >= size - 7 && c < 7) on = finderFill(r, c, size - 7, 0);
+            else if (inFinder(r, c)) on = false;
+            else {
+              const v = Math.abs(Math.sin(hash * 0.001 + r * 12.9898 + c * 78.233) * 43758.5453);
+              on = (v - Math.floor(v)) > 0.48;
+            }
+            if (on) cells.push(`<rect x="${c}" y="${r}" width="1" height="1" rx="0.18" fill="#0F172A"/>`);
+          }
+        }
+        el.innerHTML = `<svg viewBox="0 0 ${size} ${size}" width="100%" height="100%" role="img" aria-label="QR Code">${cells.join("")}</svg>`;
+      }
+
+      // ==================== View Switching ====================
+      function switchView(view) {
+        document.querySelectorAll(".view-panel").forEach((p) => p.classList.remove("active"));
+        document.querySelectorAll(".studio-tab").forEach((t) => {
+          t.classList.toggle("active", t.dataset.view === view);
+        });
+        const target = document.getElementById("view-" + view);
+        if (target) target.classList.add("active");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+
+      // ==================== View 1: Auth & Activation ====================
+      function switchAuthSub(sub) {
+        const isLogin = sub === "login";
+        document.getElementById("auth-sub-login-btn").classList.toggle("active", isLogin);
+        document.getElementById("auth-sub-activate-btn").classList.toggle("active", !isLogin);
+        document.getElementById("auth-login-card").style.display = isLogin ? "block" : "none";
+        document.getElementById("auth-activate-card").style.display = isLogin ? "none" : "block";
+      }
+
+      function fillDemoLogin(username) {
+        document.getElementById("login-user").value = username;
+        document.getElementById("login-pw").value = "demo1234";
+        showToast(`Đã điền sẵn tài khoản @${username}`, "info");
+      }
+
+      function handleDemoLogin(e) {
+        e.preventDefault();
+        const u = document.getElementById("login-user").value.trim().toLowerCase();
+        if (u === "admin") {
+          showToast("Đăng nhập thành công với quyền 👑 Super Admin!", "success");
+          switchView("admin");
+        } else if (u === "me.lan") {
+          setActor("👩 Mẹ Lan", "Thành viên");
+          showToast("Đăng nhập thành công: 👩 Mẹ Lan (Nhà anh Minh)", "success");
+          switchView("family");
+        } else {
+          setActor("👨 Bố Minh", "Chủ nhà");
+          showToast("Đăng nhập thành công: 👨 Bố Minh (Nhà anh Minh)", "success");
+          switchView("family");
+        }
+      }
+
+      function setSampleCode(code) {
+        document.getElementById("act-code-input").value = code;
+        checkActivationCode();
+      }
+
+      function checkActivationCode() {
+        const raw = document.getElementById("act-code-input").value.trim().toUpperCase();
+        const box = document.getElementById("act-code-result");
+        const nextBtn = document.getElementById("wiz-next-btn");
+        const found = activationCodes.find((c) => c.code === raw);
+        if (!found) {
+          verifiedCodeObj = null;
+          nextBtn.disabled = true;
+          box.innerHTML = `<div class="error-plan-box">✕ Không tìm thấy mã <strong>${raw}</strong>. Vui lòng kiểm tra lại.</div>`;
+          return;
+        }
+        if (found.status !== "unused") {
+          verifiedCodeObj = null;
+          nextBtn.disabled = true;
+          const reason = found.status === "used" ? `đã được sử dụng bởi ${found.usedBy}` : "đã hết hạn hoặc bị thu hồi";
+          box.innerHTML = `<div class="error-plan-box">⏳ Mã <strong>${raw}</strong> ${reason}. Hãy liên hệ chủ hệ thống để nhận mã mới.</div>`;
+          return;
+        }
+        verifiedCodeObj = found;
+        nextBtn.disabled = false;
+        box.innerHTML = `
+          <div class="verified-plan-box">
+            <div style="font-size:0.8rem;font-weight:900;color:#166534;margin-bottom:6px">✅ Mã hợp lệ — Gói Bạn Bè</div>
+            <div style="font-size:0.77rem;color:var(--text-main);line-height:1.55">
+              • Thời hạn: <strong>${found.durationLabel}</strong> (dự kiến đến 30/12/2027)<br/>
+              • Hồ sơ bé: <strong>Tối đa ${found.maxKids === 99 ? "không giới hạn" : found.maxKids + " bé"}</strong><br/>
+              • Thiết bị: <strong>Tối đa ${found.maxDevs === 99 ? "không giới hạn" : found.maxDevs + " thiết bị"}</strong><br/>
+              • AI hệ thống: <strong>${found.aiQuota} lượt chung/tháng</strong> (có thể thêm Key riêng)
+            </div>
+          </div>
+        `;
+      }
+
+      function goWizardStep(step) {
+        document.getElementById("wiz-step-1").style.display = step === 1 ? "block" : "none";
+        document.getElementById("wiz-step-2").style.display = step === 2 ? "block" : "none";
+        const p1 = document.getElementById("wiz-step-1-pill");
+        const p2 = document.getElementById("wiz-step-2-pill");
+        p1.className = "wizard-step " + (step === 1 ? "active" : "done");
+        p2.className = "wizard-step " + (step === 2 ? "active" : "");
+      }
+
+      function completeActivation(e) {
+        e.preventDefault();
+        const famName = document.getElementById("act-fam-name").value.trim();
+        const owner = document.getElementById("act-owner-name").value.trim();
+        showToast(`🎉 Kích hoạt thành công "${famName}" cho ${owner}!`, "success");
+        switchView("family");
+      }
+
+      // ==================== View 2: Family, Members & Audit ====================
+      function setActor(label, role) {
+        currentActor = { label, role };
+        document.getElementById("pwa-header-sub").textContent = `🏠 Nhà anh Minh · ${label} (${role})`;
+        document.getElementById("actor-bo").classList.toggle("active", label.includes("Bố Minh"));
+        document.getElementById("actor-me").classList.toggle("active", label.includes("Mẹ Lan"));
+        renderMembers();
+        if (typeof renderRewardsView === "function") renderRewardsView();
+        if (role !== "Chủ nhà") {
+          showToast("Thành viên không có quyền: thêm/xóa thành viên, key AI, bot, PIN TV.", "info");
+        }
+      }
+
+      function toggleOnboarding() {
+        const body = document.getElementById("onboarding-body");
+        const btn = document.getElementById("onb-toggle-btn");
+        const hidden = body.style.display === "none";
+        body.style.display = hidden ? "flex" : "none";
+        btn.textContent = hidden ? "Thu gọn" : "Mở xem";
+      }
+
+      function openPairCodeModal() {
+        const code = String(Math.floor(100000 + Math.random() * 900000));
+        document.getElementById("pair-code-display").textContent = code.slice(0, 3) + " " + code.slice(3);
+        openModal("modal-pair-code");
+      }
+
+      function renderMembers() {
+        const list = document.getElementById("member-list");
+        list.innerHTML = members
+          .map((m) => {
+            const roleBadge =
+              m.role === "owner"
+                ? `<span class="badge badge-pink">Chủ gia đình</span>`
+                : m.active
+                  ? `<span class="badge badge-blue">Thành viên</span>`
+                  : `<span class="badge badge-muted">Tạm khóa</span>`;
+            const actions =
+              m.role === "owner"
+                ? `<button class="btn btn-soft btn-xs" onclick="openResetPw('${m.username}', '${m.name}')">Đổi MK</button>`
+                : `
+                  <button class="btn btn-soft btn-xs" onclick="openResetPw('${m.username}', '${m.name}')">Đổi MK</button>
+                  <button class="btn btn-soft-orange btn-xs" onclick="toggleMemberActive('${m.id}')">${m.active ? "Khóa" : "Mở"}</button>
+                  <button class="btn btn-soft-danger btn-xs" onclick="deleteMember('${m.id}')">Xóa</button>
+                `;
+            return `
+              <div class="member-row" style="opacity:${m.active ? 1 : 0.65}">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                  <span class="member-avatar">${m.emoji}</span>
+                  <div style="min-width:0">
+                    <div style="font-size:0.84rem;font-weight:800;color:var(--text-strong);display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                      <span>${m.name}</span> ${roleBadge}
+                    </div>
+                    <div style="font-size:0.72rem;color:var(--text-muted)">@${m.username}</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap">${actions}</div>
+              </div>
+            `;
+          })
+          .join("");
+      }
+
+      function submitAddMember(e) {
+        e.preventDefault();
+        const emoji = document.getElementById("mem-emoji").value;
+        const name = document.getElementById("mem-name").value.trim();
+        const username = document.getElementById("mem-username").value.trim().toLowerCase().replace(/\s+/g, ".");
+        if (members.some((m) => m.username === username)) {
+          showToast("Tên đăng nhập này đã tồn tại trong gia đình!", "error");
+          return;
+        }
+        members.push({ id: "m_" + Date.now(), emoji, name, username, role: "member", active: true });
+        auditLogs.unshift({
+          id: "a_" + Date.now(),
+          actor: currentActor.label,
+          cat: "Quà & Sao",
+          icon: "👤",
+          bg: "var(--pipo-blue-soft)",
+          text: `Thêm tài khoản thành viên mới: <strong>${emoji} ${name}</strong> (@${username})`,
+          time: "Vừa xong",
+        });
+        renderMembers();
+        renderAudit();
+        closeModal("modal-add-member");
+        document.getElementById("mem-name").value = "";
+        document.getElementById("mem-username").value = "";
+        showToast(`Đã tạo tài khoản ${emoji} ${name} (@${username})!`, "success");
+      }
+
+      function toggleMemberActive(id) {
+        const m = members.find((x) => x.id === id);
+        if (!m) return;
+        m.active = !m.active;
+        renderMembers();
+        showToast(m.active ? `Đã mở lại tài khoản ${m.name}` : `Đã tạm khóa tài khoản ${m.name}`, "info");
+      }
+
+      function deleteMember(id) {
+        const m = members.find((x) => x.id === id);
+        if (!m) return;
+        members = members.filter((x) => x.id !== id);
+        renderMembers();
+        showToast(`Đã xóa tài khoản ${m.name}`, "warning");
+      }
+
+      function demoApproveOvertime(approved) {
+        const badge = document.getElementById("demo-ot-badge");
+        const act = document.getElementById("demo-ot-actions");
+        badge.className = "badge " + (approved ? "badge-green" : "badge-rose");
+        badge.textContent = approved ? "Đã duyệt" : "Đã từ chối";
+        act.innerHTML = `<div style="font-size:0.74rem;font-weight:700;color:${approved ? "#166534" : "var(--pipo-rose)"}">
+          ${approved ? "Đã duyệt +15 phút" : "Đã từ chối"} bởi <strong>${currentActor.label}</strong> · Vừa xong
+        </div>`;
+        auditLogs.unshift({
+          id: "a_" + Date.now(),
+          actor: currentActor.label,
+          cat: "Xin giờ",
+          icon: approved ? "✅" : "✕",
+          bg: approved ? "var(--pipo-green-soft)" : "var(--pipo-rose-soft)",
+          text: approved
+            ? "Duyệt xin thêm <strong>+15 phút</strong> cho Bé Bông (TV Phòng khách)"
+            : "Từ chối yêu cầu xin thêm giờ của Bé Bông",
+          time: "Vừa xong",
+        });
+        renderAudit();
+        showToast(`${currentActor.label} đã ${approved ? "duyệt +15p" : "từ chối"} — đã ghi vào nhật ký!`, approved ? "success" : "warning");
+      }
+
+      function renderAudit() {
+        const filters = ["Tất cả", "👨 Bố Minh", "👩 Mẹ Lan", "Xin giờ", "Quà & Sao", "Tin nhắn TV"];
+        document.getElementById("audit-filters").innerHTML = filters
+          .map((f) => `<button class="filter-chip ${auditFilter === f ? "active" : ""}" onclick="setAuditFilter('${f}')">${f}</button>`)
+          .join("");
+        const filtered = auditLogs.filter((a) => {
+          if (auditFilter === "Tất cả") return true;
+          return a.actor === auditFilter || a.cat === auditFilter;
+        });
+        document.getElementById("audit-count-badge").textContent = `${filtered.length} hoạt động`;
+        document.getElementById("audit-list").innerHTML = filtered.length
+          ? filtered
+              .map(
+                (a) => `
+                  <div class="audit-item">
+                    <span class="audit-icon" style="background:${a.bg}">${a.icon}</span>
+                    <div style="flex:1;min-width:0">
+                      <div style="font-size:0.79rem;color:var(--text-main);line-height:1.4">
+                        <strong style="color:var(--text-strong)">${a.actor}</strong> · ${a.text}
+                      </div>
+                      <div style="font-size:0.7rem;color:var(--text-muted);margin-top:3px">
+                        ${a.time} · <span class="badge badge-muted" style="padding:2px 6px;font-size:0.65rem">${a.cat}</span>
+                      </div>
+                    </div>
+                  </div>
+                `,
+              )
+              .join("")
+          : `<div style="font-size:0.8rem;color:var(--text-muted);text-align:center;padding:12px">Chưa có hoạt động phù hợp bộ lọc.</div>`;
+      }
+
+      function setAuditFilter(f) {
+        auditFilter = f;
+        renderAudit();
+      }
+
+      // ==================== View 3: Hybrid AI & Bots ====================
+      function renderAiKeys() {
+        const wrap = document.getElementById("family-ai-keys");
+        wrap.innerHTML = familyAiKeys
+          .map(
+            (k, i) => `
+              <div class="ai-key-row">
+                <div style="min-width:0">
+                  <div style="font-size:0.8rem;font-weight:800;color:var(--text-strong);display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <span>${k.name}</span>
+                    <span class="badge badge-green">Ưu tiên #${i + 1}</span>
+                  </div>
+                  <div style="font-size:0.72rem;color:var(--text-muted)">${k.provider} · ${k.model} · ••••${k.tail}</div>
+                </div>
+                <button class="btn btn-soft-danger btn-xs" onclick="removeAiKey('${k.id}')">Xóa</button>
+              </div>
+            `,
+          )
+          .join("");
+      }
+
+      function submitAddAiKey(e) {
+        e.preventDefault();
+        const provider = document.getElementById("ai-provider").value;
+        const model = document.getElementById("ai-model").value.trim();
+        const name = document.getElementById("ai-name").value.trim();
+        const key = document.getElementById("ai-key").value.trim();
+        familyAiKeys.push({
+          id: "k_" + Date.now(),
+          name,
+          provider,
+          model,
+          tail: key.slice(-4).toUpperCase(),
+          enabled: true,
+        });
+        renderAiKeys();
+        closeModal("modal-add-ai-key");
+        document.getElementById("ai-name").value = "";
+        document.getElementById("ai-key").value = "";
+        showToast(`Đã thêm Key riêng "${name}" (mã hóa lưu trên server)!`, "success");
+      }
+
+      function removeAiKey(id) {
+        familyAiKeys = familyAiKeys.filter((k) => k.id !== id);
+        renderAiKeys();
+        showToast("Đã gỡ API Key riêng.", "warning");
+      }
+
+      function switchBankTier(tier) {
+        document.getElementById("bank-tab-shared").classList.toggle("active", tier === "shared");
+        document.getElementById("bank-tab-family").classList.toggle("active", tier === "family");
+        const box = document.getElementById("bank-tier-preview");
+        if (tier === "shared") {
+          box.innerHTML = `
+            <div class="quota-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                <strong>📚 14 môn chuẩn + Bộ sinh đề Toán tự động</strong>
+                <span class="badge badge-blue">Chỉ đọc · Dùng chung</span>
+              </div>
+              Bao gồm toàn bộ câu hỏi từ Lớp 1–12 do Pipo biên soạn. Mọi gia đình đều dùng miễn phí mà không ảnh hưởng lẫn nhau.
+            </div>
+          `;
+        } else {
+          box.innerHTML = `
+            <div class="quota-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                <strong>🏠 Đề cương ôn thi HK1 Lớp 4 (Nhà anh Minh)</strong>
+                <span class="badge badge-pink">Riêng tư · Sửa/Xóa</span>
+              </div>
+              42 câu hỏi và ảnh minh họa được Import từ PDF/Word của cô giáo bé Bông — <strong>chỉ gia đình bạn xem được</strong>.
+            </div>
+          `;
+        }
+      }
+
+      // ==================== View 4: Super Admin Console ====================
+      function switchAdminTab(tab) {
+        ["families", "codes", "platform"].forEach((t) => {
+          document.getElementById("adm-tab-" + t).classList.toggle("active", t === tab);
+          document.getElementById("adm-panel-" + t).style.display = t === tab ? "block" : "none";
+        });
+      }
+
+      function renderAdminKPIs() {
+        const activeCount = families.filter((f) => f.status !== "suspended").length;
+        document.getElementById("kpi-families").textContent = `${activeCount} / ${families.length}`;
+        const unusedCodes = activationCodes.filter((c) => c.status === "unused").length;
+        document.getElementById("kpi-codes").textContent = `${unusedCodes} mã`;
+      }
+
+      function renderAdminFamilies() {
+        const filterDefs = [
+          { key: "all", label: "Tất cả" },
+          { key: "active", label: "Hoạt động" },
+          { key: "expiring", label: "Sắp hết hạn" },
+          { key: "suspended", label: "Tạm khóa" },
+        ];
+        document.getElementById("fam-status-filters").innerHTML = filterDefs
+          .map(
+            (d) =>
+              `<button class="filter-chip ${famStatusFilter === d.key ? "active" : ""}" onclick="setFamStatusFilter('${d.key}')">${d.label}</button>`,
+          )
+          .join("");
+        const q = (document.getElementById("fam-search").value || "").trim().toLowerCase();
+        const rows = families.filter((f) => {
+          if (famStatusFilter !== "all" && f.status !== famStatusFilter) return false;
+          if (q && !f.name.toLowerCase().includes(q) && !f.owner.toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        document.getElementById("admin-families-tbody").innerHTML = rows
+          .map((f) => {
+            const statusBadge =
+              f.status === "active"
+                ? `<span class="badge badge-green">Hoạt động</span>`
+                : f.status === "expiring"
+                  ? `<span class="badge badge-orange">Sắp hết hạn</span>`
+                  : `<span class="badge badge-rose">Tạm khóa</span>`;
+            const isOwnerFam = f.id === "f1";
+            return `
+              <tr>
+                <td>
+                  <div style="font-weight:800;color:var(--text-strong)">${f.name}</div>
+                  <div style="font-size:0.72rem;color:var(--text-muted)">Chủ nhà: @${f.owner} · ${f.membersCount} thành viên</div>
+                </td>
+                <td><strong>${f.kids}</strong> / ${f.maxKids === 99 ? "∞" : f.maxKids}</td>
+                <td>
+                  <span style="color:${f.devsOnline > 0 ? "var(--pipo-green)" : "var(--text-muted)"};font-weight:800">● ${f.devsOnline}</span>
+                  / ${f.devsTotal} <span style="color:var(--text-muted)">(max ${f.maxDevs === 99 ? "∞" : f.maxDevs})</span>
+                </td>
+                <td>
+                  ${f.aiUsed} / ${f.aiLimit === 999 ? "∞" : f.aiLimit}
+                  ${f.byok ? `<span class="badge badge-purple" style="margin-left:4px">BYOK</span>` : ""}
+                </td>
+                <td>${formatDateVN(f.expiresAt)}</td>
+                <td>${statusBadge}</td>
+                <td style="text-align:right;white-space:nowrap">
+                  <button class="btn btn-soft btn-xs" onclick="openEditFamily('${f.id}')">⚙️ Hạn mức</button>
+                  <button class="btn btn-soft btn-xs" onclick="openResetPw('${f.owner}', '${f.name}')">🔑 Reset MK</button>
+                  ${
+                    isOwnerFam
+                      ? ""
+                      : `<button class="btn ${f.status === "suspended" ? "btn-green" : "btn-soft-danger"} btn-xs" onclick="toggleSuspendFamily('${f.id}')">
+                          ${f.status === "suspended" ? "▶️ Mở lại" : "⏸️ Khóa"}
+                        </button>`
+                  }
+                </td>
+              </tr>
+            `;
+          })
+          .join("");
+        renderAdminKPIs();
+      }
+
+      function setFamStatusFilter(s) {
+        famStatusFilter = s;
+        renderAdminFamilies();
+      }
+
+      function openEditFamily(id) {
+        const f = families.find((x) => x.id === id);
+        if (!f) return;
+        document.getElementById("edit-fam-id").value = f.id;
+        document.getElementById("edit-fam-title").textContent = `⚙️ Chỉnh hạn mức: ${f.name}`;
+        document.getElementById("edit-fam-kids").value = f.maxKids;
+        document.getElementById("edit-fam-devs").value = f.maxDevs;
+        document.getElementById("edit-fam-ai").value = f.aiLimit;
+        document.getElementById("edit-fam-exp").value = f.expiresAt;
+        openModal("modal-edit-family");
+      }
+
+      function submitEditFamily(e) {
+        e.preventDefault();
+        const id = document.getElementById("edit-fam-id").value;
+        const f = families.find((x) => x.id === id);
+        if (!f) return;
+        f.maxKids = Number(document.getElementById("edit-fam-kids").value);
+        f.maxDevs = Number(document.getElementById("edit-fam-devs").value);
+        f.aiLimit = Number(document.getElementById("edit-fam-ai").value);
+        f.expiresAt = document.getElementById("edit-fam-exp").value;
+        if (f.status === "expiring" && (!f.expiresAt || f.expiresAt > "2027-02-01")) {
+          f.status = "active";
+        }
+        renderAdminFamilies();
+        closeModal("modal-edit-family");
+        showToast(`Đã cập nhật hạn mức & thời hạn cho ${f.name}!`, "success");
+      }
+
+      function toggleSuspendFamily(id) {
+        const f = families.find((x) => x.id === id);
+        if (!f) return;
+        f.status = f.status === "suspended" ? "active" : "suspended";
+        renderAdminFamilies();
+        showToast(
+          f.status === "suspended"
+            ? `Đã tạm khóa ${f.name} (TV sẽ chuyển sang chế độ thông báo mềm, không khóa cứng)`
+            : `Đã mở lại hoạt động cho ${f.name}!`,
+          f.status === "suspended" ? "warning" : "success",
+        );
+      }
+
+      function openResetPw(username, displayName) {
+        const tmp = "Pipo@" + Math.floor(1000 + Math.random() * 9000);
+        document.getElementById("reset-pw-desc").innerHTML =
+          `Đã tạo mật khẩu tạm mới cho <strong>${displayName}</strong> (<code>@${username}</code>):`;
+        document.getElementById("reset-pw-val").value = tmp;
+        openModal("modal-reset-pw");
+      }
+
+      function submitCreateFamily(e) {
+        e.preventDefault();
+        const name = document.getElementById("cf-name").value.trim();
+        const owner = document.getElementById("cf-owner").value.trim().toLowerCase();
+        const maxKids = Number(document.getElementById("cf-kids").value);
+        const maxDevs = Number(document.getElementById("cf-devs").value);
+        const aiLimit = Number(document.getElementById("cf-ai").value);
+        families.push({
+          id: "f_" + Date.now(),
+          name,
+          owner,
+          membersCount: 1,
+          kids: 0,
+          maxKids,
+          devsOnline: 0,
+          devsTotal: 0,
+          maxDevs,
+          aiUsed: 0,
+          aiLimit,
+          byok: false,
+          expiresAt: "2027-12-30",
+          status: "active",
+        });
+        renderAdminFamilies();
+        closeModal("modal-create-family");
+        document.getElementById("cf-name").value = "";
+        document.getElementById("cf-owner").value = "";
+        openResetPw(owner, name);
+      }
+
+      function toggleCustomDate() {
+        const dur = document.getElementById("code-duration").value;
+        document.getElementById("code-custom-date-wrap").style.display = dur === "custom" ? "block" : "none";
+      }
+
+      function renderAdminCodes() {
+        document.getElementById("admin-codes-tbody").innerHTML = activationCodes
+          .map((c) => {
+            const st =
+              c.status === "unused"
+                ? `<span class="badge badge-green">Chưa dùng</span>`
+                : c.status === "used"
+                  ? `<span class="badge badge-blue">Đã dùng · ${c.usedBy}</span>`
+                  : c.status === "revoked"
+                    ? `<span class="badge badge-rose">Đã thu hồi</span>`
+                    : `<span class="badge badge-muted">Hết hạn</span>`;
+            const url = `https://kidtv.pipotools.io.vn/?invite=${c.code}`;
+            return `
+              <tr>
+                <td><span class="code-mono">${c.code}</span></td>
+                <td>${c.note}</td>
+                <td>
+                  ${c.maxKids === 99 ? "∞" : c.maxKids} bé · ${c.maxDevs === 99 ? "∞" : c.maxDevs} TB · ${c.aiQuota} AI/th
+                </td>
+                <td><strong>${c.durationLabel}</strong></td>
+                <td>${st}</td>
+                <td style="text-align:right;white-space:nowrap">
+                  ${
+                    c.status === "unused"
+                      ? `
+                        <button class="btn btn-soft btn-xs" onclick="copyText('${url}', 'Đã copy link mời!')">Copy link</button>
+                        <button class="btn btn-soft-blue btn-xs" onclick="openShareInvite('${c.code}')">QR</button>
+                        <button class="btn btn-soft-danger btn-xs" onclick="revokeCode('${c.code}')">Thu hồi</button>
+                      `
+                      : `<span style="font-size:0.72rem;color:var(--text-muted)">—</span>`
+                  }
+                </td>
+              </tr>
+            `;
+          })
+          .join("");
+        renderAdminKPIs();
+      }
+
+      function submitCreateCode(e) {
+        e.preventDefault();
+        const note = document.getElementById("code-note").value.trim();
+        const count = Math.max(1, Math.min(10, Number(document.getElementById("code-count").value) || 1));
+        const durKey = document.getElementById("code-duration").value;
+        const durationLabel =
+          durKey === "30d"
+            ? "30 ngày"
+            : durKey === "90d"
+              ? "90 ngày"
+              : durKey === "365d"
+                ? "1 năm"
+                : durKey === "forever"
+                  ? "Vĩnh viễn"
+                  : `Đến ${formatDateVN(document.getElementById("code-custom-date").value)}`;
+        const maxKids = Number(document.getElementById("code-max-kids").value);
+        const maxDevs = Number(document.getElementById("code-max-devs").value);
+        const aiQuota = Number(document.getElementById("code-ai-quota").value);
+
+        let firstCode = "";
+        for (let i = 0; i < count; i++) {
+          const code = randomCode();
+          if (i === 0) firstCode = code;
+          activationCodes.unshift({
+            code,
+            note: count > 1 ? `${note} (#${i + 1})` : note,
+            maxKids,
+            maxDevs,
+            aiQuota,
+            durationLabel,
+            status: "unused",
+            usedBy: "",
+          });
+        }
+        renderAdminCodes();
+        switchAdminTab("codes");
+        closeModal("modal-create-code");
+        document.getElementById("code-note").value = "";
+        showToast(`Đã tạo ${count} mã kích hoạt mới!`, "success");
+        openShareInvite(firstCode);
+      }
+
+      function openShareInvite(code) {
+        const c = activationCodes.find((x) => x.code === code);
+        const url = `https://kidtv.pipotools.io.vn/?invite=${code}`;
+        document.getElementById("share-invite-code").textContent = code;
+        document.getElementById("share-invite-url").value = url;
+        document.getElementById("share-invite-meta").textContent = c
+          ? `${c.note} · ${c.durationLabel} · ${c.maxKids === 99 ? "∞" : c.maxKids} bé · ${c.maxDevs === 99 ? "∞" : c.maxDevs} TB · ${c.aiQuota} lượt AI/tháng`
+          : "";
+        renderQrSvg("share-invite-qr", url);
+        openModal("modal-share-invite");
+      }
+
+      function revokeCode(code) {
+        const c = activationCodes.find((x) => x.code === code);
+        if (!c) return;
+        c.status = "revoked";
+        renderAdminCodes();
+        showToast(`Đã thu hồi mã ${code}`, "warning");
+      }
+
+      // ==================== v2: quota, permissions, rewards ====================
+      let kidsCount = 2;
+      const MAX_KIDS = 3;
+
+      function pushAudit(cat, icon, bg, text) {
+        auditLogs.unshift({ id: "a_" + Date.now() + Math.random(), actor: currentActor.label, cat, icon, bg, text, time: "Vừa xong" });
+        renderAudit();
+      }
+
+      function renderQuota() {
+        document.getElementById("quota-kids-text").textContent = `${kidsCount} / ${MAX_KIDS}`;
+        document.getElementById("quota-kids-fill").style.width = Math.round((kidsCount / MAX_KIDS) * 100) + "%";
+        const full = kidsCount >= MAX_KIDS;
+        const btn = document.getElementById("add-kid-btn");
+        btn.disabled = full;
+        document.getElementById("add-kid-hint").textContent = full
+          ? "Đã đạt 3/3 bé. Liên hệ quản trị viên để tăng hạn mức."
+          : `Còn thêm được ${MAX_KIDS - kidsCount} bé.`;
+      }
+
+      function addKid() {
+        if (kidsCount >= MAX_KIDS) {
+          showToast("Đã đạt hạn mức 3/3 bé. Liên hệ quản trị viên.", "error");
+          return;
+        }
+        kidsCount += 1;
+        renderQuota();
+        showToast("Đã thêm hồ sơ bé mới (demo).", "success");
+      }
+
+      function setPlanState(state) {
+        ["normal", "expiring", "full"].forEach((s) => {
+          document.getElementById("plan-chip-" + s).classList.toggle("active", s === state);
+        });
+        const banner = document.getElementById("plan-banner");
+        const badge = document.getElementById("plan-expiry-badge");
+        kidsCount = state === "full" ? MAX_KIDS : 2;
+        if (state === "expiring") {
+          banner.innerHTML = `<div class="plan-banner warn"><span>⏳</span><span>Gói của Nhà anh Minh còn <strong>8 ngày</strong> (hết hạn 07/01/2027). Liên hệ quản trị viên để gia hạn, tránh bị tạm ngừng khóa TV.</span></div>`;
+          badge.className = "badge badge-orange";
+          badge.textContent = "Còn 8 ngày · 07/01/2027";
+        } else if (state === "full") {
+          banner.innerHTML = `<div class="plan-banner limit"><span>🚫</span><span>Đã đạt hạn mức <strong>3/3 hồ sơ bé</strong>. Muốn thêm bé, hãy liên hệ quản trị viên để nâng gói.</span></div>`;
+          badge.className = "badge badge-green";
+          badge.textContent = "Còn 365 ngày · 30/12/2027";
+        } else {
+          banner.innerHTML = "";
+          badge.className = "badge badge-green";
+          badge.textContent = "Còn 365 ngày · 30/12/2027";
+        }
+        renderQuota();
+      }
+
+      function isOwnerActor() {
+        return currentActor.role === "Chủ nhà";
+      }
+
+      function applyMemberPermissions() {
+        const owner = isOwnerActor();
+        document.querySelectorAll("#member-list button").forEach((b) => {
+          b.disabled = !owner;
+          b.title = owner ? "" : "Chỉ Chủ gia đình được thao tác";
+        });
+        ["add-member-btn", "ai-add-key-btn"].forEach((id) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          el.disabled = !owner;
+          el.title = owner ? "" : "Chỉ Chủ gia đình được thao tác";
+        });
+      }
+
+      const _renderMembersBase = renderMembers;
+      renderMembers = function () {
+        _renderMembersBase();
+        applyMemberPermissions();
+      };
+
+      function injectNavIcons() {
+        const icons = {
+          "Live": '<rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/>',
+          "Tin nhắn": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+          "Hồ sơ": '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+          "Đề thi": '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+          "Hệ thống": '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+        };
+        document.querySelectorAll(".pwa-nav-item").forEach((item) => {
+          const label = item.textContent.trim();
+          const path = icons[label];
+          const span = item.querySelector("span");
+          if (path && span) {
+            span.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+          }
+        });
+      }
+
+      // ----- Rewards & Stars -----
+      const childNames = { bong: "Bé Bông", bap: "Bé Bắp" };
+      let childStars = { bong: 128, bap: 54 };
+      let selChild = "bong";
+      let gifts = [
+        { icon: "🍦", title: "1 cây kem mát lạnh", cost: 40, by: "👩 Mẹ Lan" },
+        { icon: "⏱️", title: "+15 phút xem TV", cost: 50, by: "Mặc định hệ thống" },
+        { icon: "🎡", title: "Đi công viên cuối tuần", cost: 120, by: "👨 Bố Minh" },
+      ];
+      let starTx = [
+        { who: "👨 Bố Minh", child: "Bé Bông", delta: 15, reason: "Tự giác dọn bàn học", time: "Hôm nay · 11:42" },
+        { who: "👩 Mẹ Lan", child: "Bé Bắp", delta: -5, reason: "Nói chuyện trong giờ học", time: "Hôm qua · 19:10" },
+      ];
+      let pendingRedeem = { child: "bap", icon: "🧱", title: "Bộ xếp hình mini", cost: 60, state: "open", by: "" };
+
+      function selectChild(id) {
+        selChild = id;
+        renderRewardsView();
+      }
+
+      function quickStars(n) {
+        document.getElementById("rw-delta").value = n;
+      }
+
+      function submitStars() {
+        const delta = Number(document.getElementById("rw-delta").value);
+        const reason = document.getElementById("rw-reason").value.trim() || "(không ghi lý do)";
+        if (!delta) {
+          showToast("Hãy nhập số sao khác 0.", "warning");
+          return;
+        }
+        if (childStars[selChild] + delta < 0) {
+          showToast("Số sao không đủ để trừ.", "error");
+          return;
+        }
+        childStars[selChild] += delta;
+        starTx.unshift({ who: currentActor.label, child: childNames[selChild], delta, reason, time: "Vừa xong" });
+        pushAudit(
+          "Quà & Sao",
+          "⭐",
+          "var(--pipo-orange-soft)",
+          `${delta > 0 ? "Tặng" : "Trừ"} <strong>${delta > 0 ? "+" : ""}${delta} ⭐</strong> cho ${childNames[selChild]} (${reason})`,
+        );
+        document.getElementById("rw-reason").value = "";
+        renderRewardsView();
+        showToast(`${currentActor.label} đã ${delta > 0 ? "tặng" : "trừ"} ${Math.abs(delta)} ⭐ cho ${childNames[selChild]}`, "success");
+      }
+
+      function submitCreateReward(e) {
+        e.preventDefault();
+        const icon = document.getElementById("nr-icon").value;
+        const title = document.getElementById("nr-title").value.trim();
+        const cost = Number(document.getElementById("nr-cost").value);
+        gifts.unshift({ icon, title, cost, by: currentActor.label });
+        pushAudit("Quà & Sao", "🎁", "var(--pipo-pink-soft)", `Tạo món quà mới: <strong>${title}</strong> (${cost} ⭐)`);
+        closeModal("modal-create-reward");
+        document.getElementById("nr-title").value = "";
+        renderRewardsView();
+        showToast(`Đã tạo quà "${title}"`, "success");
+      }
+
+      function decideRedeem(kind) {
+        const p = pendingRedeem;
+        if (p.state !== "open") return;
+        p.state = kind;
+        p.by = currentActor.label;
+        if (kind === "rejected") {
+          childStars[p.child] += p.cost;
+          starTx.unshift({ who: currentActor.label, child: childNames[p.child], delta: p.cost, reason: `Hoàn sao do hủy đổi ${p.title}`, time: "Vừa xong" });
+        }
+        pushAudit(
+          "Quà & Sao",
+          kind === "fulfilled" ? "🎁" : "↩️",
+          kind === "fulfilled" ? "var(--pipo-green-soft)" : "var(--pipo-rose-soft)",
+          kind === "fulfilled"
+            ? `Xác nhận trao <strong>${p.title}</strong> (${p.cost} ⭐) cho ${childNames[p.child]}`
+            : `Từ chối đổi quà <strong>${p.title}</strong> và hoàn ${p.cost} ⭐ cho ${childNames[p.child]}`,
+        );
+        renderRewardsView();
+        showToast(kind === "fulfilled" ? "Đã xác nhận trao quà" : "Đã từ chối và hoàn sao", kind === "fulfilled" ? "success" : "warning");
+      }
+
+      function renderRewardsView() {
+        const root = document.getElementById("rw-child-chips");
+        if (!root) return;
+        root.innerHTML = Object.keys(childNames)
+          .map((id) => `<button class="filter-chip ${selChild === id ? "active" : ""}" onclick="selectChild('${id}')">${childNames[id]} · ${childStars[id]} ⭐</button>`)
+          .join("");
+        document.getElementById("rw-balance").textContent = childStars[selChild];
+        document.getElementById("rw-actor-hint").textContent = `Sẽ được ghi nhận: ${currentActor.label} (${currentActor.role}).`;
+        document.getElementById("nr-hint").textContent = `Món quà sẽ ghi "tạo bởi ${currentActor.label}".`;
+        document.getElementById("rw-actor-bo").classList.toggle("active", currentActor.label.includes("Bố Minh"));
+        document.getElementById("rw-actor-me").classList.toggle("active", currentActor.label.includes("Mẹ Lan"));
+
+        document.getElementById("rw-gift-list").innerHTML = gifts
+          .map((g) => `
+            <div class="member-row">
+              <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                <span class="member-avatar">${g.icon}</span>
+                <div style="min-width:0">
+                  <div style="font-size:0.82rem;font-weight:800;color:var(--text-strong)">${g.title}</div>
+                  <div style="font-size:0.71rem;color:var(--text-muted)">Tạo bởi ${g.by}</div>
+                </div>
+              </div>
+              <span class="badge badge-orange">${g.cost} ⭐</span>
+            </div>`)
+          .join("");
+
+        const p = pendingRedeem;
+        const head = `<div style="font-size:0.82rem;font-weight:800;color:var(--text-strong)">${p.icon} ${childNames[p.child]} xin đổi "${p.title}" (${p.cost} ⭐)</div>`;
+        if (p.state === "open") {
+          document.getElementById("rw-pending").innerHTML = `<div class="inline-request-card">${head}
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-green btn-xs" onclick="decideRedeem('fulfilled')">✅ Đã trao quà</button>
+              <button class="btn btn-soft-danger btn-xs" onclick="decideRedeem('rejected')">↩️ Từ chối &amp; hoàn sao</button>
+            </div></div>`;
+        } else {
+          const ok = p.state === "fulfilled";
+          document.getElementById("rw-pending").innerHTML = `<div class="inline-request-card">${head}
+            <div style="font-size:0.74rem;font-weight:700;color:${ok ? "#166534" : "var(--pipo-rose)"}">${ok ? "Đã trao" : "Đã từ chối và hoàn sao"} bởi <strong>${p.by}</strong> · Vừa xong</div></div>`;
+        }
+
+        document.getElementById("rw-tx-list").innerHTML = starTx
+          .map((t) => `
+            <div class="audit-item">
+              <span class="audit-icon" style="background:${t.delta > 0 ? "var(--pipo-green-soft)" : "var(--pipo-rose-soft)"}">${t.delta > 0 ? "＋" : "−"}</span>
+              <div style="flex:1;min-width:0">
+                <div style="font-size:0.79rem;color:var(--text-main)"><strong style="color:var(--text-strong)">${t.who}</strong> · ${t.delta > 0 ? "+" : ""}${t.delta} ⭐ cho ${t.child}</div>
+                <div style="font-size:0.7rem;color:var(--text-muted);margin-top:2px">${t.reason} · ${t.time}</div>
+              </div>
+            </div>`)
+          .join("");
+      }
+
+      injectNavIcons();
+      renderQuota();
+      renderRewardsView();
+
+      // ==================== Init ====================
+      renderQrSvg("onb-apk-qr", "https://kidtv.pipotools.io.vn/apk");
+      renderMembers();
+      renderAudit();
+      renderAiKeys();
+      switchBankTier("shared");
+      renderAdminFamilies();
+      renderAdminCodes();
+    </script>
+  </body>
+</html>

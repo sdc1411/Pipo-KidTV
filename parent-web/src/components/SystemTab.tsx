@@ -7,15 +7,23 @@ import type {
   AiProvider,
   AiProviderCatalogItem,
   AnalyticsSummary,
+  AuthMeResponse,
+  FamilyAiUsage,
+  FamilyMember,
+  FamilySummary,
   LiveState,
   ManagedDevice,
   SystemSettings,
 } from "../types";
 import { AiConnectionsCard } from "./system/AiConnectionsCard";
 import { AnalyticsCard } from "./system/AnalyticsCard";
+import { AuditCard } from "./system/AuditCard";
 import { BackupRestoreCard } from "./system/BackupRestoreCard";
 import { ChannelsCard } from "./system/ChannelsCard";
 import { DevicesSecurityCard } from "./system/DevicesSecurityCard";
+import { MembersCard } from "./system/MembersCard";
+import { OnboardingCard } from "./system/OnboardingCard";
+import { QuotaCard } from "./system/QuotaCard";
 import { TvAudioCard } from "./system/TvAudioCard";
 
 interface SystemTabProps {
@@ -28,6 +36,12 @@ interface SystemTabProps {
   settings: SystemSettings | null;
   aiConnections: AiConnection[];
   aiCatalog: Record<AiProvider, AiProviderCatalogItem>;
+  me?: AuthMeResponse | null;
+  familySummary?: FamilySummary | null;
+  familyMembers?: FamilyMember[];
+  aiUsage?: FamilyAiUsage | null;
+  auditRefreshKey?: number;
+  onProfileUpdated?: () => void;
   onRefresh: () => void;
   onLoggedOut: () => void;
 }
@@ -42,6 +56,12 @@ export function SystemTab({
   settings,
   aiConnections,
   aiCatalog,
+  me = null,
+  familySummary = null,
+  familyMembers = [],
+  aiUsage = null,
+  auditRefreshKey = 0,
+  onProfileUpdated,
   onRefresh,
   onLoggedOut,
 }: SystemTabProps) {
@@ -53,6 +73,14 @@ export function SystemTab({
   const [zaloTokenInput, setZaloTokenInput] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const isSuperAdmin = me ? me.permissions.manage_platform : true;
+  const canManageSettings = me ? me.permissions.manage_family_settings : true;
+  const canManageMembers = me ? me.permissions.manage_members : true;
+  const isFamilyActive = me
+    ? me.family.status === "active" || me.permissions.manage_platform
+    : true;
+  const maxDevices = familySummary?.limits.max_devices ?? me?.family.limits.max_devices ?? 99;
+
   useEffect(() => {
     if (!isDirty || draft === null) {
       setDraft(settings);
@@ -61,6 +89,7 @@ export function SystemTab({
   }, [settings]);
 
   const patchDraft = (partial: Partial<SystemSettings>) => {
+    if (!canManageSettings || !isFamilyActive) return;
     setIsDirty(true);
     setDraft((prev) => (prev ? { ...prev, ...partial } : prev));
   };
@@ -70,7 +99,9 @@ export function SystemTab({
   }
 
   const hasUnsaved =
-    isDirty || Boolean(newPin.trim() || tgTokenInput.trim() || zaloTokenInput.trim());
+    canManageSettings &&
+    isFamilyActive &&
+    (isDirty || Boolean(newPin.trim() || tgTokenInput.trim() || zaloTokenInput.trim()));
 
   const saveSettings = async () => {
     setSaving(true);
@@ -93,8 +124,8 @@ export function SystemTab({
         zalo_enabled: draft.zalo_enabled,
         zalo_chat_ids: draft.zalo_chat_ids,
         web_push_enabled: draft.web_push_enabled,
-        tv_device_ip: draft.tv_device_ip,
       };
+      if (isSuperAdmin) payload.tv_device_ip = draft.tv_device_ip;
       if (newPin.trim()) payload.new_parent_pin = newPin.trim();
       if (tgTokenInput.trim()) payload.telegram_token = tgTokenInput.trim();
       if (zaloTokenInput.trim()) payload.zalo_token = zaloTokenInput.trim();
@@ -116,6 +147,21 @@ export function SystemTab({
 
   return (
     <>
+      {familySummary ? <OnboardingCard summary={familySummary} settings={settings} /> : null}
+
+      {familySummary ? <QuotaCard summary={familySummary} /> : null}
+
+      {familySummary ? (
+        <MembersCard
+          members={familyMembers}
+          currentUserId={me?.user.id ?? ""}
+          canManage={canManageMembers && isFamilyActive}
+          onRefresh={onRefresh}
+        />
+      ) : null}
+
+      {familySummary ? <AuditCard refreshKey={auditRefreshKey} /> : null}
+
       <AnalyticsCard
         analytics={analytics}
         analyticsDays={analyticsDays}
@@ -136,11 +182,15 @@ export function SystemTab({
         onSettingsSaved={setDraft}
         onClearDirty={() => setIsDirty(false)}
         onRefresh={onRefresh}
+        canManage={canManageSettings && isFamilyActive}
       />
 
       <AiConnectionsCard
         aiConnections={aiConnections}
         aiCatalog={aiCatalog}
+        aiUsage={aiUsage}
+        canManage={canManageSettings && isFamilyActive}
+        isSuperAdmin={isSuperAdmin}
         onRefresh={onRefresh}
       />
 
@@ -153,9 +203,15 @@ export function SystemTab({
         patchDraft={patchDraft}
         onRefresh={onRefresh}
         onLoggedOut={onLoggedOut}
+        canManageSettings={canManageSettings}
+        isSuperAdmin={isSuperAdmin}
+        maxDevices={maxDevices}
+        isFamilyActive={isFamilyActive}
+        currentUser={me?.user ?? null}
+        onProfileUpdated={onProfileUpdated}
       />
 
-      <BackupRestoreCard onRefresh={onRefresh} />
+      {isSuperAdmin ? <BackupRestoreCard onRefresh={onRefresh} /> : null}
 
       {/* Sticky Floating Save Bar */}
       <div className={`save-bar ${hasUnsaved ? "show" : ""}`}>

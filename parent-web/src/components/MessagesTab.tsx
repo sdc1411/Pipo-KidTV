@@ -291,6 +291,9 @@ export function MessagesTab({ messages, templates, devices = [], onRefresh }: Me
                         {devices.find((d) => d.id === m.device_id)?.name ?? m.device_id}
                       </span>
                     ) : null}
+                    {m.sender ? (
+                      <span className="badge badge-muted">{m.sender}</span>
+                    ) : null}
                   </div>
                   <span style={{ fontSize: "0.7rem", color: "var(--text-muted)", fontWeight: 700 }}>
                     {m.created_at.slice(11, 16)}

@@ -1,3 +1,93 @@
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS families (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'expired')),
+    max_children INTEGER NOT NULL DEFAULT 3,
+    max_devices INTEGER NOT NULL DEFAULT 3,
+    ai_monthly_quota INTEGER NOT NULL DEFAULT 10,
+    expires_at TEXT,
+    activation_code_id TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    avatar_emoji TEXT NOT NULL DEFAULT '👤',
+    role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('super_admin', 'owner', 'member')),
+    password_hash TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    last_login_at TEXT,
+    FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS activation_codes (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    note TEXT NOT NULL DEFAULT '',
+    max_children INTEGER NOT NULL DEFAULT 3,
+    max_devices INTEGER NOT NULL DEFAULT 3,
+    ai_monthly_quota INTEGER NOT NULL DEFAULT 10,
+    duration_days INTEGER,
+    valid_until TEXT,
+    status TEXT NOT NULL DEFAULT 'unused' CHECK (status IN ('unused', 'used', 'revoked')),
+    used_family_id TEXT,
+    used_at TEXT,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL,
+    actor_user_id TEXT NOT NULL DEFAULT '',
+    actor_name TEXT NOT NULL DEFAULT '',
+    actor_kind TEXT NOT NULL DEFAULT 'user' CHECK (actor_kind IN ('user', 'bot', 'device', 'system')),
+    category TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL DEFAULT '',
+    target_id TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS family_settings (
+    family_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (family_id, key),
+    FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ai_usage (
+    family_id TEXT NOT NULL,
+    month_str TEXT NOT NULL,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (family_id, month_str),
+    FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS media_files (
+    filename TEXT PRIMARY KEY,
+    family_id TEXT,
+    kind TEXT NOT NULL DEFAULT 'question' CHECK (kind IN ('avatar', 'question')),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (family_id) REFERENCES families(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS system_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
@@ -6,6 +96,7 @@ CREATE TABLE IF NOT EXISTS system_settings (
 
 CREATE TABLE IF NOT EXISTS child_profiles (
     id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
     name TEXT NOT NULL,
     grade TEXT NOT NULL,
     grade_group TEXT NOT NULL,
@@ -52,23 +143,27 @@ CREATE TABLE IF NOT EXISTS blocked_schedules (
 );
 
 CREATE TABLE IF NOT EXISTS tv_apps (
-    package_name TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
+    package_name TEXT NOT NULL,
     label TEXT NOT NULL,
     is_system_locked INTEGER NOT NULL DEFAULT 0,
-    last_seen_at TEXT NOT NULL
+    last_seen_at TEXT NOT NULL,
+    PRIMARY KEY (family_id, package_name)
 );
 
 CREATE TABLE IF NOT EXISTS child_app_rules (
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
     child_id TEXT NOT NULL,
     package_name TEXT NOT NULL,
     allowed INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (child_id, package_name),
     FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE,
-    FOREIGN KEY (package_name) REFERENCES tv_apps(package_name) ON DELETE CASCADE
+    FOREIGN KEY (family_id, package_name) REFERENCES tv_apps(family_id, package_name) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS subjects (
     id TEXT PRIMARY KEY,
+    family_id TEXT,
     name TEXT NOT NULL,
     icon TEXT NOT NULL DEFAULT '📘',
     color TEXT NOT NULL DEFAULT '#E41E66',
@@ -82,6 +177,7 @@ CREATE TABLE IF NOT EXISTS subjects (
 
 CREATE TABLE IF NOT EXISTS questions (
     id TEXT PRIMARY KEY,
+    family_id TEXT,
     subject_id TEXT NOT NULL,
     grade_group TEXT NOT NULL,
     topic TEXT NOT NULL DEFAULT 'Tổng hợp',
@@ -112,6 +208,7 @@ CREATE TABLE IF NOT EXISTS daily_usage (
 
 CREATE TABLE IF NOT EXISTS overtime_requests (
     id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
     child_id TEXT NOT NULL,
     device_id TEXT NOT NULL DEFAULT '',
     requested_minutes INTEGER NOT NULL,
@@ -119,6 +216,7 @@ CREATE TABLE IF NOT EXISTS overtime_requests (
     reason TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
     decided_by TEXT,
+    decided_by_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     decided_at TEXT,
     FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
@@ -126,6 +224,7 @@ CREATE TABLE IF NOT EXISTS overtime_requests (
 
 CREATE TABLE IF NOT EXISTS tv_messages (
     id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
     sender TEXT NOT NULL DEFAULT 'Bố Mẹ',
     device_id TEXT NOT NULL DEFAULT '',
     text TEXT NOT NULL,
@@ -140,6 +239,7 @@ CREATE TABLE IF NOT EXISTS tv_messages (
 
 CREATE TABLE IF NOT EXISTS message_templates (
     id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
     emoji TEXT NOT NULL DEFAULT '💬',
     text TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0
@@ -158,6 +258,8 @@ CREATE TABLE IF NOT EXISTS quiz_attempts (
 
 CREATE TABLE IF NOT EXISTS push_subscriptions (
     id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
+    user_id TEXT NOT NULL DEFAULT '',
     endpoint TEXT NOT NULL UNIQUE,
     p256dh TEXT NOT NULL,
     auth TEXT NOT NULL,
@@ -167,6 +269,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 
 CREATE TABLE IF NOT EXISTS ai_connections (
     id TEXT PRIMARY KEY,
+    family_id TEXT,
     name TEXT NOT NULL,
     provider TEXT NOT NULL CHECK (provider IN ('gemini', 'openai', 'claude')),
     api_key TEXT NOT NULL,
@@ -199,6 +302,7 @@ CREATE TABLE IF NOT EXISTS daily_app_usage (
 
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
     name TEXT NOT NULL,
     device_type TEXT NOT NULL DEFAULT 'tv' CHECK (device_type IN ('tv', 'phone', 'tablet')),
     token_hash TEXT NOT NULL,
@@ -212,6 +316,7 @@ CREATE TABLE IF NOT EXISTS devices (
 
 CREATE TABLE IF NOT EXISTS reward_items (
     id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
     title TEXT NOT NULL,
     icon TEXT NOT NULL DEFAULT '🎁',
     description TEXT NOT NULL DEFAULT '',
@@ -221,11 +326,14 @@ CREATE TABLE IF NOT EXISTS reward_items (
     child_id TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_by_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS reward_redemptions (
     id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
     child_id TEXT NOT NULL,
     reward_id TEXT NOT NULL DEFAULT '',
     device_id TEXT NOT NULL DEFAULT '',
@@ -236,6 +344,7 @@ CREATE TABLE IF NOT EXISTS reward_redemptions (
     minutes_value INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'fulfilled', 'rejected')),
     decided_by TEXT,
+    decided_by_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     decided_at TEXT,
     FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
@@ -243,18 +352,22 @@ CREATE TABLE IF NOT EXISTS reward_redemptions (
 
 CREATE TABLE IF NOT EXISTS star_transactions (
     id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
     child_id TEXT NOT NULL,
     delta INTEGER NOT NULL,
     balance_after INTEGER NOT NULL,
     source TEXT NOT NULL DEFAULT 'manual',
     reason TEXT NOT NULL DEFAULT '',
     ref_id TEXT NOT NULL DEFAULT '',
+    actor_user_id TEXT NOT NULL DEFAULT '',
+    actor_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS device_pairing_codes (
     code_hash TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL DEFAULT 'fam_owner',
     device_id TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     used_at TEXT,
@@ -268,6 +381,15 @@ CREATE TABLE IF NOT EXISTS seen_quiz_submissions (
     created_at TEXT NOT NULL
 );
 
+-- Indexes for newly introduced tables (safe on both fresh & legacy DBs)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users(lower(username));
+CREATE INDEX IF NOT EXISTS idx_users_family ON users(family_id);
+CREATE INDEX IF NOT EXISTS idx_activation_codes_status ON activation_codes(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_log_family_created ON audit_log(family_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_audit_log_family_actor ON audit_log(family_id, actor_user_id);
+CREATE INDEX IF NOT EXISTS idx_media_files_family ON media_files(family_id);
+
+-- Existing table indexes (not referencing migrated family_id columns)
 CREATE INDEX IF NOT EXISTS idx_questions_subject_grade ON questions(subject_id, grade_group, enabled);
 CREATE INDEX IF NOT EXISTS idx_quiz_attempts_child_created ON quiz_attempts(child_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_overtime_status ON overtime_requests(status, created_at);

@@ -10,6 +10,7 @@ import { NumberInput } from "./NumberInput";
 interface RewardsSectionProps {
   overview: RewardsOverview | null;
   profiles: ChildProfile[];
+  isFamilyActive?: boolean;
   onRefresh: () => void;
 }
 
@@ -20,7 +21,7 @@ const STAR_PRESETS = [
   { label: "−10 ⭐ Nhắc nhở", delta: -10, reason: "Nhắc nhở chưa ngoan", minus: true },
 ];
 
-export function RewardsSection({ overview, profiles, onRefresh }: RewardsSectionProps) {
+export function RewardsSection({ overview, profiles, isFamilyActive = true, onRefresh }: RewardsSectionProps) {
   const { showAlert } = useAlert();
   const [starChildId, setStarChildId] = useState(profiles[0]?.id ?? "");
   const [customDelta, setCustomDelta] = useState(5);
@@ -42,6 +43,9 @@ export function RewardsSection({ overview, profiles, onRefresh }: RewardsSection
 
   const items = overview?.items ?? [];
   const pendingRedemptions = (overview?.redemptions ?? []).filter((r) => r.status === "pending");
+  const recentHandledRedemptions = (overview?.redemptions ?? [])
+    .filter((r) => r.status !== "pending")
+    .slice(0, 5);
   const starStats = overview?.star_stats ?? [];
   const transactions = overview?.transactions ?? [];
   const effectiveStarChildId = profiles.some((p) => p.id === starChildId)
@@ -431,7 +435,7 @@ export function RewardsSection({ overview, profiles, onRefresh }: RewardsSection
                   <button
                     type="button"
                     className="btn btn-sm btn-green"
-                    disabled={busyId === r.id}
+                    disabled={!isFamilyActive || busyId === r.id}
                     onClick={() => void handleDecide(r.id, "fulfill", r.reward_title)}
                   >
                     <Check size={14} /> Đã trao quà
@@ -439,7 +443,7 @@ export function RewardsSection({ overview, profiles, onRefresh }: RewardsSection
                   <button
                     type="button"
                     className="btn btn-sm btn-danger-soft"
-                    disabled={busyId === r.id}
+                    disabled={!isFamilyActive || busyId === r.id}
                     onClick={() => void handleDecide(r.id, "reject", r.reward_title)}
                   >
                     <X size={14} /> Hủy &amp; hoàn sao
@@ -449,6 +453,21 @@ export function RewardsSection({ overview, profiles, onRefresh }: RewardsSection
             ))}
           </div>
         )}
+        {recentHandledRedemptions.length > 0 ? (
+          <div style={{ borderTop: "1px solid var(--divider)", marginTop: 10, paddingTop: 8, display: "flex", flexDirection: "column", gap: 5 }}>
+            {recentHandledRedemptions.map((r) => (
+              <div key={r.id} className="row-between" style={{ fontSize: "0.71rem", color: "var(--text-muted)", gap: 6 }}>
+                <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {r.reward_icon} {r.child_name ?? "Bé"} · {r.reward_title}
+                </span>
+                <span className={`badge ${r.status === "fulfilled" ? "badge-green" : "badge-muted"}`} style={{ fontSize: "0.62rem" }}>
+                  {r.status === "fulfilled" ? "Đã trao" : "Đã hủy"}
+                  {r.decided_by_name ? ` bởi ${r.decided_by_name}` : ""}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {/* Block 2: Quick manual star adjustment */}
@@ -538,6 +557,7 @@ export function RewardsSection({ overview, profiles, onRefresh }: RewardsSection
                         ⭐ {item.star_cost} ·{" "}
                         {item.reward_type === "tv_minutes" ? `+${item.minutes_value}p TV` : "Quà ngoài đời"} ·{" "}
                         {scopeLabel}
+                        {item.created_by_name ? ` · Tạo bởi ${item.created_by_name}` : ""}
                       </div>
                     </div>
                   </div>
@@ -591,7 +611,14 @@ export function RewardsSection({ overview, profiles, onRefresh }: RewardsSection
                   <div className="row-label" style={{ fontSize: "0.76rem" }}>
                     {tx.child_name ?? "Bé"} — {tx.reason}
                   </div>
-                  <div className="row-sub">{tx.created_at.replace("T", " ").slice(0, 16)}</div>
+                  <div className="row-sub" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                    <span>{tx.created_at.replace("T", " ").slice(0, 16)}</span>
+                    {tx.actor_name ? (
+                      <span className="badge badge-muted" style={{ fontSize: "0.61rem" }}>
+                        {tx.actor_name}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
                 <span
                   style={{

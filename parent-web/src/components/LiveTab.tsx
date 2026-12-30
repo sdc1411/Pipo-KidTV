@@ -36,6 +36,7 @@ interface LiveTabProps {
   profiles: ChildProfile[];
   pendingRequests: OvertimeRequest[];
   rewardsOverview?: RewardsOverview | null;
+  isFamilyActive?: boolean;
   onRefresh: () => void;
   onOpenProfiles?: () => void;
 }
@@ -59,6 +60,7 @@ export function LiveTab({
   profiles,
   pendingRequests,
   rewardsOverview = null,
+  isFamilyActive = true,
   onRefresh,
   onOpenProfiles,
 }: LiveTabProps) {
@@ -263,6 +265,7 @@ export function LiveTab({
         <RewardsSection
           overview={rewardsOverview}
           profiles={profiles}
+          isFamilyActive={isFamilyActive}
           onRefresh={onRefresh}
         />
       ) : (

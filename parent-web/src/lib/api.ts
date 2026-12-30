@@ -1,19 +1,34 @@
 import type {
+  ActivationCheckResponse,
+  AdminActivationCode,
+  AdminFamily,
+  AdminPlatform,
+  AdminStats,
   AiConnection,
   AiGeneratedQuestion,
   AiProvider,
   AiProviderCatalogItem,
+  AiRoutingMode,
   AiUsageSummary,
   AnalyticsSummary,
+  AuditActor,
+  AuditItem,
+  AuthMeResponse,
+  AuthUser,
   BlockedSchedule,
   ChildProfile,
   DeviceType,
   ExamPackSummary,
+  FamilyAiSettings,
+  FamilyAiUsage,
+  FamilyMember,
+  FamilySummary,
   LiveState,
   ManagedDevice,
   MessageTemplate,
   OvertimeRequest,
   Question,
+  QuestionScope,
   RewardItem,
   RewardRedemption,
   RewardsOverview,
@@ -71,18 +86,185 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  // Auth
+  // Auth & Activation
   authStatus: () => apiFetch<{ authenticated: boolean }>("/api/auth/status"),
-  login: (password: string) =>
-    apiFetch<{ ok: boolean; token: string }>("/api/auth/login", {
+  authMe: () => apiFetch<AuthMeResponse>("/api/auth/me"),
+  updateMe: (payload: { display_name?: string; avatar_emoji?: string }) =>
+    apiFetch<{ ok: boolean; user: AuthUser }>("/api/auth/me", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  login: (username: string, password: string) =>
+    apiFetch<{ ok: boolean; token: string; user?: AuthUser }>("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ username: username.trim() || "admin", password }),
     }),
   logout: () => apiFetch<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   changePassword: (current_password: string, new_password: string) =>
     apiFetch<{ ok: boolean }>("/api/auth/change-password", {
       method: "POST",
       body: JSON.stringify({ current_password, new_password }),
+    }),
+  checkActivationCode: (code: string) =>
+    apiFetch<ActivationCheckResponse>("/api/auth/activation/check", {
+      method: "POST",
+      body: JSON.stringify({ code: code.trim() }),
+    }),
+  completeActivation: (payload: {
+    code: string;
+    family_name: string;
+    display_name: string;
+    username: string;
+    password: string;
+    parent_pin: string;
+    avatar_emoji: string;
+  }) =>
+    apiFetch<{ ok: boolean; token: string; user: AuthUser }>("/api/auth/activation/complete", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // Family Summary, Members, Audit & AI Settings
+  getFamilySummary: () => apiFetch<FamilySummary>("/api/family/summary"),
+  listFamilyAudit: (params: {
+    actor_user_id?: string;
+    category?: string;
+    before?: string;
+    limit?: number;
+  } = {}) => {
+    const q = new URLSearchParams();
+    if (params.actor_user_id) q.set("actor_user_id", params.actor_user_id);
+    if (params.category) q.set("category", params.category);
+    if (params.before) q.set("before", params.before);
+    if (params.limit) q.set("limit", String(params.limit));
+    const qs = q.toString();
+    return apiFetch<{ items: AuditItem[]; actors: AuditActor[] }>(
+      `/api/family/audit${qs ? `?${qs}` : ""}`,
+    );
+  },
+  listFamilyMembers: () => apiFetch<{ members: FamilyMember[] }>("/api/family/members"),
+  createFamilyMember: (payload: {
+    username: string;
+    display_name: string;
+    avatar_emoji: string;
+    password?: string;
+  }) =>
+    apiFetch<FamilyMember & { temp_password: string }>("/api/family/members", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateFamilyMember: (
+    memberId: string,
+    payload: Partial<{ display_name: string; avatar_emoji: string; active: boolean }>,
+  ) =>
+    apiFetch<FamilyMember>(`/api/family/members/${memberId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  resetMemberPassword: (memberId: string, new_password?: string) =>
+    apiFetch<{ ok: boolean; id: string; username: string; temp_password: string }>(
+      `/api/family/members/${memberId}/reset-password`,
+      {
+        method: "POST",
+        body: JSON.stringify(new_password ? { new_password } : {}),
+      },
+    ),
+  deleteFamilyMember: (memberId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/family/members/${memberId}`, { method: "DELETE" }),
+  getFamilyAiSettings: () => apiFetch<FamilyAiSettings>("/api/family/ai-settings"),
+  updateFamilyAiSettings: (ai_routing: AiRoutingMode) =>
+    apiFetch<FamilyAiSettings>("/api/family/ai-settings", {
+      method: "PUT",
+      body: JSON.stringify({ ai_routing }),
+    }),
+  getFamilyAiUsage: () => apiFetch<FamilyAiUsage>("/api/family/ai-usage"),
+
+  // Super Admin Console
+  adminGetStats: () => apiFetch<AdminStats>("/api/admin/stats"),
+  adminListFamilies: (params: { search?: string; status?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (params.search) q.set("search", params.search);
+    if (params.status && params.status !== "all") q.set("status", params.status);
+    const qs = q.toString();
+    return apiFetch<{ families: AdminFamily[] }>(`/api/admin/families${qs ? `?${qs}` : ""}`);
+  },
+  adminCreateFamily: (payload: {
+    name: string;
+    owner_username: string;
+    owner_display_name: string;
+    owner_password?: string;
+    parent_pin: string;
+    max_children: number;
+    max_devices: number;
+    ai_monthly_quota: number;
+    expires_at?: string | null;
+    notes?: string;
+  }) =>
+    apiFetch<AdminFamily & { temp_password: string }>("/api/admin/families", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  adminUpdateFamily: (
+    familyId: string,
+    payload: Partial<{
+      name: string;
+      max_children: number;
+      max_devices: number;
+      ai_monthly_quota: number;
+      expires_at: string | null;
+      notes: string;
+    }>,
+  ) =>
+    apiFetch<AdminFamily>(`/api/admin/families/${familyId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  adminSuspendFamily: (familyId: string) =>
+    apiFetch<AdminFamily>(`/api/admin/families/${familyId}/suspend`, { method: "POST" }),
+  adminResumeFamily: (familyId: string, expires_at?: string | null) =>
+    apiFetch<AdminFamily>(`/api/admin/families/${familyId}/resume`, {
+      method: "POST",
+      body: JSON.stringify(expires_at !== undefined ? { expires_at } : {}),
+    }),
+  adminResetOwnerPassword: (familyId: string, new_password?: string) =>
+    apiFetch<{ ok: boolean; username: string; temp_password: string }>(
+      `/api/admin/families/${familyId}/reset-owner-password`,
+      {
+        method: "POST",
+        body: JSON.stringify(new_password ? { new_password } : {}),
+      },
+    ),
+  adminDeleteFamily: (familyId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/admin/families/${familyId}`, { method: "DELETE" }),
+  adminListActivationCodes: () =>
+    apiFetch<{ codes: AdminActivationCode[] }>("/api/admin/activation-codes"),
+  adminCreateActivationCodes: (payload: {
+    note: string;
+    count: number;
+    max_children: number;
+    max_devices: number;
+    ai_monthly_quota: number;
+    duration_days: number | null;
+    valid_until?: string | null;
+  }) =>
+    apiFetch<{ codes: AdminActivationCode[] }>("/api/admin/activation-codes", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  adminRevokeActivationCode: (codeId: string) =>
+    apiFetch<{ ok: boolean; id: string; status: string }>(
+      `/api/admin/activation-codes/${codeId}/revoke`,
+      { method: "POST" },
+    ),
+  adminGetPlatform: () => apiFetch<AdminPlatform>("/api/admin/platform"),
+  adminPatchPlatform: (payload: Partial<{
+    public_base_url: string;
+    default_ai_monthly_quota: number;
+    server_ai_monthly_cap: number;
+  }>) =>
+    apiFetch<AdminPlatform>("/api/admin/platform", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     }),
 
   // Live, Devices & Control
@@ -287,6 +469,7 @@ export const api = {
       grade_group?: string;
       exam_pack?: string;
       search?: string;
+      scope?: QuestionScope;
       limit?: number;
       offset?: number;
     } = {},
@@ -296,10 +479,16 @@ export const api = {
     if (params.grade_group) q.set("grade_group", params.grade_group);
     if (params.exam_pack) q.set("exam_pack", params.exam_pack);
     if (params.search) q.set("search", params.search);
+    if (params.scope && params.scope !== "all") q.set("scope", params.scope);
     if (params.limit) q.set("limit", String(params.limit));
     if (params.offset) q.set("offset", String(params.offset));
     const qs = q.toString();
-    return apiFetch<{ questions: Question[]; total: number }>(`/api/questions${qs ? `?${qs}` : ""}`);
+    return apiFetch<{
+      questions: Question[];
+      total: number;
+      shared_total?: number;
+      private_total?: number;
+    }>(`/api/questions${qs ? `?${qs}` : ""}`);
   },
   bulkQuestionsAction: (
     ids: string[],
@@ -327,6 +516,7 @@ export const api = {
     grade_group?: string;
     exam_pack?: string;
     search?: string;
+    scope?: QuestionScope;
   }) => {
     const q = new URLSearchParams();
     q.set("format", params.format);
@@ -334,6 +524,7 @@ export const api = {
     if (params.grade_group) q.set("grade_group", params.grade_group);
     if (params.exam_pack) q.set("exam_pack", params.exam_pack);
     if (params.search) q.set("search", params.search);
+    if (params.scope && params.scope !== "all") q.set("scope", params.scope);
     return `/api/questions/export?${q.toString()}`;
   },
   createQuestion: (payload: {
@@ -402,6 +593,7 @@ export const api = {
     model: string;
     thinking_level: ThinkingLevel;
     enabled: boolean;
+    is_system_pool?: boolean;
   }) =>
     apiFetch<AiConnection>("/api/system/ai-connections", {
       method: "POST",
@@ -417,6 +609,7 @@ export const api = {
       thinking_level: ThinkingLevel;
       enabled: boolean;
       priority: number;
+      is_system_pool: boolean;
     }>,
   ) =>
     apiFetch<AiConnection>(`/api/system/ai-connections/${id}`, {

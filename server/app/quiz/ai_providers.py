@@ -560,23 +560,99 @@ async def _call_claude(
     return AiCallResult(text=text, model_used=model_used, input_tokens=in_tok, output_tokens=out_tok, cost_usd=cost_usd, cost_vnd=cost_vnd)
 
 
-async def resolve_ai_connections(db: Any, connection_id: str | None = None) -> list[dict[str, Any]]:
+async def resolve_ai_connections(
+    db: Any,
+    connection_id: str | None = None,
+    *,
+    family_id: str | None = None,
+    routing: str | None = None,
+    include_pool: bool = True,
+) -> list[dict[str, Any]]:
     """Return ordered list of usable AI connections (with decrypted/plain api_key for server-side call)."""
     def _decrypt(row: dict[str, Any]) -> dict[str, Any]:
         out = dict(row)
+        out["is_pool"] = out.get("family_id") is None
         if hasattr(db, "decrypt_value"):
             out["api_key"] = db.decrypt_value(str(out.get("api_key") or ""))
         return out
 
     if connection_id and connection_id.strip():
-        row = await db.fetch_one(
-            "SELECT * FROM ai_connections WHERE id = ?", (connection_id.strip(),)
-        )
+        cid = connection_id.strip()
+        if family_id:
+            row = await db.fetch_one(
+                "SELECT * FROM ai_connections WHERE id = ? AND (family_id = ? OR family_id IS NULL)",
+                (cid, family_id),
+            )
+        else:
+            row = await db.fetch_one("SELECT * FROM ai_connections WHERE id = ?", (cid,))
         if not row:
             raise ValueError("Không tìm thấy kết nối AI đã chọn.")
+        if not include_pool and row.get("family_id") is None:
+            raise ValueError("Kết nối AI thuộc pool hệ thống không khả dụng.")
         if not row["enabled"]:
             raise ValueError("Kết nối AI này đang bị tắt trong mục Hệ thống.")
         return [_decrypt(row)]
+
+    def _build_legacy_conn(key: str, prov: str, model: str) -> dict[str, Any]:
+        clean_prov = prov if prov in VALID_PROVIDERS else "gemini"
+        return {
+            "id": "legacy",
+            "name": PROVIDER_CATALOG[clean_prov]["label"],
+            "provider": clean_prov,
+            "api_key": key,
+            "model": model or "gemini-2.5-flash",
+            "thinking_level": "",
+            "priority": 1,
+            "enabled": 1,
+            "is_pool": False,
+        }
+
+    if family_id:
+        own_rows = await db.fetch_all(
+            """
+            SELECT * FROM ai_connections
+            WHERE enabled = 1 AND family_id = ?
+            ORDER BY priority ASC, created_at ASC
+            """,
+            (family_id,),
+        )
+        pool_rows = (
+            await db.fetch_all(
+                """
+                SELECT * FROM ai_connections
+                WHERE enabled = 1 AND family_id IS NULL
+                ORDER BY priority ASC, created_at ASC
+                """
+            )
+            if include_pool
+            else []
+        )
+        own_conns = [_decrypt(r) for r in own_rows]
+        pool_conns = [_decrypt(r) for r in pool_rows]
+
+        if not own_conns:
+            legacy_key = ""
+            legacy_prov = "gemini"
+            legacy_model = "gemini-2.5-flash"
+            if hasattr(db, "get_family_setting"):
+                legacy_key = (await db.get_family_setting(family_id, "ai_api_key", "")).strip()
+                if legacy_key:
+                    legacy_prov = (await db.get_family_setting(family_id, "ai_provider", "gemini")).strip().lower()
+                    legacy_model = (await db.get_family_setting(family_id, "ai_model", "gemini-2.5-flash")).strip() or "gemini-2.5-flash"
+            if not legacy_key and family_id == "fam_owner":
+                legacy_key = (await db.get_setting("ai_api_key", "")).strip()
+                if legacy_key:
+                    legacy_prov = (await db.get_setting("ai_provider", "gemini")).strip().lower()
+                    legacy_model = (await db.get_setting("ai_model", "gemini-2.5-flash")).strip() or "gemini-2.5-flash"
+            if legacy_key:
+                own_conns = [_build_legacy_conn(legacy_key, legacy_prov, legacy_model)]
+
+        eff_routing = (routing or "").strip().lower()
+        if eff_routing not in ("own_first", "pool_first") and hasattr(db, "get_family_setting"):
+            eff_routing = (await db.get_family_setting(family_id, "ai_routing", "own_first")).strip().lower()
+        if eff_routing == "pool_first":
+            return pool_conns + own_conns
+        return own_conns + pool_conns
 
     rows = await db.fetch_all(
         "SELECT * FROM ai_connections WHERE enabled = 1 ORDER BY priority ASC, created_at ASC"
@@ -588,19 +664,6 @@ async def resolve_ai_connections(db: Any, connection_id: str | None = None) -> l
     legacy_key = (await db.get_setting("ai_api_key", "")).strip()
     if legacy_key:
         legacy_prov = (await db.get_setting("ai_provider", "gemini")).strip().lower()
-        if legacy_prov not in VALID_PROVIDERS:
-            legacy_prov = "gemini"
         legacy_model = (await db.get_setting("ai_model", "gemini-2.5-flash")).strip() or "gemini-2.5-flash"
-        return [
-            {
-                "id": "legacy",
-                "name": PROVIDER_CATALOG[legacy_prov]["label"],
-                "provider": legacy_prov,
-                "api_key": legacy_key,
-                "model": legacy_model,
-                "thinking_level": "",
-                "priority": 1,
-                "enabled": 1,
-            }
-        ]
+        return [_build_legacy_conn(legacy_key, legacy_prov, legacy_model)]
     return []

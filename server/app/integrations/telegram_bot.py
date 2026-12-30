@@ -7,6 +7,9 @@ from typing import Any
 
 import httpx
 
+from app.audit import write_audit
+from app.db.database import OWNER_FAMILY_ID
+
 logger = logging.getLogger(__name__)
 
 
@@ -17,16 +20,20 @@ def _parse_chat_ids(raw: str) -> list[str]:
 class TelegramBotWorker:
     """Outbound long-polling Telegram Bot worker (no inbound port required)."""
 
-    def __init__(self, app_state: Any) -> None:
+    def __init__(self, app_state: Any, *, family_id: str = OWNER_FAMILY_ID) -> None:
         self.app_state = app_state
+        self.family_id = family_id
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._offset = 0
+        self._consecutive_errors = 0
 
     def start(self) -> None:
         if self._task is None or self._task.done():
             self._stop_event.clear()
-            self._task = asyncio.create_task(self._run_loop(), name="pipo-kidtv-telegram")
+            self._task = asyncio.create_task(
+                self._run_loop(), name=f"pipo-kidtv-telegram-{self.family_id}"
+            )
 
     async def stop(self) -> None:
         self._stop_event.set()
@@ -38,12 +45,31 @@ class TelegramBotWorker:
                 pass
             self._task = None
 
+    async def _sleep_or_stop(self, seconds: float) -> None:
+        try:
+            await asyncio.wait_for(self._stop_event.wait(), timeout=seconds)
+        except TimeoutError:
+            pass
+
+    async def _is_family_active(self) -> bool:
+        from app.integrations.bot_manager import is_family_active
+
+        return await is_family_active(self.app_state.db, self.family_id)
+
     async def _get_config(self) -> tuple[bool, str, list[str]]:
+        if not await self._is_family_active():
+            return False, "", []
         db = self.app_state.db
-        enabled = (await db.get_setting("telegram_enabled", "false")).lower() == "true"
-        token = (await db.get_setting("telegram_token", "")).strip()
-        chats = _parse_chat_ids(await db.get_setting("telegram_chat_ids", ""))
-        return enabled, token, chats
+        enabled_raw = await db.get_family_setting(self.family_id, "telegram_enabled", "")
+        if not enabled_raw and self.family_id == OWNER_FAMILY_ID:
+            enabled_raw = await db.get_setting("telegram_enabled", "false")
+        token = (await db.get_family_setting(self.family_id, "telegram_token", "")).strip()
+        if not token and self.family_id == OWNER_FAMILY_ID:
+            token = (await db.get_setting("telegram_token", "")).strip()
+        chats_raw = await db.get_family_setting(self.family_id, "telegram_chat_ids", "")
+        if not chats_raw and self.family_id == OWNER_FAMILY_ID:
+            chats_raw = await db.get_setting("telegram_chat_ids", "")
+        return enabled_raw.lower() == "true", token, _parse_chat_ids(chats_raw)
 
     async def send_message(
         self,
@@ -143,7 +169,7 @@ class TelegramBotWorker:
             try:
                 enabled, token, chats = await self._get_config()
                 if not enabled or not token:
-                    await asyncio.sleep(5.0)
+                    await self._sleep_or_stop(5.0)
                     continue
 
                 async with httpx.AsyncClient(timeout=30.0) as client:
@@ -152,8 +178,17 @@ class TelegramBotWorker:
                         params={"offset": self._offset, "timeout": 20},
                     )
                     if resp.status_code != 200:
-                        await asyncio.sleep(5.0)
+                        self._consecutive_errors += 1
+                        delay = min(60.0, 5.0 * (2 ** min(self._consecutive_errors - 1, 4)))
+                        logger.warning(
+                            "Telegram polling HTTP %s for family %s; backing off %.1fs",
+                            resp.status_code,
+                            self.family_id,
+                            delay,
+                        )
+                        await self._sleep_or_stop(delay)
                         continue
+                    self._consecutive_errors = 0
                     data = resp.json()
                     for upd in data.get("result", []):
                         self._offset = max(self._offset, int(upd["update_id"]) + 1)
@@ -161,8 +196,15 @@ class TelegramBotWorker:
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                logger.warning("Telegram polling error: %s", exc)
-                await asyncio.sleep(5.0)
+                self._consecutive_errors += 1
+                delay = min(60.0, 5.0 * (2 ** min(self._consecutive_errors - 1, 4)))
+                logger.warning(
+                    "Telegram polling error for family %s: %s; backing off %.1fs",
+                    self.family_id,
+                    exc,
+                    delay,
+                )
+                await self._sleep_or_stop(delay)
 
     async def _handle_update(
         self,
@@ -190,6 +232,15 @@ class TelegramBotWorker:
             chat_id = str(cb.get("message", {}).get("chat", {}).get("id", ""))
             if chat_id not in allowed_chats:
                 return
+            if not await self._is_family_active():
+                await client.post(
+                    f"https://api.telegram.org/bot{token}/answerCallbackQuery",
+                    json={
+                        "callback_query_id": cb["id"],
+                        "text": "Tài khoản gia đình đã hết hạn hoặc đang tạm khóa.",
+                    },
+                )
+                return
             data = str(cb.get("data", ""))
             if data.startswith("ot:"):
                 parts = data.split(":")
@@ -202,6 +253,9 @@ class TelegramBotWorker:
                             "approve" if action == "approve" else "deny",
                             int(mins_str) if action == "approve" else None,
                             decided_by="telegram",
+                            decided_by_name="Telegram Bot",
+                            actor_kind="bot",
+                            family_id=self.family_id,
                         )
                         answer_txt = (
                             f"Đã duyệt +{res['approved_minutes']} phút"
@@ -225,6 +279,9 @@ class TelegramBotWorker:
                             rd_id,
                             action,
                             decided_by="telegram",
+                            decided_by_name="Telegram Bot",
+                            actor_kind="bot",
+                            family_id=self.family_id,
                         )
                         answer_txt = (
                             f"Đã trao {res['reward_icon']} {res['reward_title']} cho {res['child_name']}"
@@ -250,6 +307,9 @@ class TelegramBotWorker:
         text = str(msg.get("text", "")).strip()
         if not text.startswith("/"):
             return
+        if not await self._is_family_active():
+            await self.send_message("⚠️ Tài khoản gia đình đã hết hạn hoặc đang tạm khóa.")
+            return
 
         cmd, *rest = text.split(" ", 1)
         arg = rest[0].strip() if rest else ""
@@ -273,10 +333,10 @@ class TelegramBotWorker:
                 "• /standby — tắt TV qua HDMI-CEC"
             )
         elif cmd in ("/report", "/baocao"):
-            report_text = await build_daily_report_text(self.app_state.db)
+            report_text = await build_daily_report_text(self.app_state.db, family_id=self.family_id)
             await self.send_message(report_text)
         elif cmd in ("/status", "/trangthai"):
-            devs = self.app_state.hub.list_device_states()
+            devs = self.app_state.hub.list_device_states(family_id=self.family_id)
             if len(devs) > 1:
                 lines = ["📺 Trạng thái các thiết bị Pipo KidTV"]
                 for d in devs:
@@ -289,9 +349,15 @@ class TelegramBotWorker:
                     )
                 reply = "\n".join(lines)
             else:
-                s = self.app_state.hub.tv_live_state
+                s = self.app_state.hub.snapshot_live(family_id=self.family_id)
+                dev_name = str(s.get("device_name") or "FPT Play 650")
+                header = (
+                    f"📺 Trạng thái {dev_name}"
+                    if "tv" in dev_name.lower()
+                    else f"📺 Trạng thái TV {dev_name}"
+                )
                 reply = (
-                    f"📺 Trạng thái TV FPT Play 650\n"
+                    f"{header}\n"
                     f"• Kết nối: {'Online' if s['online'] else 'Offline'}\n"
                     f"• Chế độ: {s['mode']}\n"
                     f"• Bé: {s.get('active_child_name') or '—'}\n"
@@ -302,31 +368,68 @@ class TelegramBotWorker:
         elif cmd in ("/msg", "/nhan") and arg:
             await send_tv_message(
                 self.app_state,
+                family_id=self.family_id,
                 text=arg,
                 display_type="banner",
                 tts=True,
                 duration_sec=20,
                 sender="Bố Mẹ (Telegram)",
+                actor_kind="bot",
             )
             await self.send_message(f"💬 Đã gửi banner lên TV: {arg}")
         elif cmd == "/popup" and arg:
             await send_tv_message(
                 self.app_state,
+                family_id=self.family_id,
                 text=arg,
                 display_type="popup",
                 tts=True,
                 duration_sec=0,
                 sender="Bố Mẹ (Telegram)",
+                actor_kind="bot",
             )
             await self.send_message(f"📢 Đã gửi popup bắt OK lên TV: {arg}")
         elif cmd in ("/lock", "/khoa"):
-            await send_lock_command(self.app_state)
+            await send_lock_command(self.app_state, family_id=self.family_id)
+            await write_audit(
+                self.app_state.db,
+                family_id=self.family_id,
+                category="control",
+                action="lock",
+                summary="Telegram Bot gửi lệnh khóa màn hình TV",
+                actor_name="Telegram Bot",
+                actor_kind="bot",
+                target_type="device",
+                target_id="all",
+            )
             await self.send_message("🔒 Đã gửi lệnh khóa TV!")
         elif cmd in ("/adult", "/nguoilon"):
-            await send_adult_mode_command(self.app_state, True, 120)
+            await send_adult_mode_command(self.app_state, True, 120, family_id=self.family_id)
+            await write_audit(
+                self.app_state.db,
+                family_id=self.family_id,
+                category="control",
+                action="adult_mode_on",
+                summary="Telegram Bot bật chế độ Người lớn (120 phút)",
+                actor_name="Telegram Bot",
+                actor_kind="bot",
+                target_type="device",
+                target_id="all",
+            )
             await self.send_message("👨‍👩‍👧 Đã bật Chế độ Người lớn (120 phút)!")
         elif cmd == "/standby":
-            await send_standby_command(self.app_state)
+            await send_standby_command(self.app_state, family_id=self.family_id)
+            await write_audit(
+                self.app_state.db,
+                family_id=self.family_id,
+                category="control",
+                action="standby",
+                summary="Telegram Bot đưa TV về chế độ chờ (HDMI-CEC)",
+                actor_name="Telegram Bot",
+                actor_kind="bot",
+                target_type="device",
+                target_id="all",
+            )
             await self.send_message("⏻ Đã gửi lệnh Standby (HDMI-CEC)!")
         elif cmd in ("/approve", "/duyet"):
             parts = arg.split()
@@ -334,7 +437,13 @@ class TelegramBotWorker:
                 rd_id = parts[0]
                 try:
                     res = await decide_reward_redemption(
-                        self.app_state, rd_id, "fulfill", decided_by="telegram"
+                        self.app_state,
+                        rd_id,
+                        "fulfill",
+                        decided_by="telegram",
+                        decided_by_name="Telegram Bot",
+                        actor_kind="bot",
+                        family_id=self.family_id,
                     )
                     await self.send_message(
                         f"✅ Đã trao {res['reward_icon']} {res['reward_title']} cho {res['child_name']}!"
@@ -346,7 +455,14 @@ class TelegramBotWorker:
                 mins = int(parts[1]) if len(parts) == 2 else None
                 try:
                     res = await decide_overtime_request(
-                        self.app_state, req_id, "approve", mins, decided_by="telegram"
+                        self.app_state,
+                        req_id,
+                        "approve",
+                        mins,
+                        decided_by="telegram",
+                        decided_by_name="Telegram Bot",
+                        actor_kind="bot",
+                        family_id=self.family_id,
                     )
                     await self.send_message(f"✅ Đã duyệt +{res['approved_minutes']} phút cho {res.get('child_name', '')}!")
                 except Exception as exc:
@@ -358,7 +474,13 @@ class TelegramBotWorker:
             if req_id.startswith("rd_"):
                 try:
                     res = await decide_reward_redemption(
-                        self.app_state, req_id, "reject", decided_by="telegram"
+                        self.app_state,
+                        req_id,
+                        "reject",
+                        decided_by="telegram",
+                        decided_by_name="Telegram Bot",
+                        actor_kind="bot",
+                        family_id=self.family_id,
                     )
                     await self.send_message(
                         f"↩️ Đã hủy đổi {res['reward_title']} và hoàn {res['refunded_stars']} ⭐ cho {res['child_name']}."
@@ -368,22 +490,37 @@ class TelegramBotWorker:
             else:
                 try:
                     res = await decide_overtime_request(
-                        self.app_state, req_id, "deny", None, decided_by="telegram"
+                        self.app_state,
+                        req_id,
+                        "deny",
+                        None,
+                        decided_by="telegram",
+                        decided_by_name="Telegram Bot",
+                        actor_kind="bot",
+                        family_id=self.family_id,
                     )
                     await self.send_message(f"❌ Đã từ chối yêu cầu của {res.get('child_name', '')}.")
                 except Exception as exc:
                     await self.send_message(f"❌ Lỗi: {exc}")
         elif cmd in ("/qua", "/quatang"):
-            pending = await list_pending_redemptions(self.app_state.db)
+            pending = await list_pending_redemptions(self.app_state.db, family_id=self.family_id)
             await self.send_message(format_pending_redemptions_text(pending))
         elif cmd in ("/trao", "/fulfill"):
-            rd_id, err_msg = await resolve_pending_redemption_id(self.app_state.db, arg)
+            rd_id, err_msg = await resolve_pending_redemption_id(
+                self.app_state.db, arg, family_id=self.family_id
+            )
             if not rd_id:
                 await self.send_message(err_msg)
                 return
             try:
                 res = await decide_reward_redemption(
-                    self.app_state, rd_id, "fulfill", decided_by="telegram"
+                    self.app_state,
+                    rd_id,
+                    "fulfill",
+                    decided_by="telegram",
+                    decided_by_name="Telegram Bot",
+                    actor_kind="bot",
+                    family_id=self.family_id,
                 )
                 await self.send_message(
                     f"✅ Đã trao {res['reward_icon']} {res['reward_title']} cho {res['child_name']}!"
@@ -391,13 +528,21 @@ class TelegramBotWorker:
             except Exception as exc:
                 await self.send_message(f"❌ Không xác nhận được: {exc}")
         elif cmd in ("/huyqua", "/refund"):
-            rd_id, err_msg = await resolve_pending_redemption_id(self.app_state.db, arg)
+            rd_id, err_msg = await resolve_pending_redemption_id(
+                self.app_state.db, arg, family_id=self.family_id
+            )
             if not rd_id:
                 await self.send_message(err_msg)
                 return
             try:
                 res = await decide_reward_redemption(
-                    self.app_state, rd_id, "reject", decided_by="telegram"
+                    self.app_state,
+                    rd_id,
+                    "reject",
+                    decided_by="telegram",
+                    decided_by_name="Telegram Bot",
+                    actor_kind="bot",
+                    family_id=self.family_id,
                 )
                 await self.send_message(
                     f"↩️ Đã hủy đổi {res['reward_title']} và hoàn {res['refunded_stars']} ⭐ cho {res['child_name']}."
@@ -416,7 +561,8 @@ class TelegramBotWorker:
                     await self.send_message("Số phút cộng thêm phải từ 1 đến 180.")
                     return
                 profiles = await self.app_state.db.fetch_all(
-                    "SELECT id, name FROM child_profiles WHERE archived = 0"
+                    "SELECT id, name FROM child_profiles WHERE family_id = ? AND archived = 0",
+                    (self.family_id,),
                 )
                 matched = next(
                     (
@@ -429,8 +575,24 @@ class TelegramBotWorker:
                 if not matched:
                     await self.send_message(f"Không tìm thấy hồ sơ bé '{' '.join(toks[:-1])}'.")
                     return
-                await grant_bonus_minutes(self.app_state, matched["id"], mins)
-                await self.app_state.hub.broadcast_to_parents("config_updated", {"scope": "usage"})
+                await grant_bonus_minutes(
+                    self.app_state, matched["id"], mins, family_id=self.family_id
+                )
+                await write_audit(
+                    self.app_state.db,
+                    family_id=self.family_id,
+                    category="control",
+                    action="add_minutes",
+                    summary=f"Telegram Bot cộng +{mins} phút cho {matched['name']}",
+                    actor_name="Telegram Bot",
+                    actor_kind="bot",
+                    target_type="child",
+                    target_id=matched["id"],
+                    meta={"minutes": mins},
+                )
+                await self.app_state.hub.broadcast_to_parents(
+                    "config_updated", {"scope": "usage"}, family_id=self.family_id
+                )
                 await self.send_message(f"🎁 Đã cộng +{mins} phút cho {matched['name']}!")
             else:
                 await self.send_message('Cú pháp: /them "Tên bé" <số_phút>')

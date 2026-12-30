@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BookOpen, MessageSquare, Settings, Tv, Users } from "lucide-react";
+import {
+  AlertTriangle,
+  BookOpen,
+  Crown,
+  Home,
+  MessageSquare,
+  Settings,
+  Tv,
+  Users,
+} from "lucide-react";
 import { AlertProvider, useAlert } from "./contexts/AlertContext";
+import { AuthProvider, useAuth } from "./contexts/AuthContext";
 import { ApiError, api, setUnauthorizedHandler } from "./lib/api";
 import { connectParentWs } from "./lib/ws";
 import type {
@@ -10,6 +20,9 @@ import type {
   AnalyticsSummary,
   ChildProfile,
   ExamPackSummary,
+  FamilyAiUsage,
+  FamilyMember,
+  FamilySummary,
   LiveState,
   ManagedDevice,
   MessageTemplate,
@@ -20,6 +33,7 @@ import type {
   TabKey,
   TvMessage,
 } from "./types";
+import { AdminConsole } from "./components/admin/AdminConsole";
 import { LoginScreen } from "./components/LoginScreen";
 import { LiveTab } from "./components/LiveTab";
 import { MessagesTab } from "./components/MessagesTab";
@@ -43,9 +57,9 @@ const EMPTY_LIVE: LiveState = {
 
 function AppContent() {
   const { showAlert } = useAlert();
-  const [authChecked, setAuthChecked] = useState(false);
-  const [authenticated, setAuthenticated] = useState(false);
+  const { authChecked, authenticated, me, refreshMe, setLoggedIn, setLoggedOut } = useAuth();
   const [activeTab, setActiveTab] = useState<TabKey>("live");
+  const [viewMode, setViewMode] = useState<"family" | "admin">("family");
 
   const [live, setLive] = useState<LiveState>(EMPTY_LIVE);
   const [devices, setDevices] = useState<ManagedDevice[]>([]);
@@ -56,7 +70,6 @@ function AppContent() {
   const [messages, setMessages] = useState<TvMessage[]>([]);
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
-  // Bumped on every refresh so BankTab reloads the page of questions it is showing.
   const [refreshKey, setRefreshKey] = useState(0);
   const [examPacks, setExamPacks] = useState<ExamPackSummary[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
@@ -67,6 +80,9 @@ function AppContent() {
   const [aiCatalog, setAiCatalog] = useState<Record<AiProvider, AiProviderCatalogItem>>(
     {} as Record<AiProvider, AiProviderCatalogItem>,
   );
+  const [familySummary, setFamilySummary] = useState<FamilySummary | null>(null);
+  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
+  const [aiUsage, setAiUsage] = useState<FamilyAiUsage | null>(null);
 
   const authenticatedRef = useRef(false);
   const analyticsDaysRef = useRef(analyticsDays);
@@ -80,35 +96,50 @@ function AppContent() {
   }, [analyticsDays, analyticsChildId]);
 
   const handleSessionEnded = useCallback(() => {
-    // Several requests fail together when a session ends: react to the first one only.
     if (!authenticatedRef.current) return;
     authenticatedRef.current = false;
-    setAuthenticated(false);
+    setLoggedOut();
+    setViewMode("family");
     showAlert("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", { type: "warning" });
-  }, [showAlert]);
+  }, [setLoggedOut, showAlert]);
 
   useEffect(() => {
     setUnauthorizedHandler(handleSessionEnded);
     return () => setUnauthorizedHandler(null);
   }, [handleSessionEnded]);
 
+  const isSuperAdmin = Boolean(me?.permissions.manage_platform);
+  const isFamilyActive = me
+    ? me.family.status === "active" || me.permissions.manage_platform
+    : true;
+
+  useEffect(() => {
+    if (!isSuperAdmin && viewMode === "admin") {
+      setViewMode("family");
+    }
+  }, [isSuperAdmin, viewMode]);
+
   const loadAll = useCallback(async () => {
     setRefreshKey((k) => k + 1);
     try {
-      const [lv, dv, pr, ot, rw, ms, tp, sb, ep, an, st, aiRes] = await Promise.all([
-        api.getLive(),
-        api.listDevices().catch(() => ({ devices: [] as ManagedDevice[] })),
-        api.listProfiles(),
-        api.listOvertime("pending"),
-        api.getRewardsOverview().catch(() => null),
-        api.listMessages(),
-        api.listTemplates(),
-        api.listSubjects(),
-        api.listExamPacks(),
-        api.getAnalytics(analyticsDaysRef.current, analyticsChildRef.current || undefined),
-        api.getSystemSettings(),
-        api.listAiConnections(),
-      ]);
+      const [lv, dv, pr, ot, rw, ms, tp, sb, ep, an, st, aiRes, famSum, famMem, famAi] =
+        await Promise.all([
+          api.getLive(),
+          api.listDevices().catch(() => ({ devices: [] as ManagedDevice[] })),
+          api.listProfiles(),
+          api.listOvertime("pending"),
+          api.getRewardsOverview().catch(() => null),
+          api.listMessages(),
+          api.listTemplates(),
+          api.listSubjects(),
+          api.listExamPacks(),
+          api.getAnalytics(analyticsDaysRef.current, analyticsChildRef.current || undefined),
+          api.getSystemSettings(),
+          api.listAiConnections(),
+          api.getFamilySummary().catch(() => null),
+          api.listFamilyMembers().catch(() => null),
+          api.getFamilyAiUsage().catch(() => null),
+        ]);
       setLive(lv);
       const nextDevices =
         Array.isArray(dv.devices) && dv.devices.length > 0
@@ -131,8 +162,11 @@ function AppContent() {
       setSettings(st);
       setAiConnections(aiRes.connections);
       setAiCatalog(aiRes.catalog);
+      setFamilySummary(famSum && "family" in famSum ? famSum : null);
+      setFamilyMembers(famMem && Array.isArray(famMem.members) ? famMem.members : []);
+      setAiUsage(famAi && "month" in famAi ? famAi : null);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) return; // handleSessionEnded already told the user
+      if (err instanceof ApiError && err.status === 401) return;
       showAlert(err instanceof Error ? err.message : "Không tải được dữ liệu", { type: "error" });
     }
   }, [showAlert]);
@@ -197,10 +231,17 @@ function AppContent() {
 
   const reloadSystem = useCallback(async () => {
     try {
-      const [st, aiRes] = await Promise.all([api.getSystemSettings(), api.listAiConnections()]);
+      const [st, aiRes, famSum, famAi] = await Promise.all([
+        api.getSystemSettings(),
+        api.listAiConnections(),
+        api.getFamilySummary().catch(() => null),
+        api.getFamilyAiUsage().catch(() => null),
+      ]);
       setSettings(st);
       setAiConnections(aiRes.connections);
       setAiCatalog(aiRes.catalog);
+      setFamilySummary(famSum && "family" in famSum ? famSum : null);
+      setAiUsage(famAi && "month" in famAi ? famAi : null);
     } catch {
       // ignore transient WS reload failures
     }
@@ -219,20 +260,6 @@ function AppContent() {
     },
     [showAlert],
   );
-
-  useEffect(() => {
-    void api
-      .authStatus()
-      .then((res) => {
-        setAuthenticated(res.authenticated);
-      })
-      .catch(() => {
-        setAuthenticated(false);
-      })
-      .finally(() => {
-        setAuthChecked(true);
-      });
-  }, []);
 
   useEffect(() => {
     if (!authenticated) return;
@@ -289,8 +316,9 @@ function AppContent() {
             void reloadRewards();
           } else if (scope === "subjects") {
             void reloadSubjectsAndBank();
-          } else if (scope === "system") {
+          } else if (scope === "system" || scope === "license") {
             void reloadSystem();
+            void refreshMe();
           } else {
             void loadAll();
           }
@@ -320,6 +348,7 @@ function AppContent() {
     reloadRewards,
     reloadSubjectsAndBank,
     reloadSystem,
+    refreshMe,
     showAlert,
     handleSessionEnded,
   ]);
@@ -335,7 +364,7 @@ function AppContent() {
   }
 
   if (!authenticated) {
-    return <LoginScreen onLoggedIn={() => setAuthenticated(true)} />;
+    return <LoginScreen onLoggedIn={() => void setLoggedIn()} />;
   }
 
   const pendingRewardCount = (rewardsOverview?.redemptions ?? []).filter(
@@ -357,104 +386,190 @@ function AppContent() {
     sys: "Báo cáo & tích hợp",
   };
 
+  const roleBadgeLabel =
+    me?.user.role === "super_admin"
+      ? "Super Admin"
+      : me?.user.role === "owner"
+        ? "Chủ nhà"
+        : "Thành viên";
+
+  const showAdminConsole = viewMode === "admin" && isSuperAdmin;
+
   return (
-    <div className="app-shell">
-      <header className="app-header">
+    <div className={`app-shell ${showAdminConsole ? "admin-wide" : ""}`}>
+      <header className="app-header" style={{ flexWrap: "wrap", rowGap: 8 }}>
         <div className="brand-mark">
           <span className="pink-dot" aria-hidden="true" />
-          <div>
+          <div style={{ minWidth: 0 }}>
             <div className="brand-text">
               PIPO <span style={{ color: "var(--pipo-pink)" }}>KidTV</span>
             </div>
-            <div className="brand-sub">{subtitleMap[activeTab]}</div>
+            <div className="header-user-meta">
+              {me ? `${me.family.name} · ${me.user.avatar_emoji} ${me.user.display_name} (${roleBadgeLabel})` : subtitleMap[activeTab]}
+            </div>
           </div>
         </div>
-        <span
-          className={`box-pill ${
-            (devices.length > 0 ? devices.some((d) => d.online) : live.online) ? "" : "offline"
-          }`}
-        >
-          <span className="box-dot" aria-hidden="true" />
-          {devices.length > 1
-            ? `${devices.filter((d) => d.online).length}/${devices.length} thiết bị`
-            : live.online
-              ? (devices[0]?.name || "Box 650")
-              : "Chờ TV"}
-        </span>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {isSuperAdmin ? (
+            <div className="mode-switcher" role="tablist" aria-label="Chuyển chế độ xem">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === "family"}
+                className={`mode-switch-btn ${viewMode === "family" ? "active" : ""}`}
+                onClick={() => setViewMode("family")}
+              >
+                <Home size={13} /> Nhà của tôi
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === "admin"}
+                className={`mode-switch-btn ${viewMode === "admin" ? "active" : ""}`}
+                onClick={() => setViewMode("admin")}
+              >
+                <Crown size={13} /> Quản trị hệ thống
+              </button>
+            </div>
+          ) : null}
+
+          {!showAdminConsole ? (
+            <span
+              className={`box-pill ${
+                (devices.length > 0 ? devices.some((d) => d.online) : live.online) ? "" : "offline"
+              }`}
+            >
+              <span className="box-dot" aria-hidden="true" />
+              {devices.length > 1
+                ? `${devices.filter((d) => d.online).length}/${devices.length} thiết bị`
+                : live.online
+                  ? (devices[0]?.name || "Box 650")
+                  : "Chờ TV"}
+            </span>
+          ) : null}
+        </div>
       </header>
 
       <main className="app-main">
-        {activeTab === "live" ? (
-          <LiveTab
-            live={live}
-            devices={devices}
-            selectedDeviceId={selectedDeviceId}
-            onSelectDevice={setSelectedDeviceId}
-            profiles={profiles}
-            pendingRequests={pendingRequests}
-            rewardsOverview={rewardsOverview}
-            onRefresh={() => void loadAll()}
-            onOpenProfiles={() => setActiveTab("profile")}
+        {showAdminConsole ? (
+          <AdminConsole
+            onBackToFamily={() => setViewMode("family")}
+            onDataChanged={() => void loadAll()}
           />
-        ) : null}
-        {activeTab === "msg" ? (
-          <MessagesTab
-            messages={messages}
-            templates={templates}
-            devices={devices}
-            onRefresh={() => void loadAll()}
-          />
-        ) : null}
-        {activeTab === "profile" ? (
-          <ProfilesTab
-            profiles={profiles}
-            subjects={subjects}
-            examPacks={examPacks}
-            onRefresh={() => void loadAll()}
-          />
-        ) : null}
-        {activeTab === "bank" ? (
-          <BankTab
-            subjects={subjects}
-            refreshKey={refreshKey}
-            profiles={profiles}
-            examPacks={examPacks}
-            aiConnections={aiConnections}
-            aiConfigured={Boolean(settings?.ai_api_key_set) || aiConnections.some((c) => c.enabled)}
-            onRefresh={() => void loadAll()}
-          />
-        ) : null}
-        {activeTab === "sys" ? (
-          <SystemTab
-            live={live}
-            devices={devices}
-            analytics={analytics}
-            analyticsDays={analyticsDays}
-            analyticsChildId={analyticsChildId}
-            onAnalyticsFilterChange={(days, childId) => void handleAnalyticsFilterChange(days, childId)}
-            settings={settings}
-            aiConnections={aiConnections}
-            aiCatalog={aiCatalog}
-            onRefresh={() => void loadAll()}
-            onLoggedOut={() => setAuthenticated(false)}
-          />
-        ) : null}
+        ) : (
+          <>
+            {/* License / Expiry Banners */}
+            {me && me.family.status !== "active" ? (
+              <div className="status-banner danger" role="alert">
+                <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+                <div>
+                  {me.family.status === "suspended"
+                    ? "Tài khoản gia đình đang tạm khóa — chỉ cho phép xem."
+                    : "Tài khoản gia đình đã hết hạn sử dụng — chỉ cho phép xem."}{" "}
+                  Chế độ khóa trên TV đã tạm ngừng tự động để không ảnh hưởng sinh hoạt gia đình.
+                </div>
+              </div>
+            ) : familySummary?.family.expiring_soon ? (
+              <div className="status-banner warning" role="status">
+                <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+                <div>
+                  Gói sử dụng của gia đình còn{" "}
+                  <strong>{Math.max(0, familySummary.family.days_left ?? 0)} ngày</strong>. Vui lòng liên hệ quản trị viên để gia hạn sớm.
+                </div>
+              </div>
+            ) : null}
+
+            {activeTab === "live" ? (
+              <LiveTab
+                live={live}
+                devices={devices}
+                selectedDeviceId={selectedDeviceId}
+                onSelectDevice={setSelectedDeviceId}
+                profiles={profiles}
+                pendingRequests={pendingRequests}
+                rewardsOverview={rewardsOverview}
+                isFamilyActive={isFamilyActive}
+                onRefresh={() => void loadAll()}
+                onOpenProfiles={() => setActiveTab("profile")}
+              />
+            ) : null}
+            {activeTab === "msg" ? (
+              <MessagesTab
+                messages={messages}
+                templates={templates}
+                devices={devices}
+                onRefresh={() => void loadAll()}
+              />
+            ) : null}
+            {activeTab === "profile" ? (
+              <ProfilesTab
+                profiles={profiles}
+                subjects={subjects}
+                examPacks={examPacks}
+                maxChildren={familySummary?.limits.max_children ?? me?.family.limits.max_children ?? 99}
+                isFamilyActive={isFamilyActive}
+                onRefresh={() => void loadAll()}
+              />
+            ) : null}
+            {activeTab === "bank" ? (
+              <BankTab
+                subjects={subjects}
+                refreshKey={refreshKey}
+                profiles={profiles}
+                examPacks={examPacks}
+                aiConnections={aiConnections}
+                aiConfigured={Boolean(settings?.ai_api_key_set) || aiConnections.some((c) => c.enabled)}
+                isSuperAdmin={isSuperAdmin}
+                aiUsage={aiUsage}
+                isFamilyActive={isFamilyActive}
+                onRefresh={() => void loadAll()}
+              />
+            ) : null}
+            {activeTab === "sys" ? (
+              <SystemTab
+                live={live}
+                devices={devices}
+                analytics={analytics}
+                analyticsDays={analyticsDays}
+                analyticsChildId={analyticsChildId}
+                onAnalyticsFilterChange={(days, childId) => void handleAnalyticsFilterChange(days, childId)}
+                settings={settings}
+                aiConnections={aiConnections}
+                aiCatalog={aiCatalog}
+                me={me}
+                familySummary={familySummary}
+                familyMembers={familyMembers}
+                aiUsage={aiUsage}
+                auditRefreshKey={refreshKey}
+                onProfileUpdated={() => void refreshMe()}
+                onRefresh={() => void loadAll()}
+                onLoggedOut={() => {
+                  setLoggedOut();
+                  setViewMode("family");
+                }}
+              />
+            ) : null}
+          </>
+        )}
       </main>
 
-      <nav className="bottom-nav" aria-label="Điều hướng chính">
-        {navItems.map(({ key, label, icon: Icon, badge }) => (
-          <button
-            key={key}
-            type="button"
-            className={`nav-item ${activeTab === key ? "active" : ""}`}
-            onClick={() => setActiveTab(key)}
-          >
-            <Icon size={20} />
-            <span>{label}</span>
-            {badge && badge > 0 ? <span className="nav-dot">{badge}</span> : null}
-          </button>
-        ))}
-      </nav>
+      {!showAdminConsole ? (
+        <nav className="bottom-nav" aria-label="Điều hướng chính">
+          {navItems.map(({ key, label, icon: Icon, badge }) => (
+            <button
+              key={key}
+              type="button"
+              className={`nav-item ${activeTab === key ? "active" : ""}`}
+              onClick={() => setActiveTab(key)}
+            >
+              <Icon size={20} />
+              <span>{label}</span>
+              {badge && badge > 0 ? <span className="nav-dot">{badge}</span> : null}
+            </button>
+          ))}
+        </nav>
+      ) : null}
     </div>
   );
 }
@@ -462,7 +577,9 @@ function AppContent() {
 export default function App() {
   return (
     <AlertProvider>
-      <AppContent />
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
     </AlertProvider>
   );
 }

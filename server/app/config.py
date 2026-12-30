@@ -30,3 +30,5 @@ class Settings(BaseSettings):
     tv_apk_version_code: int = 15
     tv_apk_version_name: str = "1.4.1"
     tv_device_ip: str = "192.168.1.65"
+    public_base_url: str = ""
+    max_active_bots: int = 50

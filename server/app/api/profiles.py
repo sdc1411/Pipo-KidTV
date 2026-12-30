@@ -9,10 +9,12 @@ from typing import Any
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 
-from app.db.database import is_allowed_by_default
+from app.audit import actor_label, audit_from_principal
+from app.db.database import OWNER_FAMILY_ID, is_allowed_by_default
+from app.licensing import ensure_quota
 from app.quiz.engine import compute_daily_limit_min, get_or_create_daily_usage
 from app.quiz.grades import normalize_grade, sanitize_quiz_grades
-from app.security import ParentDep, hash_secret
+from app.security import ActiveFamilyDep, ParentDep, Principal, hash_secret
 from app.services import redeem_child_stars
 from app.timeutil import now_iso, parse_hhmm, today_str
 
@@ -91,15 +93,17 @@ async def serialize_profile(db: Any, row: dict[str, Any], *, include_pin_hash: b
         "SELECT * FROM blocked_schedules WHERE child_id = ? ORDER BY start_hhmm",
         (row["id"],),
     )
+    child_fam = row.get("family_id") or OWNER_FAMILY_ID
     apps = await db.fetch_all(
         """
         SELECT a.package_name, a.label, a.is_system_locked, a.last_seen_at, r.allowed
         FROM tv_apps a
         LEFT JOIN child_app_rules r
-            ON r.package_name = a.package_name AND r.child_id = ?
+            ON r.family_id = a.family_id AND r.package_name = a.package_name AND r.child_id = ?
+        WHERE a.family_id = ?
         ORDER BY a.is_system_locked DESC, a.label ASC
         """,
-        (row["id"],),
+        (row["id"], child_fam),
     )
     today = today_str(db.settings.timezone)
     usage = await get_or_create_daily_usage(db, row["id"], today)
@@ -188,42 +192,54 @@ async def serialize_profile(db: Any, row: dict[str, Any], *, include_pin_hash: b
 
 
 async def _notify_config_changed(request: Request) -> None:
-    await request.app.state.hub.broadcast_to_tv("config_updated", {"scope": "profiles"})
-    await request.app.state.hub.broadcast_to_parents("config_updated", {"scope": "profiles"})
+    fam_id = request.state.family_id
+    await request.app.state.hub.broadcast_to_tv(
+        "config_updated", {"scope": "profiles"}, family_id=fam_id
+    )
+    await request.app.state.hub.broadcast_to_parents(
+        "config_updated", {"scope": "profiles"}, family_id=fam_id
+    )
 
 
 @router.get("")
 async def list_profiles(request: Request) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
     rows = await db.fetch_all(
-        "SELECT * FROM child_profiles WHERE archived = 0 ORDER BY sort_order, created_at"
+        "SELECT * FROM child_profiles WHERE family_id = ? AND archived = 0 ORDER BY sort_order, created_at",
+        (fam_id,),
     )
     items = [await serialize_profile(db, r) for r in rows]
     return {"profiles": items}
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, dependencies=[ActiveFamilyDep])
 async def create_profile(body: ProfileCreate, request: Request) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
+    await ensure_quota(db, fam_id, "children")
     if body.unlock_mode not in ("session", "daily"):
         raise HTTPException(status_code=400, detail="unlock_mode phải là 'session' hoặc 'daily'.")
     pid = f"kid_{uuid.uuid4().hex[:8]}"
     gg = normalize_grade(body.grade_group or body.grade)
     qg = sanitize_quiz_grades(body.quiz_grades, gg)
-    subjects = await db.fetch_all("SELECT id FROM subjects")
+    subjects = await db.fetch_all(
+        "SELECT id FROM subjects WHERE family_id IS NULL OR family_id = ?",
+        (fam_id,),
+    )
     weights = {s["id"]: (50 if s["id"] in ("math", "eng") else 0) for s in subjects}
     ts = now_iso(db.settings.timezone)
-
     await db.conn.execute(
         """
         INSERT INTO child_profiles (
-            id, name, grade, grade_group, quiz_grades_json, avatar, color, bg_soft,
+            id, family_id, name, grade, grade_group, quiz_grades_json, avatar, color, bg_soft,
             unlock_mode, require_quiz_to_unlock, questions_to_unlock, session_duration_min,
             weekday_limit_min, weekend_limit_min, subject_weights_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             pid,
+            fam_id,
             body.name.strip(),
             gg,
             gg,
@@ -241,28 +257,45 @@ async def create_profile(body: ProfileCreate, request: Request) -> dict:
             ts,
         ),
     )
-    apps = await db.fetch_all("SELECT package_name, is_system_locked FROM tv_apps")
+    apps = await db.fetch_all(
+        "SELECT package_name, is_system_locked FROM tv_apps WHERE family_id = ?",
+        (fam_id,),
+    )
     for app_row in apps:
         await db.conn.execute(
-            "INSERT OR IGNORE INTO child_app_rules (child_id, package_name, allowed) VALUES (?, ?, ?)",
+            "INSERT OR IGNORE INTO child_app_rules (family_id, child_id, package_name, allowed) VALUES (?, ?, ?, ?)",
             (
+                fam_id,
                 pid,
                 app_row["package_name"],
                 1 if is_allowed_by_default(app_row["package_name"], bool(app_row["is_system_locked"])) else 0,
             ),
         )
     await db.conn.commit()
+    principal: Principal = request.state.principal
+    await audit_from_principal(
+        db,
+        principal,
+        category="profile",
+        action="create",
+        summary=f"{actor_label(principal)} tạo hồ sơ bé {body.name.strip()} ({gg})",
+        target_type="child",
+        target_id=pid,
+        meta={"name": body.name.strip(), "grade": gg},
+    )
     await _notify_config_changed(request)
     row = await db.fetch_one("SELECT * FROM child_profiles WHERE id = ?", (pid,))
     assert row is not None
     return await serialize_profile(db, row)
 
 
-@router.patch("/{profile_id}")
+@router.patch("/{profile_id}", dependencies=[ActiveFamilyDep])
 async def update_profile(profile_id: str, body: ProfilePatch, request: Request) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
     existing = await db.fetch_one(
-        "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,)
+        "SELECT * FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+        (profile_id, fam_id),
     )
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
@@ -329,30 +362,61 @@ async def update_profile(profile_id: str, body: ProfilePatch, request: Request) 
 
     if updates:
         set_clause = ", ".join(f"{k} = ?" for k in updates)
-        params = (*updates.values(), profile_id)
-        await db.execute(f"UPDATE child_profiles SET {set_clause} WHERE id = ?", params)
+        params = (*updates.values(), profile_id, fam_id)
+        await db.execute(
+            f"UPDATE child_profiles SET {set_clause} WHERE id = ? AND family_id = ?", params
+        )
         await _notify_config_changed(request)
 
-    row = await db.fetch_one("SELECT * FROM child_profiles WHERE id = ?", (profile_id,))
+    row = await db.fetch_one(
+        "SELECT * FROM child_profiles WHERE id = ? AND family_id = ?", (profile_id, fam_id)
+    )
     assert row is not None
     return await serialize_profile(db, row)
 
 
-@router.delete("/{profile_id}")
+@router.delete("/{profile_id}", dependencies=[ActiveFamilyDep])
 async def delete_profile(profile_id: str, request: Request) -> dict:
     db = request.app.state.db
-    cnt = await db.fetch_one("SELECT COUNT(*) AS c FROM child_profiles WHERE archived = 0")
+    fam_id = request.state.family_id
+    exists = await db.fetch_one(
+        "SELECT id, name FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+        (profile_id, fam_id),
+    )
+    if not exists:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
+    cnt = await db.fetch_one(
+        "SELECT COUNT(*) AS c FROM child_profiles WHERE family_id = ? AND archived = 0",
+        (fam_id,),
+    )
     if cnt and int(cnt["c"]) <= 1:
         raise HTTPException(status_code=400, detail="Cần giữ lại ít nhất 1 hồ sơ bé.")
-    await db.execute("UPDATE child_profiles SET archived = 1 WHERE id = ?", (profile_id,))
+    await db.execute(
+        "UPDATE child_profiles SET archived = 1 WHERE id = ? AND family_id = ?",
+        (profile_id, fam_id),
+    )
+    principal: Principal = request.state.principal
+    await audit_from_principal(
+        db,
+        principal,
+        category="profile",
+        action="delete",
+        summary=f"{actor_label(principal)} xóa hồ sơ bé {exists['name']}",
+        target_type="child",
+        target_id=profile_id,
+    )
     await _notify_config_changed(request)
     return {"ok": True}
 
 
-@router.post("/{profile_id}/schedules", status_code=status.HTTP_201_CREATED)
+@router.post("/{profile_id}/schedules", status_code=status.HTTP_201_CREATED, dependencies=[ActiveFamilyDep])
 async def add_schedule(profile_id: str, body: ScheduleCreate, request: Request) -> dict:
     db = request.app.state.db
-    exists = await db.fetch_one("SELECT id FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,))
+    fam_id = request.state.family_id
+    exists = await db.fetch_one(
+        "SELECT id FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+        (profile_id, fam_id),
+    )
     if not exists:
         raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
     try:
@@ -381,10 +445,18 @@ async def add_schedule(profile_id: str, body: ScheduleCreate, request: Request) 
     }
 
 
-@router.patch("/schedules/{schedule_id}")
+@router.patch("/schedules/{schedule_id}", dependencies=[ActiveFamilyDep])
 async def update_schedule(schedule_id: str, body: SchedulePatch, request: Request) -> dict:
     db = request.app.state.db
-    existing = await db.fetch_one("SELECT * FROM blocked_schedules WHERE id = ?", (schedule_id,))
+    fam_id = request.state.family_id
+    existing = await db.fetch_one(
+        """
+        SELECT s.* FROM blocked_schedules s
+        JOIN child_profiles p ON p.id = s.child_id
+        WHERE s.id = ? AND p.family_id = ?
+        """,
+        (schedule_id, fam_id),
+    )
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy khung giờ cấm.")
     data = body.model_dump(exclude_unset=True, exclude_none=True)
@@ -406,22 +478,41 @@ async def update_schedule(schedule_id: str, body: SchedulePatch, request: Reques
     return row
 
 
-@router.delete("/schedules/{schedule_id}")
+@router.delete("/schedules/{schedule_id}", dependencies=[ActiveFamilyDep])
 async def delete_schedule(schedule_id: str, request: Request) -> dict:
-    await request.app.state.db.execute("DELETE FROM blocked_schedules WHERE id = ?", (schedule_id,))
+    db = request.app.state.db
+    fam_id = request.state.family_id
+    existing = await db.fetch_one(
+        """
+        SELECT s.id FROM blocked_schedules s
+        JOIN child_profiles p ON p.id = s.child_id
+        WHERE s.id = ? AND p.family_id = ?
+        """,
+        (schedule_id, fam_id),
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy khung giờ cấm.")
+    await db.execute("DELETE FROM blocked_schedules WHERE id = ?", (schedule_id,))
     await _notify_config_changed(request)
     return {"ok": True}
 
 
-@router.put("/{profile_id}/apps/{package_name}")
+@router.put("/{profile_id}/apps/{package_name}", dependencies=[ActiveFamilyDep])
 async def update_app_rule(
     profile_id: str, package_name: str, body: AppRuleUpdate, request: Request
 ) -> dict:
     db = request.app.state.db
-    child = await db.fetch_one("SELECT id FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,))
+    fam_id = request.state.family_id
+    child = await db.fetch_one(
+        "SELECT id FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+        (profile_id, fam_id),
+    )
     if not child:
         raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
-    app_row = await db.fetch_one("SELECT * FROM tv_apps WHERE package_name = ?", (package_name,))
+    app_row = await db.fetch_one(
+        "SELECT * FROM tv_apps WHERE family_id = ? AND package_name = ?",
+        (fam_id, package_name),
+    )
     if not app_row:
         raise HTTPException(status_code=404, detail="Không tìm thấy ứng dụng trên TV.")
     if app_row["is_system_locked"] and body.allowed:
@@ -431,20 +522,25 @@ async def update_app_rule(
         )
     await db.execute(
         """
-        INSERT INTO child_app_rules (child_id, package_name, allowed)
-        VALUES (?, ?, ?)
+        INSERT INTO child_app_rules (family_id, child_id, package_name, allowed)
+        VALUES (?, ?, ?, ?)
         ON CONFLICT(child_id, package_name) DO UPDATE SET allowed = excluded.allowed
         """,
-        (profile_id, package_name, 1 if body.allowed else 0),
+        (fam_id, profile_id, package_name, 1 if body.allowed else 0),
     )
     await _notify_config_changed(request)
     return {"child_id": profile_id, "package_name": package_name, "allowed": body.allowed}
 
 
-@router.post("/{profile_id}/redeem-stars")
+@router.post("/{profile_id}/redeem-stars", dependencies=[ActiveFamilyDep])
 async def redeem_stars(profile_id: str, request: Request) -> dict:
     try:
-        res = await redeem_child_stars(request.app.state, profile_id, notify_tv=True)
+        res = await redeem_child_stars(
+            request.app.state,
+            profile_id,
+            family_id=request.state.family_id,
+            notify_tv=True,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc).strip("'\"")) from exc
     except ValueError as exc:
@@ -480,13 +576,15 @@ def _remove_old_avatar_file(media_dir: Path, avatar_url: str) -> None:
         target.unlink(missing_ok=True)
 
 
-@router.post("/{profile_id}/avatar")
+@router.post("/{profile_id}/avatar", dependencies=[ActiveFamilyDep])
 async def upload_profile_avatar(
     profile_id: str, request: Request, file: UploadFile = File(...)
 ) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
     existing = await db.fetch_one(
-        "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,)
+        "SELECT * FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+        (profile_id, fam_id),
     )
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
@@ -508,31 +606,59 @@ async def upload_profile_avatar(
     filename = f"avatar_{profile_id}_{uuid.uuid4().hex[:8]}{ext}"
     (media_dir / filename).write_bytes(data)
 
-    _remove_old_avatar_file(media_dir, str(existing.get("avatar_url") or ""))
+    old_url = str(existing.get("avatar_url") or "")
+    _remove_old_avatar_file(media_dir, old_url)
+    if old_url.startswith("/api/media/"):
+        await db.conn.execute(
+            "DELETE FROM media_files WHERE filename = ?",
+            (old_url.split("/api/media/", 1)[-1].strip(),),
+        )
     avatar_url = f"/api/media/{filename}"
-    await db.execute(
-        "UPDATE child_profiles SET avatar_url = ? WHERE id = ?",
-        (avatar_url, profile_id),
+    ts = now_iso(db.settings.timezone)
+    await db.conn.execute(
+        "INSERT OR REPLACE INTO media_files (filename, family_id, kind, created_at) VALUES (?, ?, 'avatar', ?)",
+        (filename, fam_id, ts),
     )
+    await db.conn.execute(
+        "UPDATE child_profiles SET avatar_url = ? WHERE id = ? AND family_id = ?",
+        (avatar_url, profile_id, fam_id),
+    )
+    await db.conn.commit()
     await _notify_config_changed(request)
-    updated = await db.fetch_one("SELECT * FROM child_profiles WHERE id = ?", (profile_id,))
+    updated = await db.fetch_one(
+        "SELECT * FROM child_profiles WHERE id = ? AND family_id = ?", (profile_id, fam_id)
+    )
     assert updated is not None
     return await serialize_profile(db, updated)
 
 
-@router.delete("/{profile_id}/avatar")
+@router.delete("/{profile_id}/avatar", dependencies=[ActiveFamilyDep])
 async def delete_profile_avatar(profile_id: str, request: Request) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
     existing = await db.fetch_one(
-        "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (profile_id,)
+        "SELECT * FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+        (profile_id, fam_id),
     )
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé.")
 
     media_dir: Path = request.app.state.settings.media_dir
-    _remove_old_avatar_file(media_dir, str(existing.get("avatar_url") or ""))
-    await db.execute("UPDATE child_profiles SET avatar_url = '' WHERE id = ?", (profile_id,))
+    old_url = str(existing.get("avatar_url") or "")
+    _remove_old_avatar_file(media_dir, old_url)
+    if old_url.startswith("/api/media/"):
+        await db.conn.execute(
+            "DELETE FROM media_files WHERE filename = ?",
+            (old_url.split("/api/media/", 1)[-1].strip(),),
+        )
+    await db.conn.execute(
+        "UPDATE child_profiles SET avatar_url = '' WHERE id = ? AND family_id = ?",
+        (profile_id, fam_id),
+    )
+    await db.conn.commit()
     await _notify_config_changed(request)
-    updated = await db.fetch_one("SELECT * FROM child_profiles WHERE id = ?", (profile_id,))
+    updated = await db.fetch_one(
+        "SELECT * FROM child_profiles WHERE id = ? AND family_id = ?", (profile_id, fam_id)
+    )
     assert updated is not None
     return await serialize_profile(db, updated)

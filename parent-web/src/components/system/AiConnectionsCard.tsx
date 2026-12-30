@@ -6,6 +6,8 @@ import type {
   AiConnection,
   AiProvider,
   AiProviderCatalogItem,
+  AiRoutingMode,
+  FamilyAiUsage,
   ThinkingLevel,
 } from "../../types";
 import { ConfirmModal, Modal } from "../Modal";
@@ -52,12 +54,18 @@ const FALLBACK_CATALOG: Record<AiProvider, AiProviderCatalogItem> = {
 interface AiConnectionsCardProps {
   aiConnections: AiConnection[];
   aiCatalog: Record<AiProvider, AiProviderCatalogItem>;
+  aiUsage?: FamilyAiUsage | null;
+  canManage?: boolean;
+  isSuperAdmin?: boolean;
   onRefresh: () => void;
 }
 
 export function AiConnectionsCard({
   aiConnections,
   aiCatalog,
+  aiUsage = null,
+  canManage = true,
+  isSuperAdmin = false,
   onRefresh,
 }: AiConnectionsCardProps) {
   const { showAlert } = useAlert();
@@ -71,6 +79,8 @@ export function AiConnectionsCard({
   const [connModel, setConnModel] = useState("gemini-2.5-flash");
   const [customModelMode, setCustomModelMode] = useState(false);
   const [connThinking, setConnThinking] = useState<ThinkingLevel>("");
+  const [connIsPool, setConnIsPool] = useState(false);
+  const [routingBusy, setRoutingBusy] = useState(false);
   const [loadedModels, setLoadedModels] = useState<string[]>([]);
   const [testingConn, setTestingConn] = useState(false);
   const [savingConn, setSavingConn] = useState(false);
@@ -93,6 +103,7 @@ export function AiConnectionsCard({
     setConnModel(catalog.gemini?.default_model ?? "gemini-2.5-flash");
     setCustomModelMode(false);
     setConnThinking("medium");
+    setConnIsPool(false);
     setLoadedModels([]);
     setConnModalOpen(true);
   };
@@ -106,8 +117,24 @@ export function AiConnectionsCard({
     const inSuggested = (catalog[c.provider]?.suggested_models ?? []).includes(c.model);
     setCustomModelMode(!inSuggested);
     setConnThinking(c.thinking_level);
+    setConnIsPool(Boolean(c.is_system_pool));
     setLoadedModels([]);
     setConnModalOpen(true);
+  };
+
+  const handleRoutingChange = async (next: AiRoutingMode) => {
+    setRoutingBusy(true);
+    try {
+      await api.updateFamilyAiSettings(next);
+      showAlert("Đã cập nhật thứ tự ưu tiên AI!", { type: "success" });
+      onRefresh();
+    } catch (err) {
+      showAlert(err instanceof Error ? err.message : "Không đổi được thứ tự ưu tiên AI", {
+        type: "error",
+      });
+    } finally {
+      setRoutingBusy(false);
+    }
   };
 
   const handleTestInModal = async () => {
@@ -162,6 +189,7 @@ export function AiConnectionsCard({
           model: connModel.trim(),
           thinking_level: connThinking,
           api_key: connApiKey.trim() || undefined,
+          ...(isSuperAdmin ? { is_system_pool: connIsPool } : {}),
         });
         showAlert("Đã cập nhật kết nối AI!", { type: "success" });
       } else {
@@ -172,6 +200,7 @@ export function AiConnectionsCard({
           model: connModel.trim(),
           thinking_level: connThinking,
           enabled: true,
+          ...(isSuperAdmin ? { is_system_pool: connIsPool } : {}),
         });
         showAlert("Đã thêm kết nối AI mới!", { type: "success" });
       }
@@ -225,16 +254,70 @@ export function AiConnectionsCard({
         <div className="card-title" style={{ marginBottom: 0 }}>
           <span className="card-title-inline">
             <Cpu size={15} color="var(--text-muted)" />
-            Kết nối AI (API)
+            AI Sinh đề &amp; Smart Import (Hybrid)
           </span>
-          <button type="button" className="btn btn-xs btn-ghost" onClick={openAddConn}>
-            <Plus size={13} /> Thêm kết nối
-          </button>
+          {canManage ? (
+            <button type="button" className="btn btn-xs btn-ghost" onClick={openAddConn}>
+              <Plus size={13} /> Thêm kết nối
+            </button>
+          ) : null}
         </div>
+
+        {/* Part 1: Shared Pipo AI Quota + Routing Mode */}
+        {aiUsage ? (
+          <div className="list-item" style={{ background: "rgba(139, 92, 246, 0.05)", borderColor: "rgba(139, 92, 246, 0.2)" }}>
+            <div className="row-between" style={{ gap: 6, flexWrap: "wrap" }}>
+              <span style={{ fontSize: "0.79rem", fontWeight: 800, color: "var(--text-strong)" }}>
+                AI Pipo dùng chung ({aiUsage.month})
+              </span>
+              <span className={`badge ${!aiUsage.unlimited && aiUsage.used >= aiUsage.quota ? "badge-pink" : "badge-blue"}`}>
+                {aiUsage.used} / {aiUsage.unlimited ? "∞" : aiUsage.quota} lượt
+              </span>
+            </div>
+            <div className="progress-track" style={{ height: 6 }}>
+              <div
+                className="progress-fill"
+                style={{
+                  width: `${
+                    aiUsage.unlimited
+                      ? 12
+                      : Math.min(100, Math.round((aiUsage.used / Math.max(1, aiUsage.quota)) * 100))
+                  }%`,
+                  background: !aiUsage.unlimited && aiUsage.used >= aiUsage.quota ? "var(--pipo-pink)" : "#7C3AED",
+                }}
+              />
+            </div>
+            <div style={{ fontSize: "0.69rem", color: "var(--text-muted)" }}>
+              Tự làm mới vào ngày 01 hàng tháng. Key riêng của nhà không bị trừ lượt.
+            </div>
+            <div>
+              <label className="field-label" htmlFor="ai-routing-select" style={{ marginTop: 4 }}>
+                Thứ tự ưu tiên khi gọi AI
+              </label>
+              <select
+                id="ai-routing-select"
+                className="pipo-select pipo-input-sm"
+                disabled={!canManage || routingBusy}
+                value={aiUsage.ai_routing}
+                onChange={(e) => void handleRoutingChange(e.target.value as AiRoutingMode)}
+              >
+                <option value="own_first">Ưu tiên Key riêng → hết/lỗi mới dùng AI Pipo</option>
+                <option value="pool_first">Ưu tiên AI Pipo dùng chung → hết lượt mới dùng Key riêng</option>
+              </select>
+            </div>
+          </div>
+        ) : null}
 
         {aiConnections.length === 0 ? (
           <div className="list-item" style={{ textAlign: "center", fontSize: "0.77rem", color: "var(--text-muted)" }}>
-            Chưa có kết nối AI nào. Bấm <strong>Thêm kết nối</strong> để nhập API Key (Gemini / OpenAI / Claude).
+            Chưa có API Key riêng nào.{" "}
+            {canManage ? (
+              <>
+                Bấm <strong>Thêm kết nối</strong> để nhập API Key (Gemini / OpenAI / Claude).
+              </>
+            ) : (
+              "Chủ gia đình có thể thêm Key riêng trong mục này."
+            )}
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -245,18 +328,21 @@ export function AiConnectionsCard({
                     <span className="badge badge-blue">
                       {idx + 1}. {PROVIDER_SHORT[c.provider]}
                     </span>
+                    {c.is_system_pool ? <span className="badge badge-orange">Pool Pipo</span> : null}
                     <span style={{ fontSize: "0.8rem", fontWeight: 800, color: "var(--text-strong)" }}>
                       {c.name}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    className={`toggle toggle-sm ${c.enabled ? "on" : ""}`}
-                    aria-label={`Bật tắt ${c.name}`}
-                    onClick={() => {
-                      void api.updateAiConnection(c.id, { enabled: !c.enabled }).then(onRefresh);
-                    }}
-                  />
+                  {canManage ? (
+                    <button
+                      type="button"
+                      className={`toggle toggle-sm ${c.enabled ? "on" : ""}`}
+                      aria-label={`Bật tắt ${c.name}`}
+                      onClick={() => {
+                        void api.updateAiConnection(c.id, { enabled: !c.enabled }).then(onRefresh);
+                      }}
+                    />
+                  ) : null}
                 </div>
                 <div style={{ fontSize: "0.7rem", color: "var(--text-muted)", fontWeight: 600 }}>
                   {c.model} · Suy nghĩ: <strong>{THINKING_LABEL[c.thinking_level] ?? "Mặc định"}</strong> · {c.key_masked}
@@ -266,50 +352,52 @@ export function AiConnectionsCard({
                     <span style={{ color: "var(--pipo-pink)", fontWeight: 800 }}> · ✕ Lỗi khóa</span>
                   ) : null}
                 </div>
-                <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
-                  <button
-                    type="button"
-                    className="btn-icon"
-                    disabled={idx === 0}
-                    aria-label="Ưu tiên cao hơn"
-                    onClick={() => void handleMoveConn(idx, -1)}
-                  >
-                    <ArrowUp size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-icon"
-                    disabled={idx === aiConnections.length - 1}
-                    aria-label="Ưu tiên thấp hơn"
-                    onClick={() => void handleMoveConn(idx, 1)}
-                  >
-                    <ArrowDown size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-ghost"
-                    style={{ flex: 1 }}
-                    onClick={() => void handleQuickTest(c)}
-                  >
-                    <RefreshCw size={12} /> Kiểm tra
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-icon"
-                    aria-label={`Sửa kết nối ${c.name}`}
-                    onClick={() => openEditConn(c)}
-                  >
-                    <Edit3 size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-icon danger"
-                    aria-label={`Xóa kết nối ${c.name}`}
-                    onClick={() => setDeleteConnTarget(c)}
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
+                {canManage ? (
+                  <div style={{ display: "flex", gap: 5, alignItems: "center" }}>
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      disabled={idx === 0}
+                      aria-label="Ưu tiên cao hơn"
+                      onClick={() => void handleMoveConn(idx, -1)}
+                    >
+                      <ArrowUp size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      disabled={idx === aiConnections.length - 1}
+                      aria-label="Ưu tiên thấp hơn"
+                      onClick={() => void handleMoveConn(idx, 1)}
+                    >
+                      <ArrowDown size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-ghost"
+                      style={{ flex: 1 }}
+                      onClick={() => void handleQuickTest(c)}
+                    >
+                      <RefreshCw size={12} /> Kiểm tra
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      aria-label={`Sửa kết nối ${c.name}`}
+                      onClick={() => openEditConn(c)}
+                    >
+                      <Edit3 size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-icon danger"
+                      aria-label={`Xóa kết nối ${c.name}`}
+                      onClick={() => setDeleteConnTarget(c)}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
@@ -445,6 +533,27 @@ export function AiConnectionsCard({
             ))}
           </select>
         </div>
+        {isSuperAdmin ? (
+          <label
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              fontSize: "0.79rem",
+              fontWeight: 700,
+              color: "var(--text-strong)",
+              cursor: "pointer",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={connIsPool}
+              onChange={(e) => setConnIsPool(e.target.checked)}
+              style={{ width: 16, height: 16, accentColor: "var(--pipo-pink)" }}
+            />
+            Đưa vào Pool AI dùng chung Pipo (mọi gia đình dùng theo quota tháng)
+          </label>
+        ) : null}
       </Modal>
 
       <ConfirmModal

@@ -9,6 +9,9 @@ from typing import Any
 
 import httpx
 
+from app.audit import write_audit
+from app.db.database import OWNER_FAMILY_ID
+
 logger = logging.getLogger(__name__)
 
 ZALO_API_BASE = "https://bot-api.zaloplatforms.com"
@@ -50,18 +53,28 @@ def _extract_updates(data: dict[str, Any]) -> list[dict[str, Any]]:
 class ZaloBotWorker:
     """Outbound long-polling Zalo Bot Platform worker (no inbound webhook port required)."""
 
-    def __init__(self, app_state: Any, api_base: str = ZALO_API_BASE) -> None:
+    def __init__(
+        self,
+        app_state: Any,
+        api_base: str = ZALO_API_BASE,
+        *,
+        family_id: str = OWNER_FAMILY_ID,
+    ) -> None:
         self.app_state = app_state
         self.api_base = api_base.rstrip("/")
+        self.family_id = family_id
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._poll_lock = asyncio.Lock()
         self._seen_ids: deque[str] = deque(maxlen=200)
+        self._consecutive_errors = 0
 
     def start(self) -> None:
         if self._task is None or self._task.done():
             self._stop_event.clear()
-            self._task = asyncio.create_task(self._run_loop(), name="pipo-kidtv-zalo")
+            self._task = asyncio.create_task(
+                self._run_loop(), name=f"pipo-kidtv-zalo-{self.family_id}"
+            )
 
     async def stop(self) -> None:
         self._stop_event.set()
@@ -73,12 +86,31 @@ class ZaloBotWorker:
                 pass
             self._task = None
 
+    async def _sleep_or_stop(self, seconds: float) -> None:
+        try:
+            await asyncio.wait_for(self._stop_event.wait(), timeout=seconds)
+        except TimeoutError:
+            pass
+
+    async def _is_family_active(self) -> bool:
+        from app.integrations.bot_manager import is_family_active
+
+        return await is_family_active(self.app_state.db, self.family_id)
+
     async def _get_config(self) -> tuple[bool, str, list[str]]:
+        if not await self._is_family_active():
+            return False, "", []
         db = self.app_state.db
-        enabled = (await db.get_setting("zalo_enabled", "false")).lower() == "true"
-        token = (await db.get_setting("zalo_token", "")).strip()
-        chats = _parse_chat_ids(await db.get_setting("zalo_chat_ids", ""))
-        return enabled, token, chats
+        enabled_raw = await db.get_family_setting(self.family_id, "zalo_enabled", "")
+        if not enabled_raw and self.family_id == OWNER_FAMILY_ID:
+            enabled_raw = await db.get_setting("zalo_enabled", "false")
+        token = (await db.get_family_setting(self.family_id, "zalo_token", "")).strip()
+        if not token and self.family_id == OWNER_FAMILY_ID:
+            token = (await db.get_setting("zalo_token", "")).strip()
+        chats_raw = await db.get_family_setting(self.family_id, "zalo_chat_ids", "")
+        if not chats_raw and self.family_id == OWNER_FAMILY_ID:
+            chats_raw = await db.get_setting("zalo_chat_ids", "")
+        return enabled_raw.lower() == "true", token, _parse_chat_ids(chats_raw)
 
     def _endpoint(self, token: str, method: str) -> str:
         return f"{self.api_base}/bot{token}/{method}"
@@ -282,7 +314,7 @@ class ZaloBotWorker:
             try:
                 enabled, token, chats = await self._get_config()
                 if not enabled or not token:
-                    await asyncio.sleep(5.0)
+                    await self._sleep_or_stop(5.0)
                     continue
 
                 async with self._poll_lock:
@@ -292,16 +324,32 @@ class ZaloBotWorker:
                             json={"timeout": 20},
                         )
                         if resp.status_code != 200:
-                            await asyncio.sleep(5.0)
+                            self._consecutive_errors += 1
+                            delay = min(60.0, 5.0 * (2 ** min(self._consecutive_errors - 1, 4)))
+                            logger.warning(
+                                "Zalo polling HTTP %s for family %s; backing off %.1fs",
+                                resp.status_code,
+                                self.family_id,
+                                delay,
+                            )
+                            await self._sleep_or_stop(delay)
                             continue
+                        self._consecutive_errors = 0
                         data = resp.json()
                         for upd in _extract_updates(data):
                             await self._handle_update(upd, set(chats), client, token)
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                logger.warning("Zalo polling error: %s", exc)
-                await asyncio.sleep(5.0)
+                self._consecutive_errors += 1
+                delay = min(60.0, 5.0 * (2 ** min(self._consecutive_errors - 1, 4)))
+                logger.warning(
+                    "Zalo polling error for family %s: %s; backing off %.1fs",
+                    self.family_id,
+                    exc,
+                    delay,
+                )
+                await self._sleep_or_stop(delay)
 
     async def _handle_update(
         self,
@@ -348,6 +396,11 @@ class ZaloBotWorker:
         cmd_text = _extract_command_text(text)
         if not cmd_text:
             return
+        if not await self._is_family_active():
+            await self._reply(
+                client, token, chat_id, "⚠️ Tài khoản gia đình đã hết hạn hoặc đang tạm khóa."
+            )
+            return
 
         sender = msg.get("from") or {}
         sender_name = str(sender.get("display_name") or sender.get("name") or "").strip()
@@ -357,6 +410,7 @@ class ZaloBotWorker:
         done_label = f"{actor} đã" if actor else "Đã"
         tv_sender = f"{sender_name} (Zalo)" if (is_group and sender_name) else "Bố Mẹ (Zalo)"
         decided_by = f"zalo:{sender_name}" if (is_group and sender_name) else "zalo"
+        decided_by_name = f"Zalo ({sender_name})" if (is_group and sender_name) else "Zalo Bot"
 
         parts_top = cmd_text.split(" ", 1)
         cmd = parts_top[0].split("@")[0].lower()
@@ -386,12 +440,12 @@ class ZaloBotWorker:
             return
 
         if cmd in ("/report", "/baocao"):
-            report_text = await build_daily_report_text(self.app_state.db)
+            report_text = await build_daily_report_text(self.app_state.db, family_id=self.family_id)
             await self._reply(client, token, chat_id, report_text)
             return
 
         if cmd in ("/status", "/trangthai"):
-            devs = self.app_state.hub.list_device_states()
+            devs = self.app_state.hub.list_device_states(family_id=self.family_id)
             if len(devs) > 1:
                 lines = ["📺 Trạng thái các thiết bị Pipo KidTV"]
                 for d in devs:
@@ -404,9 +458,15 @@ class ZaloBotWorker:
                     )
                 reply = "\n".join(lines)
             else:
-                s = self.app_state.hub.tv_live_state
+                s = self.app_state.hub.snapshot_live(family_id=self.family_id)
+                dev_name = str(s.get("device_name") or "FPT Play 650")
+                header = (
+                    f"📺 Trạng thái {dev_name}"
+                    if "tv" in dev_name.lower()
+                    else f"📺 Trạng thái TV {dev_name}"
+                )
                 reply = (
-                    f"📺 Trạng thái TV FPT Play 650\n"
+                    f"{header}\n"
                     f"• Kết nối: {'Online' if s['online'] else 'Offline'}\n"
                     f"• Chế độ: {s['mode']}\n"
                     f"• Bé: {s.get('active_child_name') or '—'}\n"
@@ -417,31 +477,68 @@ class ZaloBotWorker:
         elif cmd in ("/msg", "/nhan") and arg:
             await send_tv_message(
                 self.app_state,
+                family_id=self.family_id,
                 text=arg,
                 display_type="banner",
                 tts=True,
                 duration_sec=20,
                 sender=tv_sender,
+                actor_kind="bot",
             )
             await self._reply(client, token, chat_id, f"💬 {done_label} gửi banner lên TV: {arg}")
         elif cmd == "/popup" and arg:
             await send_tv_message(
                 self.app_state,
+                family_id=self.family_id,
                 text=arg,
                 display_type="popup",
                 tts=True,
                 duration_sec=0,
                 sender=tv_sender,
+                actor_kind="bot",
             )
             await self._reply(client, token, chat_id, f"📢 {done_label} gửi popup bắt OK lên TV: {arg}")
         elif cmd in ("/lock", "/khoa"):
-            await send_lock_command(self.app_state)
+            await send_lock_command(self.app_state, family_id=self.family_id)
+            await write_audit(
+                self.app_state.db,
+                family_id=self.family_id,
+                category="control",
+                action="lock",
+                summary=f"{decided_by_name} gửi lệnh khóa màn hình TV",
+                actor_name=decided_by_name,
+                actor_kind="bot",
+                target_type="device",
+                target_id="all",
+            )
             await self._reply(client, token, chat_id, f"🔒 {done_label} gửi lệnh khóa TV!")
         elif cmd in ("/adult", "/nguoilon"):
-            await send_adult_mode_command(self.app_state, True, 120)
+            await send_adult_mode_command(self.app_state, True, 120, family_id=self.family_id)
+            await write_audit(
+                self.app_state.db,
+                family_id=self.family_id,
+                category="control",
+                action="adult_mode_on",
+                summary=f"{decided_by_name} bật chế độ Người lớn (120 phút)",
+                actor_name=decided_by_name,
+                actor_kind="bot",
+                target_type="device",
+                target_id="all",
+            )
             await self._reply(client, token, chat_id, f"👨‍👩‍👧 {done_label} bật Chế độ Người lớn (120 phút)!")
         elif cmd == "/standby":
-            await send_standby_command(self.app_state)
+            await send_standby_command(self.app_state, family_id=self.family_id)
+            await write_audit(
+                self.app_state.db,
+                family_id=self.family_id,
+                category="control",
+                action="standby",
+                summary=f"{decided_by_name} đưa TV về chế độ chờ (HDMI-CEC)",
+                actor_name=decided_by_name,
+                actor_kind="bot",
+                target_type="device",
+                target_id="all",
+            )
             await self._reply(client, token, chat_id, f"⏻ {done_label} gửi lệnh Standby (HDMI-CEC)!")
         elif cmd in ("/approve", "/duyet"):
             toks = arg.split()
@@ -449,7 +546,13 @@ class ZaloBotWorker:
                 rd_id = toks[0]
                 try:
                     res = await decide_reward_redemption(
-                        self.app_state, rd_id, "fulfill", decided_by=decided_by
+                        self.app_state,
+                        rd_id,
+                        "fulfill",
+                        decided_by=decided_by,
+                        decided_by_name=decided_by_name,
+                        actor_kind="bot",
+                        family_id=self.family_id,
                     )
                     await self._reply(
                         client,
@@ -464,7 +567,14 @@ class ZaloBotWorker:
                 mins = int(toks[1]) if len(toks) == 2 else None
                 try:
                     res = await decide_overtime_request(
-                        self.app_state, req_id, "approve", mins, decided_by=decided_by
+                        self.app_state,
+                        req_id,
+                        "approve",
+                        mins,
+                        decided_by=decided_by,
+                        decided_by_name=decided_by_name,
+                        actor_kind="bot",
+                        family_id=self.family_id,
                     )
                     await self._reply(
                         client,
@@ -481,7 +591,13 @@ class ZaloBotWorker:
             if req_id.startswith("rd_"):
                 try:
                     res = await decide_reward_redemption(
-                        self.app_state, req_id, "reject", decided_by=decided_by
+                        self.app_state,
+                        req_id,
+                        "reject",
+                        decided_by=decided_by,
+                        decided_by_name=decided_by_name,
+                        actor_kind="bot",
+                        family_id=self.family_id,
                     )
                     await self._reply(
                         client,
@@ -494,7 +610,14 @@ class ZaloBotWorker:
             else:
                 try:
                     res = await decide_overtime_request(
-                        self.app_state, req_id, "deny", None, decided_by=decided_by
+                        self.app_state,
+                        req_id,
+                        "deny",
+                        None,
+                        decided_by=decided_by,
+                        decided_by_name=decided_by_name,
+                        actor_kind="bot",
+                        family_id=self.family_id,
                     )
                     await self._reply(
                         client, token, chat_id, f"❌ {done_label} từ chối yêu cầu của {res.get('child_name', '')}."
@@ -502,16 +625,24 @@ class ZaloBotWorker:
                 except Exception as exc:
                     await self._reply(client, token, chat_id, f"❌ Lỗi: {exc}")
         elif cmd in ("/qua", "/quatang"):
-            pending = await list_pending_redemptions(self.app_state.db)
+            pending = await list_pending_redemptions(self.app_state.db, family_id=self.family_id)
             await self._reply(client, token, chat_id, format_pending_redemptions_text(pending))
         elif cmd in ("/trao", "/fulfill"):
-            rd_id, err_msg = await resolve_pending_redemption_id(self.app_state.db, arg)
+            rd_id, err_msg = await resolve_pending_redemption_id(
+                self.app_state.db, arg, family_id=self.family_id
+            )
             if not rd_id:
                 await self._reply(client, token, chat_id, err_msg)
                 return
             try:
                 res = await decide_reward_redemption(
-                    self.app_state, rd_id, "fulfill", decided_by=decided_by
+                    self.app_state,
+                    rd_id,
+                    "fulfill",
+                    decided_by=decided_by,
+                    decided_by_name=decided_by_name,
+                    actor_kind="bot",
+                    family_id=self.family_id,
                 )
                 await self._reply(
                     client,
@@ -522,13 +653,21 @@ class ZaloBotWorker:
             except Exception as exc:
                 await self._reply(client, token, chat_id, f"❌ Không xác nhận được: {exc}")
         elif cmd in ("/huyqua", "/refund"):
-            rd_id, err_msg = await resolve_pending_redemption_id(self.app_state.db, arg)
+            rd_id, err_msg = await resolve_pending_redemption_id(
+                self.app_state.db, arg, family_id=self.family_id
+            )
             if not rd_id:
                 await self._reply(client, token, chat_id, err_msg)
                 return
             try:
                 res = await decide_reward_redemption(
-                    self.app_state, rd_id, "reject", decided_by=decided_by
+                    self.app_state,
+                    rd_id,
+                    "reject",
+                    decided_by=decided_by,
+                    decided_by_name=decided_by_name,
+                    actor_kind="bot",
+                    family_id=self.family_id,
                 )
                 await self._reply(
                     client,
@@ -550,7 +689,8 @@ class ZaloBotWorker:
                     await self._reply(client, token, chat_id, "Số phút cộng thêm phải từ 1 đến 180.")
                     return
                 profiles = await self.app_state.db.fetch_all(
-                    "SELECT id, name FROM child_profiles WHERE archived = 0"
+                    "SELECT id, name FROM child_profiles WHERE family_id = ? AND archived = 0",
+                    (self.family_id,),
                 )
                 matched = next(
                     (
@@ -563,8 +703,24 @@ class ZaloBotWorker:
                 if not matched:
                     await self._reply(client, token, chat_id, f"Không tìm thấy hồ sơ bé '{' '.join(toks[:-1])}'.")
                     return
-                await grant_bonus_minutes(self.app_state, matched["id"], mins)
-                await self.app_state.hub.broadcast_to_parents("config_updated", {"scope": "usage"})
+                await grant_bonus_minutes(
+                    self.app_state, matched["id"], mins, family_id=self.family_id
+                )
+                await write_audit(
+                    self.app_state.db,
+                    family_id=self.family_id,
+                    category="control",
+                    action="add_minutes",
+                    summary=f"{decided_by_name} cộng +{mins} phút cho {matched['name']}",
+                    actor_name=decided_by_name,
+                    actor_kind="bot",
+                    target_type="child",
+                    target_id=matched["id"],
+                    meta={"minutes": mins},
+                )
+                await self.app_state.hub.broadcast_to_parents(
+                    "config_updated", {"scope": "usage"}, family_id=self.family_id
+                )
                 await self._reply(client, token, chat_id, f"🎁 {done_label} cộng +{mins} phút cho {matched['name']}!")
             else:
                 await self._reply(client, token, chat_id, 'Cú pháp: /them "Tên bé" <số_phút>')

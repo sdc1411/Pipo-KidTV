@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BarChart3, Bell, HelpCircle, MessageCircle, Send } from "lucide-react";
+import { BarChart3, Bell, BookOpen, HelpCircle, MessageCircle, Send } from "lucide-react";
 import { useAlert } from "../../contexts/AlertContext";
 import { api } from "../../lib/api";
 import {
@@ -21,6 +21,7 @@ interface ChannelsCardProps {
   onSettingsSaved: (saved: SystemSettings) => void;
   onClearDirty: () => void;
   onRefresh: () => void;
+  canManage?: boolean;
 }
 
 export function ChannelsCard({
@@ -34,10 +35,12 @@ export function ChannelsCard({
   onSettingsSaved,
   onClearDirty,
   onRefresh,
+  canManage = true,
 }: ChannelsCardProps) {
   const { showAlert } = useAlert();
   const [zaloDiscovering, setZaloDiscovering] = useState(false);
   const [zaloHelpOpen, setZaloHelpOpen] = useState(false);
+  const [tgHelpOpen, setTgHelpOpen] = useState(false);
   const [pushSubscribedHere, setPushSubscribedHere] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushTesting, setPushTesting] = useState(false);
@@ -198,6 +201,7 @@ export function ChannelsCard({
             type="button"
             className={`toggle ${draft.daily_report_enabled ? "on" : ""}`}
             aria-label="Bật tắt tổng kết cuối ngày"
+            disabled={!canManage}
             onClick={() =>
               patchDraft({ daily_report_enabled: !draft.daily_report_enabled })
             }
@@ -255,19 +259,24 @@ export function ChannelsCard({
               type="button"
               className={`toggle ${draft.zalo_enabled ? "on" : ""}`}
               aria-label="Bật tắt Zalo Bot"
+              disabled={!canManage}
               onClick={() => patchDraft({ zalo_enabled: !draft.zalo_enabled })}
             />
           </div>
         </div>
         <div className="channel-body">
           {zaloHelpOpen ? (
-            <div className="tip-box" style={{ marginTop: 0 }}>
-              <strong>Nhóm chung (Bố + Mẹ + Bot):</strong> mời Bot vào nhóm → bấm <strong>Lấy ID</strong> → gõ <em>@tên_bot hi</em> trong nhóm. <strong>Chat riêng:</strong> nhắn <em>hi</em> cho Bot.
+            <div className="tip-box" style={{ marginTop: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+              <strong>Hướng dẫn tự tạo Zalo Bot (3 bước):</strong>
+              <span>1. Tạo Bot riêng trên Zalo Bot Platform và sao chép Bot Token dán vào ô bên dưới.</span>
+              <span>2. Mở chat riêng với Bot (hoặc mời Bot vào nhóm chung Bố + Mẹ).</span>
+              <span>3. Bấm <strong>Lấy ID</strong> rồi nhắn <em>hi</em> (hoặc <em>@tên_bot hi</em> trong nhóm) để tự nhận Chat ID &amp; lưu.</span>
             </div>
           ) : null}
           <input
             type="password"
             className="pipo-input pipo-input-sm"
+            disabled={!canManage}
             value={zaloTokenInput}
             onChange={(e) => setZaloTokenInput(e.target.value)}
             placeholder={
@@ -280,6 +289,7 @@ export function ChannelsCard({
             <input
               className="pipo-input pipo-input-sm"
               style={{ flex: 1, minWidth: 140 }}
+              disabled={!canManage}
               value={draft.zalo_chat_ids}
               onChange={(e) => patchDraft({ zalo_chat_ids: e.target.value })}
               placeholder="Group / Chat ID"
@@ -287,7 +297,7 @@ export function ChannelsCard({
             <button
               type="button"
               className="btn btn-xs btn-ghost"
-              disabled={zaloDiscovering}
+              disabled={!canManage || zaloDiscovering}
               onClick={() => void handleDiscoverZalo()}
             >
               {zaloDiscovering ? "Đang dò..." : "Lấy ID"}
@@ -296,11 +306,20 @@ export function ChannelsCard({
               type="button"
               className="btn btn-xs btn-ghost"
               aria-label="Test Zalo"
+              disabled={!canManage}
               onClick={() => void handleTestZalo()}
             >
               <Send size={13} />
             </button>
           </div>
+          <button
+            type="button"
+            className="btn btn-xs btn-ghost"
+            style={{ alignSelf: "flex-start" }}
+            onClick={() => setZaloHelpOpen((v) => !v)}
+          >
+            <BookOpen size={12} /> {zaloHelpOpen ? "Ẩn hướng dẫn Zalo Bot" : "Hướng dẫn tự tạo Zalo Bot (3 bước)"}
+          </button>
         </div>
       </div>
 
@@ -322,38 +341,70 @@ export function ChannelsCard({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            className={`toggle ${draft.telegram_enabled ? "on" : ""}`}
-            aria-label="Bật tắt Telegram Bot"
-            onClick={() => patchDraft({ telegram_enabled: !draft.telegram_enabled })}
-          />
-        </div>
-        {draft.telegram_enabled ? (
-          <div className="channel-body">
-            <input
-              type="password"
-              className="pipo-input pipo-input-sm"
-              value={tgTokenInput}
-              onChange={(e) => setTgTokenInput(e.target.value)}
-              placeholder={
-                draft.telegram_token_set
-                  ? `Telegram Token (đang dùng ${draft.telegram_token_masked})`
-                  : "Dán Telegram Bot Token..."
-              }
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn-icon"
+              style={{ width: 28, height: 28, borderRadius: 999 }}
+              aria-label="Hướng dẫn Telegram Bot"
+              aria-expanded={tgHelpOpen}
+              onClick={() => setTgHelpOpen((v) => !v)}
+            >
+              <HelpCircle size={14} />
+            </button>
+            <button
+              type="button"
+              className={`toggle ${draft.telegram_enabled ? "on" : ""}`}
+              aria-label="Bật tắt Telegram Bot"
+              disabled={!canManage}
+              onClick={() => patchDraft({ telegram_enabled: !draft.telegram_enabled })}
             />
-            <div style={{ display: "flex", gap: 6 }}>
-              <input
-                className="pipo-input pipo-input-sm"
-                style={{ flex: 1, minWidth: 0 }}
-                value={draft.telegram_chat_ids}
-                onChange={(e) => patchDraft({ telegram_chat_ids: e.target.value })}
-                placeholder="Chat ID (cách nhau dấu phẩy)"
-              />
-              <button type="button" className="btn btn-xs btn-ghost" onClick={() => void handleTestTelegram()}>
-                <Send size={13} /> Test
-              </button>
-            </div>
+          </div>
+        </div>
+        {draft.telegram_enabled || tgHelpOpen ? (
+          <div className="channel-body">
+            {tgHelpOpen ? (
+              <div className="tip-box" style={{ marginTop: 0, display: "flex", flexDirection: "column", gap: 4 }}>
+                <strong>Hướng dẫn tự tạo Telegram Bot (3 bước — 2 phút):</strong>
+                <span>1. Mở Telegram, tìm <strong>@BotFather</strong> → gửi <code>/newbot</code> để nhận Bot Token riêng.</span>
+                <span>2. Thêm Bot vào nhóm bố mẹ (hoặc chat riêng), lấy Chat ID bằng <strong>@userinfobot</strong>.</span>
+                <span>3. Dán Token + Chat ID vào bên dưới, bật công tắc và bấm <strong>Test</strong>.</span>
+              </div>
+            ) : null}
+            {draft.telegram_enabled ? (
+              <>
+                <input
+                  type="password"
+                  className="pipo-input pipo-input-sm"
+                  disabled={!canManage}
+                  value={tgTokenInput}
+                  onChange={(e) => setTgTokenInput(e.target.value)}
+                  placeholder={
+                    draft.telegram_token_set
+                      ? `Telegram Token (đang dùng ${draft.telegram_token_masked})`
+                      : "Dán Telegram Bot Token..."
+                  }
+                />
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    className="pipo-input pipo-input-sm"
+                    style={{ flex: 1, minWidth: 0 }}
+                    disabled={!canManage}
+                    value={draft.telegram_chat_ids}
+                    onChange={(e) => patchDraft({ telegram_chat_ids: e.target.value })}
+                    placeholder="Chat ID (cách nhau dấu phẩy)"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    disabled={!canManage}
+                    onClick={() => void handleTestTelegram()}
+                  >
+                    <Send size={13} /> Test
+                  </button>
+                </div>
+              </>
+            ) : null}
           </div>
         ) : null}
       </div>

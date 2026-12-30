@@ -4,21 +4,24 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import __version__
+from app.api.admin import admin_router
 from app.api.analytics_system import analytics_router, system_router
 from app.api.auth import router as auth_router
 from app.api.control_tv import control_router, devices_router, tv_router
+from app.api.family import family_router
 from app.api.overtime_messages import messages_router, overtime_router
 from app.api.profiles import router as profiles_router
 from app.api.rewards import rewards_router
 from app.api.subjects_questions import questions_router, subjects_router
 from app.api.ws_routes import router as ws_router
 from app.config import Settings
-from app.db.database import Database
+from app.db.database import OWNER_FAMILY_ID, Database
+from app.integrations.bot_manager import BotManager
 from app.integrations.daily_report import DailyReportWorker
 from app.integrations.telegram_bot import TelegramBotWorker
 from app.integrations.zalo_bot import ZaloBotWorker
@@ -54,27 +57,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.secret_key = await db.get_setting("secret_key")
         app.state.tv_token = await db.get_setting("tv_token")
         app.state.login_limiter = LoginRateLimiter()
+        app.state.user_login_limiter = LoginRateLimiter(max_attempts=50, window_sec=300)
         app.state.pin_limiter = LoginRateLimiter(max_attempts=5, window_sec=60)
         app.state.pair_limiter = LoginRateLimiter(max_attempts=8, window_sec=60)
+        app.state.activation_limiter = LoginRateLimiter(max_attempts=10, window_sec=300)
+        app.state.activation_lock = asyncio.Lock()
+        app.state.ai_quota_lock = asyncio.Lock()
         app.state.guard_alert_at = 0.0
         app.state.guard_alert_map = {}
         app.state.background_tasks = set()
         app.state.hub = RealtimeHub(timezone=cfg.timezone)
-        app.state.telegram = TelegramBotWorker(app.state)
-        app.state.zalo = ZaloBotWorker(app.state)
+        app.state.telegram = TelegramBotWorker(app.state, family_id=OWNER_FAMILY_ID)
+        app.state.zalo = ZaloBotWorker(app.state, family_id=OWNER_FAMILY_ID)
+        app.state.bot_manager = BotManager(app.state)
         app.state.daily_report = DailyReportWorker(app.state)
 
         if cfg.enable_background_workers:
-            app.state.telegram.start()
-            app.state.zalo.start()
+            await app.state.bot_manager.start()
             app.state.daily_report.start()
 
         try:
             yield
         finally:
             await app.state.daily_report.stop()
-            await app.state.telegram.stop()
-            await app.state.zalo.stop()
+            await app.state.bot_manager.stop()
             pending = set(app.state.background_tasks)
             if pending:
                 _done, unfinished = await asyncio.wait(pending, timeout=3)
@@ -93,10 +99,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "version": __version__,
             "tv_clients": len(app.state.hub.tv_sockets),
             "parent_clients": len(app.state.hub.parent_sockets),
+            "active_bots": app.state.bot_manager.active_counts(),
             "rss_mb": _get_rss_mb(),
         }
 
     app.include_router(auth_router)
+    app.include_router(admin_router)
+    app.include_router(family_router)
     app.include_router(profiles_router)
     app.include_router(subjects_router)
     app.include_router(questions_router)
@@ -113,7 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     allowed_media_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
     @app.get("/api/media/{filename}", dependencies=[ParentOrTvDep])
-    async def serve_question_media(filename: str) -> FileResponse:
+    async def serve_question_media(filename: str, request: Request) -> FileResponse:
         if not filename or "/" in filename or "\\" in filename or ".." in filename:
             raise HTTPException(status_code=400, detail="Tên tệp không hợp lệ.")
         suffix = Path(filename).suffix.lower()
@@ -123,6 +132,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         candidate = (media_root / filename).resolve()
         if media_root not in candidate.parents or not candidate.is_file():
             raise HTTPException(status_code=404, detail="Không tìm thấy hình ảnh.")
+
+        # Enforce per-family ownership (NULL family_id = shared asset readable by all families)
+        fam_id = getattr(request.state, "family_id", OWNER_FAMILY_ID)
+        db = request.app.state.db
+        mf = await db.fetch_one(
+            "SELECT family_id FROM media_files WHERE filename = ?", (filename,)
+        )
+        if mf is not None:
+            if mf["family_id"] is not None and mf["family_id"] != fam_id:
+                raise HTTPException(status_code=404, detail="Không tìm thấy hình ảnh.")
+        else:
+            media_url = f"/api/media/{filename}"
+            av = await db.fetch_one(
+                "SELECT family_id FROM child_profiles WHERE avatar_url = ? LIMIT 1",
+                (media_url,),
+            )
+            if av is not None and av["family_id"] != fam_id:
+                raise HTTPException(status_code=404, detail="Không tìm thấy hình ảnh.")
+            q_refs = await db.fetch_all(
+                "SELECT family_id FROM questions WHERE image_url = ?", (media_url,)
+            )
+            if q_refs and all(r["family_id"] is not None and r["family_id"] != fam_id for r in q_refs):
+                raise HTTPException(status_code=404, detail="Không tìm thấy hình ảnh.")
+
         return FileResponse(
             candidate,
             headers={"Cache-Control": "public, max-age=86400"},

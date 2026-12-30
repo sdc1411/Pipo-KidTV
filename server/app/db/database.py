@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -20,8 +21,41 @@ from app.security import (
 from app.timeutil import now_iso
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+OWNER_FAMILY_ID = "fam_owner"
+OWNER_USER_ID = "usr_admin"
+OWNER_USERNAME = "admin"
 ENCRYPTED_SETTING_KEYS = frozenset(
     {"telegram_token", "zalo_token", "ai_api_key", "vapid_private_key"}
+)
+FAMILY_SETTING_KEYS = frozenset(
+    {
+        "parent_pin_hash",
+        "parent_pin_length",
+        "warn1_min",
+        "warn2_min",
+        "show_mini_timer",
+        "tts_warning",
+        "sfx_enabled",
+        "tts_read_questions",
+        "tts_read_explain",
+        "daily_report_enabled",
+        "daily_report_time",
+        "daily_report_last_sent_date",
+        "standby_sec",
+        "hdmi_cec_enabled",
+        "adult_auto_lock",
+        "telegram_enabled",
+        "telegram_token",
+        "telegram_chat_ids",
+        "zalo_enabled",
+        "zalo_token",
+        "zalo_chat_ids",
+        "web_push_enabled",
+        "ai_provider",
+        "ai_model",
+        "ai_api_key",
+        "ai_routing",
+    }
 )
 
 # Android TV boxes ship their settings screen under its own package name.
@@ -174,6 +208,27 @@ class Database:
             """,
             (key, stored, ts),
         )
+        # Keep owner user's password_hash in sync when admin_password_hash is updated directly.
+        if key == "admin_password_hash":
+            try:
+                await self.conn.execute(
+                    "UPDATE users SET password_hash = ? WHERE id = ?",
+                    (raw, OWNER_USER_ID),
+                )
+            except aiosqlite.OperationalError:
+                pass
+        elif key in FAMILY_SETTING_KEYS:
+            try:
+                await self.conn.execute(
+                    """
+                    INSERT INTO family_settings (family_id, key, value, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(family_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+                    """,
+                    (OWNER_FAMILY_ID, key, stored, ts),
+                )
+            except aiosqlite.OperationalError:
+                pass
         await self.conn.commit()
 
     async def get_all_settings(self) -> dict[str, str]:
@@ -184,12 +239,211 @@ class Database:
             out[k] = self.decrypt_value(v) if k in ENCRYPTED_SETTING_KEYS else v
         return out
 
+    async def get_family_setting(self, family_id: str, key: str, default: str = "") -> str:
+        row = await self.fetch_one(
+            "SELECT value FROM family_settings WHERE family_id = ? AND key = ?",
+            (family_id, key),
+        )
+        if row is None:
+            return default
+        val = row["value"]
+        if key in ENCRYPTED_SETTING_KEYS:
+            return self.decrypt_value(val)
+        return val
+
+    async def set_family_setting(self, family_id: str, key: str, value: str) -> None:
+        ts = now_iso(self.settings.timezone)
+        raw = str(value)
+        stored = self.encrypt_value(raw) if (key in ENCRYPTED_SETTING_KEYS and raw) else raw
+        await self.conn.execute(
+            """
+            INSERT INTO family_settings (family_id, key, value, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(family_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (family_id, key, stored, ts),
+        )
+        await self.conn.commit()
+
+    async def get_all_family_settings(self, family_id: str) -> dict[str, str]:
+        rows = await self.fetch_all(
+            "SELECT key, value FROM family_settings WHERE family_id = ?",
+            (family_id,),
+        )
+        out: dict[str, str] = {}
+        for r in rows:
+            k, v = r["key"], r["value"]
+            out[k] = self.decrypt_value(v) if k in ENCRYPTED_SETTING_KEYS else v
+        return out
+
     async def init_db(self) -> None:
+        await self._backup_legacy_db_if_needed()
         schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
         await self.conn.executescript(schema_sql)
         await self.conn.commit()
         await self._migrate_columns()
+        await self._apply_multifamily_migration()
         await self._seed_defaults()
+
+    async def _backup_legacy_db_if_needed(self) -> None:
+        tables = {
+            r["name"]
+            for r in await self.fetch_all("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        if "system_settings" in tables and "families" not in tables and self.db_path.is_file():
+            bak_path = self.db_path.with_name(f"{self.db_path.name}.pre-multifamily.bak")
+            if not bak_path.exists():
+                await self.conn.commit()
+                shutil.copy2(self.db_path, bak_path)
+
+    async def _ensure_column(self, table: str, column: str, col_def: str) -> bool:
+        cols = {c["name"] for c in await self.fetch_all(f"PRAGMA table_info({table})")}
+        if column in cols:
+            return False
+        await self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+        return True
+
+    async def _apply_multifamily_migration(self) -> None:
+        ts = now_iso(self.settings.timezone)
+
+        # Ensure owner family exists before adding/populating FK-linked rows
+        await self.conn.execute(
+            """
+            INSERT OR IGNORE INTO families (
+                id, name, status, max_children, max_devices, ai_monthly_quota,
+                expires_at, notes, created_at
+            ) VALUES (?, 'Gia đình của tôi', 'active', 99, 99, 999, NULL, 'Gia đình chủ hệ thống', ?)
+            """,
+            (OWNER_FAMILY_ID, ts),
+        )
+        await self.conn.commit()
+
+        # Required NOT NULL family_id columns (isolated per family)
+        for tbl in (
+            "child_profiles",
+            "devices",
+            "device_pairing_codes",
+            "reward_items",
+            "reward_redemptions",
+            "star_transactions",
+            "overtime_requests",
+            "tv_messages",
+            "message_templates",
+            "push_subscriptions",
+        ):
+            await self._ensure_column(tbl, "family_id", f"TEXT NOT NULL DEFAULT '{OWNER_FAMILY_ID}'")
+
+        await self._ensure_column("push_subscriptions", "user_id", "TEXT NOT NULL DEFAULT ''")
+
+        # Nullable family_id columns (NULL = shared/global)
+        for tbl in ("subjects", "questions", "ai_connections"):
+            await self._ensure_column(tbl, "family_id", "TEXT")
+
+        # Actor attribution columns
+        await self._ensure_column("overtime_requests", "decided_by_name", "TEXT NOT NULL DEFAULT ''")
+        await self._ensure_column("reward_redemptions", "decided_by_name", "TEXT NOT NULL DEFAULT ''")
+        await self._ensure_column("star_transactions", "actor_user_id", "TEXT NOT NULL DEFAULT ''")
+        await self._ensure_column("star_transactions", "actor_name", "TEXT NOT NULL DEFAULT ''")
+        await self._ensure_column("reward_items", "created_by", "TEXT NOT NULL DEFAULT ''")
+        await self._ensure_column("reward_items", "created_by_name", "TEXT NOT NULL DEFAULT ''")
+        await self.conn.commit()
+
+        # Rebuild tv_apps & child_app_rules to composite PK (family_id, package_name)
+        tv_apps_cols = {c["name"] for c in await self.fetch_all("PRAGMA table_info(tv_apps)")}
+        if "family_id" not in tv_apps_cols:
+            await self.conn.commit()
+            await self.conn.execute("PRAGMA foreign_keys=OFF")
+            try:
+                await self.conn.execute("BEGIN")
+                await self.conn.execute(
+                    """
+                    CREATE TABLE tv_apps_new (
+                        family_id TEXT NOT NULL DEFAULT 'fam_owner',
+                        package_name TEXT NOT NULL,
+                        label TEXT NOT NULL,
+                        is_system_locked INTEGER NOT NULL DEFAULT 0,
+                        last_seen_at TEXT NOT NULL,
+                        PRIMARY KEY (family_id, package_name)
+                    )
+                    """
+                )
+                await self.conn.execute(
+                    """
+                    INSERT INTO tv_apps_new (family_id, package_name, label, is_system_locked, last_seen_at)
+                    SELECT ?, package_name, label, is_system_locked, last_seen_at FROM tv_apps
+                    """,
+                    (OWNER_FAMILY_ID,),
+                )
+                await self.conn.execute(
+                    """
+                    CREATE TABLE child_app_rules_new (
+                        family_id TEXT NOT NULL DEFAULT 'fam_owner',
+                        child_id TEXT NOT NULL,
+                        package_name TEXT NOT NULL,
+                        allowed INTEGER NOT NULL DEFAULT 1,
+                        PRIMARY KEY (child_id, package_name),
+                        FOREIGN KEY (child_id) REFERENCES child_profiles(id) ON DELETE CASCADE,
+                        FOREIGN KEY (family_id, package_name) REFERENCES tv_apps(family_id, package_name) ON DELETE CASCADE
+                    )
+                    """
+                )
+                await self.conn.execute(
+                    """
+                    INSERT INTO child_app_rules_new (family_id, child_id, package_name, allowed)
+                    SELECT COALESCE(cp.family_id, ?), r.child_id, r.package_name, r.allowed
+                    FROM child_app_rules r
+                    LEFT JOIN child_profiles cp ON cp.id = r.child_id
+                    """,
+                    (OWNER_FAMILY_ID,),
+                )
+                await self.conn.execute("DROP TABLE child_app_rules")
+                await self.conn.execute("DROP TABLE tv_apps")
+                await self.conn.execute("ALTER TABLE tv_apps_new RENAME TO tv_apps")
+                await self.conn.execute("ALTER TABLE child_app_rules_new RENAME TO child_app_rules")
+                await self.conn.commit()
+            except Exception:
+                await self.conn.rollback()
+                raise
+            finally:
+                await self.conn.execute("PRAGMA foreign_keys=ON")
+
+        # Create family_id indexes after columns are guaranteed to exist
+        family_indexes = (
+            "CREATE INDEX IF NOT EXISTS idx_child_profiles_family ON child_profiles(family_id, archived, sort_order)",
+            "CREATE INDEX IF NOT EXISTS idx_devices_family ON devices(family_id)",
+            "CREATE INDEX IF NOT EXISTS idx_pairing_codes_family ON device_pairing_codes(family_id)",
+            "CREATE INDEX IF NOT EXISTS idx_reward_items_family ON reward_items(family_id)",
+            "CREATE INDEX IF NOT EXISTS idx_reward_redemptions_family ON reward_redemptions(family_id, status, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_star_transactions_family ON star_transactions(family_id, child_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_overtime_family ON overtime_requests(family_id, status, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_tv_messages_family ON tv_messages(family_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS idx_message_templates_family ON message_templates(family_id)",
+            "CREATE INDEX IF NOT EXISTS idx_push_subscriptions_family ON push_subscriptions(family_id)",
+            "CREATE INDEX IF NOT EXISTS idx_subjects_family ON subjects(family_id)",
+            "CREATE INDEX IF NOT EXISTS idx_questions_family ON questions(family_id, subject_id, grade_group, enabled)",
+            "CREATE INDEX IF NOT EXISTS idx_ai_connections_family ON ai_connections(family_id, enabled, priority)",
+        )
+        for idx_sql in family_indexes:
+            await self.conn.execute(idx_sql)
+
+        # Copy existing per-family settings from system_settings into family_settings(fam_owner)
+        fam_keys = sorted(FAMILY_SETTING_KEYS)
+        placeholders = ",".join("?" for _ in fam_keys)
+        await self.conn.execute(
+            f"""
+            INSERT OR IGNORE INTO family_settings (family_id, key, value, updated_at)
+            SELECT ?, key, value, updated_at
+            FROM system_settings
+            WHERE key IN ({placeholders})
+            """,
+            (OWNER_FAMILY_ID, *fam_keys),
+        )
+
+        await self.conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (1, ?)",
+            (ts,),
+        )
+        await self.conn.commit()
 
     async def _migrate_columns(self) -> None:
         cols = await self.fetch_all("PRAGMA table_info(child_profiles)")
@@ -500,6 +754,7 @@ class Database:
             "tv_apk_version_code": str(self.settings.tv_apk_version_code),
             "tv_apk_version_name": self.settings.tv_apk_version_name,
             "tv_device_ip": self.settings.tv_device_ip,
+            "public_base_url": self.settings.public_base_url,
         }
         for k, v in defaults.items():
             await self.conn.execute(
@@ -606,27 +861,73 @@ class Database:
                     (sid, cid, label, start_t, end_t, mask, en),
                 )
 
+        # Ensure owner family & super_admin user exist
+        await self.conn.execute(
+            """
+            INSERT OR IGNORE INTO families (
+                id, name, status, max_children, max_devices, ai_monthly_quota,
+                expires_at, notes, created_at
+            ) VALUES (?, 'Gia đình của tôi', 'active', 99, 99, 999, NULL, 'Gia đình chủ hệ thống', ?)
+            """,
+            (OWNER_FAMILY_ID, ts),
+        )
+        admin_hash_row = await self.fetch_one(
+            "SELECT value FROM system_settings WHERE key = 'admin_password_hash'"
+        )
+        admin_hash = (
+            str(admin_hash_row["value"])
+            if admin_hash_row
+            else hash_secret(self.settings.initial_admin_password)
+        )
+        await self.conn.execute(
+            """
+            INSERT OR IGNORE INTO users (
+                id, family_id, username, display_name, avatar_emoji,
+                role, password_hash, active, created_by, created_at
+            ) VALUES (?, ?, ?, 'Quản trị viên', '👑', 'super_admin', ?, 1, 'system', ?)
+            """,
+            (OWNER_USER_ID, OWNER_FAMILY_ID, OWNER_USERNAME, admin_hash, ts),
+        )
+
+        # Ensure owner family_settings are seeded from defaults
+        fam_keys = sorted(FAMILY_SETTING_KEYS)
+        placeholders = ",".join("?" for _ in fam_keys)
+        await self.conn.execute(
+            f"""
+            INSERT OR IGNORE INTO family_settings (family_id, key, value, updated_at)
+            SELECT ?, key, value, updated_at
+            FROM system_settings
+            WHERE key IN ({placeholders})
+            """,
+            (OWNER_FAMILY_ID, *fam_keys),
+        )
+        await self.conn.execute(
+            "INSERT OR IGNORE INTO family_settings (family_id, key, value, updated_at) VALUES (?, 'ai_routing', 'own_first', ?)",
+            (OWNER_FAMILY_ID, ts),
+        )
+
         # Seed TV apps if empty
         app_count = await self.fetch_one("SELECT COUNT(*) AS cnt FROM tv_apps")
         if app_count and app_count["cnt"] == 0:
             for pkg, label, sys_lock, _default_allowed in DEFAULT_TV_APPS:
                 await self.conn.execute(
                     """
-                    INSERT INTO tv_apps (package_name, label, is_system_locked, last_seen_at)
-                    VALUES (?, ?, ?, ?)
+                    INSERT INTO tv_apps (family_id, package_name, label, is_system_locked, last_seen_at)
+                    VALUES (?, ?, ?, ?, ?)
                     """,
-                    (pkg, label, sys_lock, ts),
+                    (OWNER_FAMILY_ID, pkg, label, sys_lock, ts),
                 )
-            profiles = await self.fetch_all("SELECT id FROM child_profiles")
+            profiles = await self.fetch_all("SELECT id, family_id FROM child_profiles")
             for p in profiles:
+                p_fam = p.get("family_id") or OWNER_FAMILY_ID
                 for pkg, _label, sys_lock, default_allowed in DEFAULT_TV_APPS:
                     allowed = 0 if sys_lock else default_allowed
                     await self.conn.execute(
                         """
-                        INSERT OR IGNORE INTO child_app_rules (child_id, package_name, allowed)
-                        VALUES (?, ?, ?)
+                        INSERT OR IGNORE INTO child_app_rules (family_id, child_id, package_name, allowed)
+                        VALUES (?, ?, ?, ?)
                         """,
-                        (p["id"], pkg, allowed),
+                        (p_fam, p["id"], pkg, allowed),
                     )
 
         # Seed message templates if empty
@@ -713,14 +1014,14 @@ class Database:
         if tv_tok:
             await self.conn.execute(
                 """
-                INSERT INTO devices (id, name, device_type, token_hash, token_enc, ip_address, is_default, created_at)
-                VALUES ('dev_default', 'FPT Play 650', 'tv', ?, ?, ?, 1, ?)
+                INSERT INTO devices (id, family_id, name, device_type, token_hash, token_enc, ip_address, is_default, created_at)
+                VALUES ('dev_default', ?, 'FPT Play 650', 'tv', ?, ?, ?, 1, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     token_hash = excluded.token_hash,
                     token_enc = excluded.token_enc,
                     ip_address = CASE WHEN devices.ip_address = '' THEN excluded.ip_address ELSE devices.ip_address END
                 """,
-                (hash_device_token(tv_tok), self.encrypt_value(tv_tok), tv_ip, ts),
+                (OWNER_FAMILY_ID, hash_device_token(tv_tok), self.encrypt_value(tv_tok), tv_ip, ts),
             )
 
         await self.conn.commit()
@@ -735,6 +1036,18 @@ class Database:
                     "UPDATE system_settings SET value = ?, updated_at = ? WHERE key = ?",
                     (self.encrypt_value(str(row["value"])), ts, key),
                 )
+        for key in ENCRYPTED_SETTING_KEYS:
+            frows = await self.fetch_all(
+                "SELECT family_id, value FROM family_settings WHERE key = ? AND value != ''",
+                (key,),
+            )
+            for fr in frows:
+                val = str(fr["value"] or "")
+                if val and not val.startswith(ENC_PREFIX):
+                    await self.conn.execute(
+                        "UPDATE family_settings SET value = ?, updated_at = ? WHERE family_id = ? AND key = ?",
+                        (self.encrypt_value(val), ts, fr["family_id"], key),
+                    )
         ai_rows = await self.fetch_all("SELECT id, api_key FROM ai_connections WHERE api_key != ''")
         for r in ai_rows:
             raw_key = str(r["api_key"] or "")

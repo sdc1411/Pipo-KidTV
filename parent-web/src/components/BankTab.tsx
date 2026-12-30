@@ -9,7 +9,9 @@ import type {
   AiUsageSummary,
   ChildProfile,
   ExamPackSummary,
+  FamilyAiUsage,
   Question,
+  QuestionScope,
   Subject,
   ThinkingLevel,
 } from "../types";
@@ -24,6 +26,9 @@ interface BankTabProps {
   examPacks: ExamPackSummary[];
   aiConnections: AiConnection[];
   aiConfigured: boolean;
+  isSuperAdmin?: boolean;
+  aiUsage?: FamilyAiUsage | null;
+  isFamilyActive?: boolean;
   onRefresh: () => void;
 }
 
@@ -45,9 +50,13 @@ export function BankTab({
   examPacks,
   aiConnections,
   aiConfigured,
+  isSuperAdmin = true,
+  aiUsage = null,
+  isFamilyActive = true,
   onRefresh,
 }: BankTabProps) {
   const { showAlert } = useAlert();
+  const [filterScope, setFilterScope] = useState<QuestionScope>("all");
   const [filterSub, setFilterSub] = useState("all");
   const [filterGrade, setFilterGrade] = useState("all");
   const [filterPack, setFilterPack] = useState("all");
@@ -84,13 +93,15 @@ export function BankTab({
   const [aiCount, setAiCount] = useState(5);
   const [aiConnId, setAiConnId] = useState("");
   const [aiThinking, setAiThinking] = useState<ThinkingLevel>("");
-  const [aiUsage, setAiUsage] = useState<AiUsageSummary | null>(null);
+  const [lastAiUsage, setLastAiUsage] = useState<AiUsageSummary | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiPreview, setAiPreview] = useState<AiGeneratedQuestion[]>([]);
 
   // Questions are searched and paged on the server: the bank can hold thousands.
   const [questions, setQuestions] = useState<Question[]>([]);
   const [total, setTotal] = useState(0);
+  const [sharedTotal, setSharedTotal] = useState<number | null>(null);
+  const [privateTotal, setPrivateTotal] = useState<number | null>(null);
   const [listLoading, setListLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectMode, setSelectMode] = useState(false);
@@ -137,11 +148,14 @@ export function BankTab({
           grade_group: filterGrade !== "all" ? filterGrade : undefined,
           exam_pack: filterPack !== "all" ? filterPack : undefined,
           search: searchTerm || undefined,
+          scope: filterScope,
           limit,
           offset,
         });
         if (seq !== requestSeq.current) return; // a newer filter or refresh took over
         setTotal(res.total);
+        setSharedTotal(typeof res.shared_total === "number" ? res.shared_total : null);
+        setPrivateTotal(typeof res.private_total === "number" ? res.private_total : null);
         setQuestions((prev) => {
           const seen = new Set(prev.map((q) => q.id));
           return offset > 0 ? [...prev, ...res.questions.filter((q) => !seen.has(q.id))] : res.questions;
@@ -153,7 +167,7 @@ export function BankTab({
         if (seq === requestSeq.current) setListLoading(false);
       }
     },
-    [filterSub, filterGrade, filterPack, searchTerm, showAlert],
+    [filterSub, filterGrade, filterPack, searchTerm, filterScope, showAlert],
   );
 
   useEffect(() => {
@@ -161,14 +175,14 @@ export function BankTab({
   }, [questions]);
 
   useEffect(() => {
-    const filterKey = JSON.stringify([filterSub, filterGrade, filterPack, searchTerm]);
+    const filterKey = JSON.stringify([filterSub, filterGrade, filterPack, searchTerm, filterScope]);
     // A refresh keeps everything the parent already scrolled through; a new filter starts at the top.
     const isFilterChange = shown.current.filterKey !== filterKey;
     const keep = isFilterChange ? 0 : shown.current.count;
     if (isFilterChange) setSelectedIds([]);
     shown.current.filterKey = filterKey;
     void loadQuestions(0, Math.min(MAX_PAGE_SIZE, Math.max(PAGE_SIZE, keep)));
-  }, [loadQuestions, refreshKey, filterSub, filterGrade, filterPack, searchTerm]);
+  }, [loadQuestions, refreshKey, filterSub, filterGrade, filterPack, searchTerm, filterScope]);
 
   const toggleSelectId = (id: string) => {
     setSelectedIds((prev) =>
@@ -322,9 +336,14 @@ export function BankTab({
     grade_group: filterGrade !== "all" ? filterGrade : undefined,
     exam_pack: filterPack !== "all" ? filterPack : undefined,
     search: searchTerm || undefined,
+    scope: filterScope,
   };
 
   const bankTotal = subjects.reduce((sum, s) => sum + s.question_count, 0);
+  const activePackInfo =
+    filterPack !== "all" ? examPacks.find((ep) => ep.exam_pack === filterPack) : undefined;
+  const canEditActivePack =
+    Boolean(filterPack !== "all") && (!activePackInfo?.is_shared || isSuperAdmin) && isFamilyActive;
 
   const handleCreateSubject = async () => {
     if (!subName.trim()) {
@@ -415,7 +434,7 @@ export function BankTab({
         connection_id: aiConnId || undefined,
         thinking_level: aiThinking || undefined,
       });
-      setAiUsage(res.ai_usage ?? null);
+      setLastAiUsage(res.ai_usage ?? null);
       if (save) {
         showAlert(`Đã lưu ${res.saved_count} câu hỏi AI vào kho offline!`, { type: "success" });
         setAiPreview([]);
@@ -444,6 +463,38 @@ export function BankTab({
         </button>
         <button type="button" className="btn btn-sm btn-green" onClick={() => setAiOpen(true)}>
           <Sparkles size={14} /> AI Sinh đề
+        </button>
+      </div>
+
+      {/* Two-tier question bank scope switcher */}
+      <div className="scope-tabs" role="tablist" aria-label="Phạm vi kho câu hỏi">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={filterScope === "all"}
+          className={`scope-tab-btn ${filterScope === "all" ? "active" : ""}`}
+          onClick={() => setFilterScope("all")}
+        >
+          Tất cả
+          {sharedTotal !== null && privateTotal !== null ? ` (${sharedTotal + privateTotal})` : ""}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={filterScope === "shared"}
+          className={`scope-tab-btn ${filterScope === "shared" ? "active" : ""}`}
+          onClick={() => setFilterScope("shared")}
+        >
+          Kho chuẩn Pipo{sharedTotal !== null ? ` (${sharedTotal})` : ""}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={filterScope === "private"}
+          className={`scope-tab-btn ${filterScope === "private" ? "active" : ""}`}
+          onClick={() => setFilterScope("private")}
+        >
+          Đề riêng nhà mình{privateTotal !== null ? ` (${privateTotal})` : ""}
         </button>
       </div>
 
@@ -548,7 +599,7 @@ export function BankTab({
           <span style={{ fontSize: "0.76rem", fontWeight: 800, color: "var(--text-muted)" }}>
             {total} câu hỏi
           </span>
-          {filterPack !== "all" ? (
+          {canEditActivePack ? (
             <>
               <button
                 type="button"
@@ -566,7 +617,7 @@ export function BankTab({
               </button>
             </>
           ) : null}
-          {activeCustomSub ? (
+          {activeCustomSub && (!activeCustomSub.is_shared || isSuperAdmin) && isFamilyActive ? (
             <button
               type="button"
               className="btn btn-xs btn-danger-soft"
@@ -698,6 +749,7 @@ export function BankTab({
           questions.map((q) => {
             const sub = getSub(q.subject_id);
             const checked = selectedIds.includes(q.id);
+            const canWriteQ = (!q.is_shared || isSuperAdmin) && isFamilyActive;
             return (
               <div
                 key={q.id}
@@ -710,7 +762,7 @@ export function BankTab({
               >
                 <div className="row-between" style={{ marginBottom: 6, gap: 6 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap", minWidth: 0 }}>
-                    {selectMode ? (
+                    {selectMode && canWriteQ ? (
                       <input
                         type="checkbox"
                         checked={checked}
@@ -725,47 +777,52 @@ export function BankTab({
                     >
                       {sub?.icon} {sub?.name ?? q.subject_id} · {q.grade_group}
                     </span>
+                    {q.is_shared ? (
+                      <span className="badge badge-blue">Kho Pipo · Chỉ đọc</span>
+                    ) : null}
                     {q.exam_pack ? (
                       <span className="badge badge-orange">
                         <Pin size={10} /> {q.exam_pack}
                       </span>
                     ) : null}
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className={`toggle toggle-sm ${q.enabled ? "on" : ""}`}
-                      aria-label={q.enabled ? "Ẩn câu hỏi" : "Hiện câu hỏi"}
-                      title={q.enabled ? "Đang hiện trên TV" : "Đang ẩn"}
-                      onClick={() => {
-                        void api.updateQuestion(q.id, { enabled: !q.enabled }).then(onRefresh);
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="btn-icon"
-                      style={{ width: 26, height: 26 }}
-                      aria-label="Sửa câu hỏi"
-                      title="Sửa đáp án / phân loại câu hỏi"
-                      onClick={() => openEditQuestion(q)}
-                    >
-                      <Edit3 size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-icon danger"
-                      style={{ width: 26, height: 26 }}
-                      aria-label="Xóa câu hỏi"
-                      onClick={() => {
-                        void api.deleteQuestion(q.id).then(() => {
-                          showAlert("Đã xóa câu hỏi.", { type: "info" });
-                          onRefresh();
-                        });
-                      }}
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
+                  {canWriteQ ? (
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className={`toggle toggle-sm ${q.enabled ? "on" : ""}`}
+                        aria-label={q.enabled ? "Ẩn câu hỏi" : "Hiện câu hỏi"}
+                        title={q.enabled ? "Đang hiện trên TV" : "Đang ẩn"}
+                        onClick={() => {
+                          void api.updateQuestion(q.id, { enabled: !q.enabled }).then(onRefresh);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        style={{ width: 26, height: 26 }}
+                        aria-label="Sửa câu hỏi"
+                        title="Sửa đáp án / phân loại câu hỏi"
+                        onClick={() => openEditQuestion(q)}
+                      >
+                        <Edit3 size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-icon danger"
+                        style={{ width: 26, height: 26 }}
+                        aria-label="Xóa câu hỏi"
+                        onClick={() => {
+                          void api.deleteQuestion(q.id).then(() => {
+                            showAlert("Đã xóa câu hỏi.", { type: "info" });
+                            onRefresh();
+                          });
+                        }}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
                 {q.image_url ? (
                   <div style={{ margin: "6px 0" }}>
@@ -958,6 +1015,18 @@ export function BankTab({
           </>
         }
       >
+        {aiUsage ? (
+          <div className="status-banner info" style={{ padding: "8px 11px", fontSize: "0.73rem" }}>
+            <span>
+              AI Pipo tháng {aiUsage.month}:{" "}
+              <strong>
+                {aiUsage.used}/{aiUsage.unlimited ? "∞" : aiUsage.quota}
+              </strong>{" "}
+              lượt
+              {aiUsage.has_own_key ? " · Có Key riêng (không trừ lượt)" : ""}
+            </span>
+          </div>
+        ) : null}
         <div className="grid-2">
           <div className="grid-item">
             <label className="field-label">Môn học</label>
@@ -1028,11 +1097,11 @@ export function BankTab({
             </select>
           </div>
         </div>
-        {aiUsage ? (
+        {lastAiUsage ? (
           <div className="tip-box" style={{ marginTop: 0 }}>
-            {aiUsage.model} · {aiUsage.input_tokens}/{aiUsage.output_tokens} tokens
-            {aiUsage.cost_usd !== null && aiUsage.cost_usd !== undefined
-              ? ` · ~$${aiUsage.cost_usd.toFixed(4)} (~${(aiUsage.cost_vnd ?? 0).toLocaleString("vi-VN")}đ)`
+            {lastAiUsage.model} · {lastAiUsage.input_tokens}/{lastAiUsage.output_tokens} tokens
+            {lastAiUsage.cost_usd !== null && lastAiUsage.cost_usd !== undefined
+              ? ` · ~$${lastAiUsage.cost_usd.toFixed(4)} (~${(lastAiUsage.cost_vnd ?? 0).toLocaleString("vi-VN")}đ)`
               : ""}
           </div>
         ) : null}

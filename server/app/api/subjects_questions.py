@@ -12,8 +12,9 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from app.audit import actor_label, audit_from_principal
 from app.quiz.ai_generator import generate_questions_with_ai
-from app.quiz.ai_providers import resolve_ai_connections
+from app.quiz.ai_quota import AiQuotaExceededError, run_hybrid_ai
 from app.quiz.exam_importer import (
     analyze_with_ai,
     extract_document,
@@ -23,7 +24,7 @@ from app.quiz.exam_importer import (
 )
 from app.quiz.grades import normalize_grade, sanitize_quiz_grades
 from app.quiz.importer import import_questions_into_db
-from app.security import ParentDep
+from app.security import ActiveFamilyDep, ParentDep, Principal
 from app.timeutil import now_iso
 
 subjects_router = APIRouter(prefix="/api/subjects", tags=["subjects"], dependencies=[ParentDep])
@@ -120,6 +121,8 @@ def _slugify(name: str) -> str:
 def _serialize_question(r: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": r["id"],
+        "family_id": r.get("family_id"),
+        "is_shared": r.get("family_id") is None,
         "subject_id": r["subject_id"],
         "grade_group": r["grade_group"],
         "topic": r["topic"],
@@ -136,21 +139,37 @@ def _serialize_question(r: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _check_content_writable(row: dict[str, Any], principal: Principal, not_found_msg: str, shared_msg: str) -> None:
+    row_fam = row.get("family_id")
+    if row_fam is not None and row_fam != principal.family_id:
+        raise HTTPException(status_code=404, detail=not_found_msg)
+    if row_fam is None and not principal.is_super_admin:
+        raise HTTPException(status_code=403, detail=shared_msg)
+
+
 @subjects_router.get("")
 async def list_subjects(request: Request) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
     rows = await db.fetch_all(
         """
         SELECT s.*,
-               (SELECT COUNT(*) FROM questions q WHERE q.subject_id = s.id) AS question_count
+               (
+                   SELECT COUNT(*) FROM questions q
+                   WHERE q.subject_id = s.id AND (q.family_id IS NULL OR q.family_id = ?)
+               ) AS question_count
         FROM subjects s
+        WHERE s.family_id IS NULL OR s.family_id = ?
         ORDER BY s.sort_order, s.created_at
-        """
+        """,
+        (fam_id, fam_id),
     )
     return {
         "subjects": [
             {
                 "id": r["id"],
+                "family_id": r.get("family_id"),
+                "is_shared": r.get("family_id") is None,
                 "name": r["name"],
                 "icon": r["icon"],
                 "color": r["color"],
@@ -166,24 +185,31 @@ async def list_subjects(request: Request) -> dict:
     }
 
 
-@subjects_router.post("", status_code=status.HTTP_201_CREATED)
+@subjects_router.post("", status_code=status.HTTP_201_CREATED, dependencies=[ActiveFamilyDep])
 async def create_subject(body: SubjectCreate, request: Request) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
     sid = _slugify(body.name)
     ts = now_iso(db.settings.timezone)
-    max_order_row = await db.fetch_one("SELECT COALESCE(MAX(sort_order), 0) AS m FROM subjects")
+    max_order_row = await db.fetch_one(
+        "SELECT COALESCE(MAX(sort_order), 0) AS m FROM subjects WHERE family_id IS NULL OR family_id = ?",
+        (fam_id,),
+    )
     sort_order = int(max_order_row["m"]) + 1 if max_order_row else 1
 
     await db.conn.execute(
         """
-        INSERT INTO subjects (id, name, icon, color, bg, tts_enabled, is_builtin, has_generator, sort_order, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+        INSERT INTO subjects (id, family_id, name, icon, color, bg, tts_enabled, is_builtin, has_generator, sort_order, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
         """,
-        (sid, body.name.strip(), body.icon, body.color, body.bg, 1 if body.tts_enabled else 0, sort_order, ts),
+        (sid, fam_id, body.name.strip(), body.icon, body.color, body.bg, 1 if body.tts_enabled else 0, sort_order, ts),
     )
 
-    # Ensure every existing child profile has a 0% default entry for the new subject
-    profiles = await db.fetch_all("SELECT id, subject_weights_json FROM child_profiles")
+    # Ensure every existing child profile in this family has a 0% default entry for the new subject
+    profiles = await db.fetch_all(
+        "SELECT id, subject_weights_json FROM child_profiles WHERE family_id = ?",
+        (fam_id,),
+    )
     for p in profiles:
         weights = json.loads(p["subject_weights_json"] or "{}")
         weights.setdefault(sid, 0)
@@ -192,9 +218,13 @@ async def create_subject(body: SubjectCreate, request: Request) -> dict:
             (json.dumps(weights), p["id"]),
         )
     await db.conn.commit()
-    await request.app.state.hub.broadcast_to_tv("config_updated", {"scope": "subjects"})
+    await request.app.state.hub.broadcast_to_tv(
+        "config_updated", {"scope": "subjects"}, family_id=fam_id
+    )
     return {
         "id": sid,
+        "family_id": fam_id,
+        "is_shared": False,
         "name": body.name.strip(),
         "icon": body.icon,
         "color": body.color,
@@ -207,12 +237,20 @@ async def create_subject(body: SubjectCreate, request: Request) -> dict:
     }
 
 
-@subjects_router.patch("/{subject_id}")
+@subjects_router.patch("/{subject_id}", dependencies=[ActiveFamilyDep])
 async def update_subject(subject_id: str, body: SubjectPatch, request: Request) -> dict:
     db = request.app.state.db
+    principal: Principal = request.state.principal
+    fam_id = principal.family_id
     existing = await db.fetch_one("SELECT * FROM subjects WHERE id = ?", (subject_id,))
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy môn học.")
+    _check_content_writable(
+        existing,
+        principal,
+        "Không tìm thấy môn học.",
+        "Môn học chuẩn của Pipo chỉ cho phép đọc, không thể sửa.",
+    )
     data = body.model_dump(exclude_unset=True, exclude_none=True)
     if "tts_enabled" in data:
         data["tts_enabled"] = 1 if data["tts_enabled"] else 0
@@ -221,14 +259,17 @@ async def update_subject(subject_id: str, body: SubjectPatch, request: Request) 
         await db.execute(f"UPDATE subjects SET {set_clause} WHERE id = ?", (*data.values(), subject_id))
     row = await db.fetch_one(
         """
-        SELECT s.*, (SELECT COUNT(*) FROM questions q WHERE q.subject_id = s.id) AS question_count
+        SELECT s.*,
+               (SELECT COUNT(*) FROM questions q WHERE q.subject_id = s.id AND (q.family_id IS NULL OR q.family_id = ?)) AS question_count
         FROM subjects s WHERE s.id = ?
         """,
-        (subject_id,),
+        (fam_id, subject_id),
     )
     assert row is not None
     return {
         "id": row["id"],
+        "family_id": row.get("family_id"),
+        "is_shared": row.get("family_id") is None,
         "name": row["name"],
         "icon": row["icon"],
         "color": row["color"],
@@ -240,17 +281,30 @@ async def update_subject(subject_id: str, body: SubjectPatch, request: Request) 
     }
 
 
-@subjects_router.delete("/{subject_id}")
+@subjects_router.delete("/{subject_id}", dependencies=[ActiveFamilyDep])
 async def delete_subject(subject_id: str, request: Request) -> dict:
     db = request.app.state.db
+    principal: Principal = request.state.principal
     existing = await db.fetch_one("SELECT * FROM subjects WHERE id = ?", (subject_id,))
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy môn học.")
+    _check_content_writable(
+        existing,
+        principal,
+        "Không tìm thấy môn học.",
+        "Môn học chuẩn của Pipo chỉ cho phép đọc, không thể xóa.",
+    )
     if existing["is_builtin"]:
         raise HTTPException(status_code=400, detail="Không thể xóa môn học mặc định của hệ thống.")
     await db.execute("DELETE FROM subjects WHERE id = ?", (subject_id,))
-    # Clean weight references
-    profiles = await db.fetch_all("SELECT id, subject_weights_json FROM child_profiles")
+    # Clean weight references (only this family for custom subjects)
+    if existing.get("family_id") is not None:
+        profiles = await db.fetch_all(
+            "SELECT id, subject_weights_json FROM child_profiles WHERE family_id = ?",
+            (existing["family_id"],),
+        )
+    else:
+        profiles = await db.fetch_all("SELECT id, subject_weights_json FROM child_profiles")
     for p in profiles:
         weights = json.loads(p["subject_weights_json"] or "{}")
         if subject_id in weights:
@@ -282,9 +336,21 @@ def _build_question_filter(
     exam_pack: str | None = None,
     enabled: bool | None = None,
     search: str | None = None,
+    *,
+    family_id: str | None = None,
+    scope: str = "all",
 ) -> tuple[str, list[Any]]:
     clauses: list[str] = []
     params: list[Any] = []
+    if family_id:
+        if scope == "shared":
+            clauses.append("family_id IS NULL")
+        elif scope == "private":
+            clauses.append("family_id = ?")
+            params.append(family_id)
+        else:
+            clauses.append("(family_id IS NULL OR family_id = ?)")
+            params.append(family_id)
     if subject_id:
         clauses.append("subject_id = ?")
         params.append(subject_id)
@@ -314,12 +380,28 @@ async def list_questions(
     exam_pack: str | None = Query(default=None),
     enabled: bool | None = Query(default=None),
     search: str | None = Query(default=None),
+    scope: Literal["all", "shared", "private"] = Query(default="all"),
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
-    where, params = _build_question_filter(subject_id, grade_group, exam_pack, enabled, search)
+    fam_id = request.state.family_id
+    where, params = _build_question_filter(
+        subject_id, grade_group, exam_pack, enabled, search, family_id=fam_id, scope=scope
+    )
+    where_shared, params_shared = _build_question_filter(
+        subject_id, grade_group, exam_pack, enabled, search, family_id=fam_id, scope="shared"
+    )
+    where_private, params_private = _build_question_filter(
+        subject_id, grade_group, exam_pack, enabled, search, family_id=fam_id, scope="private"
+    )
     db = request.app.state.db
     count_row = await db.fetch_one(f"SELECT COUNT(*) AS c FROM questions {where}", tuple(params))
+    shared_row = await db.fetch_one(
+        f"SELECT COUNT(*) AS c FROM questions {where_shared}", tuple(params_shared)
+    )
+    private_row = await db.fetch_one(
+        f"SELECT COUNT(*) AS c FROM questions {where_private}", tuple(params_private)
+    )
     # Questions of one import share created_at: rowid keeps them in exam order and paging stable.
     rows = await db.fetch_all(
         f"SELECT * FROM questions {where} ORDER BY created_at DESC, rowid LIMIT ? OFFSET ?",
@@ -328,25 +410,37 @@ async def list_questions(
     return {
         "questions": [_serialize_question(r) for r in rows],
         "total": int(count_row["c"]) if count_row else 0,
+        "shared_total": int(shared_row["c"]) if shared_row else 0,
+        "private_total": int(private_row["c"]) if private_row else 0,
     }
 
 
-@questions_router.post("/bulk")
+@questions_router.post("/bulk", dependencies=[ActiveFamilyDep])
 async def bulk_questions_action(body: QuestionBulkAction, request: Request) -> dict:
     clean_ids = list(dict.fromkeys(str(qid).strip() for qid in body.ids if str(qid).strip()))
     if not clean_ids:
         raise HTTPException(status_code=400, detail="Danh sách mã câu hỏi trống.")
     placeholders = ", ".join("?" for _ in clean_ids)
     db = request.app.state.db
+    principal: Principal = request.state.principal
+    fam_id = principal.family_id
+    scope_sql = (
+        "(family_id IS NULL OR family_id = ?)"
+        if principal.is_super_admin
+        else "family_id = ?"
+    )
     if body.action == "delete":
-        sql = f"DELETE FROM questions WHERE id IN ({placeholders})"
-        params: tuple[Any, ...] = tuple(clean_ids)
+        sql = f"DELETE FROM questions WHERE id IN ({placeholders}) AND {scope_sql}"
+        params: tuple[Any, ...] = (*clean_ids, fam_id)
     elif body.action == "reclassify":
         updates: list[str] = []
         upd_vals: list[Any] = []
         if body.subject_id is not None and body.subject_id.strip():
             sub_id = body.subject_id.strip()
-            if not await db.fetch_one("SELECT id FROM subjects WHERE id = ?", (sub_id,)):
+            if not await db.fetch_one(
+                "SELECT id FROM subjects WHERE id = ? AND (family_id IS NULL OR family_id = ?)",
+                (sub_id, fam_id),
+            ):
                 raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
             updates.append("subject_id = ?")
             upd_vals.append(sub_id)
@@ -355,12 +449,12 @@ async def bulk_questions_action(body: QuestionBulkAction, request: Request) -> d
             upd_vals.append(normalize_grade(body.grade_group))
         if not updates:
             raise HTTPException(status_code=400, detail="Cần chọn lớp hoặc môn học mới.")
-        sql = f"UPDATE questions SET {', '.join(updates)} WHERE id IN ({placeholders})"
-        params = (*upd_vals, *clean_ids)
+        sql = f"UPDATE questions SET {', '.join(updates)} WHERE id IN ({placeholders}) AND {scope_sql}"
+        params = (*upd_vals, *clean_ids, fam_id)
     else:
         enabled_val = 1 if body.action == "enable" else 0
-        sql = f"UPDATE questions SET enabled = ? WHERE id IN ({placeholders})"
-        params = (enabled_val, *clean_ids)
+        sql = f"UPDATE questions SET enabled = ? WHERE id IN ({placeholders}) AND {scope_sql}"
+        params = (enabled_val, *clean_ids, fam_id)
     cur = await db.conn.execute(sql, params)
     affected = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
     await cur.close()
@@ -377,8 +471,17 @@ async def export_questions(
     exam_pack: str | None = Query(default=None),
     enabled: bool | None = Query(default=None),
     search: str | None = Query(default=None),
+    scope: Literal["all", "shared", "private"] = Query(default="all"),
 ) -> Response:
-    where, params = _build_question_filter(subject_id, grade_group, exam_pack, enabled, search)
+    where, params = _build_question_filter(
+        subject_id,
+        grade_group,
+        exam_pack,
+        enabled,
+        search,
+        family_id=request.state.family_id,
+        scope=scope,
+    )
     db = request.app.state.db
     rows = await db.fetch_all(
         f"SELECT * FROM questions {where} ORDER BY created_at DESC, rowid LIMIT 10000",
@@ -451,6 +554,7 @@ async def export_questions(
 
 @questions_router.get("/exam-packs")
 async def list_exam_packs(request: Request) -> dict:
+    fam_id = request.state.family_id
     rows = await request.app.state.db.fetch_all(
         """
         SELECT q.exam_pack,
@@ -459,13 +563,17 @@ async def list_exam_packs(request: Request) -> dict:
                q.grade_group,
                COUNT(*) AS question_count,
                SUM(CASE WHEN q.image_url IS NOT NULL AND q.image_url != '' THEN 1 ELSE 0 END) AS image_count,
+               SUM(CASE WHEN q.family_id IS NULL THEN 1 ELSE 0 END) AS shared_count,
+               SUM(CASE WHEN q.family_id = ? THEN 1 ELSE 0 END) AS private_count,
                MAX(q.created_at) AS created_at
         FROM questions q
         LEFT JOIN subjects s ON s.id = q.subject_id
         WHERE q.exam_pack IS NOT NULL AND TRIM(q.exam_pack) != ''
+          AND (q.family_id IS NULL OR q.family_id = ?)
         GROUP BY q.exam_pack, q.subject_id, q.grade_group
         ORDER BY created_at DESC
-        """
+        """,
+        (fam_id, fam_id),
     )
     return {
         "exam_packs": [
@@ -476,6 +584,9 @@ async def list_exam_packs(request: Request) -> dict:
                 "grade_group": r["grade_group"],
                 "question_count": int(r["question_count"] or 0),
                 "image_count": int(r["image_count"] or 0),
+                "is_shared": bool(
+                    int(r["shared_count"] or 0) > 0 and int(r["private_count"] or 0) == 0
+                ),
                 "created_at": r["created_at"],
             }
             for r in rows
@@ -484,14 +595,22 @@ async def list_exam_packs(request: Request) -> dict:
 
 
 # ":path" because a pack name may contain "/", e.g. "Đề 1/2".
-@questions_router.patch("/exam-packs/{exam_pack:path}")
+@questions_router.patch("/exam-packs/{exam_pack:path}", dependencies=[ActiveFamilyDep])
 async def update_exam_pack(exam_pack: str, body: ExamPackPatch, request: Request) -> dict:
     db = request.app.state.db
+    principal: Principal = request.state.principal
+    fam_id = principal.family_id
     old_name = exam_pack.strip()
     if not old_name:
         raise HTTPException(status_code=400, detail="Tên bộ đề không hợp lệ.")
+    scope_sql = (
+        "(family_id IS NULL OR family_id = ?)"
+        if principal.is_super_admin
+        else "family_id = ?"
+    )
     existing = await db.fetch_one(
-        "SELECT COUNT(*) AS c FROM questions WHERE exam_pack = ?", (old_name,)
+        f"SELECT COUNT(*) AS c FROM questions WHERE exam_pack = ? AND {scope_sql}",
+        (old_name, fam_id),
     )
     if not existing or int(existing["c"]) == 0:
         raise HTTPException(status_code=404, detail="Không tìm thấy bộ đề.")
@@ -500,7 +619,10 @@ async def update_exam_pack(exam_pack: str, body: ExamPackPatch, request: Request
     upd_vals: list[Any] = []
     if body.subject_id is not None and body.subject_id.strip():
         sub_id = body.subject_id.strip()
-        if not await db.fetch_one("SELECT id FROM subjects WHERE id = ?", (sub_id,)):
+        if not await db.fetch_one(
+            "SELECT id FROM subjects WHERE id = ? AND (family_id IS NULL OR family_id = ?)",
+            (sub_id, fam_id),
+        ):
             raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
         updates.append("subject_id = ?")
         upd_vals.append(sub_id)
@@ -524,14 +646,17 @@ async def update_exam_pack(exam_pack: str, body: ExamPackPatch, request: Request
         raise HTTPException(status_code=400, detail="Chưa có thông tin cần cập nhật.")
 
     cur = await db.conn.execute(
-        f"UPDATE questions SET {', '.join(updates)} WHERE exam_pack = ?",
-        (*upd_vals, old_name),
+        f"UPDATE questions SET {', '.join(updates)} WHERE exam_pack = ? AND {scope_sql}",
+        (*upd_vals, old_name, fam_id),
     )
     updated = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
     await cur.close()
 
     if renamed:
-        profiles = await db.fetch_all("SELECT id, pinned_exam_packs_json FROM child_profiles")
+        profiles = await db.fetch_all(
+            "SELECT id, pinned_exam_packs_json FROM child_profiles WHERE family_id = ?",
+            (fam_id,),
+        )
         for p in profiles:
             try:
                 pins = json.loads(p.get("pinned_exam_packs_json") or "[]")
@@ -545,23 +670,44 @@ async def update_exam_pack(exam_pack: str, body: ExamPackPatch, request: Request
                 )
 
     await db.conn.commit()
-    await request.app.state.hub.broadcast_to_tv("config_updated", {"scope": "profiles"})
-    await request.app.state.hub.broadcast_to_parents("config_updated", {"scope": "profiles"})
+    await request.app.state.hub.broadcast_to_tv(
+        "config_updated", {"scope": "profiles"}, family_id=fam_id
+    )
+    await request.app.state.hub.broadcast_to_parents(
+        "config_updated", {"scope": "profiles"}, family_id=fam_id
+    )
     return {"ok": True, "exam_pack": final_name, "updated": updated}
 
 
-@questions_router.delete("/exam-packs/{exam_pack:path}")
+@questions_router.delete("/exam-packs/{exam_pack:path}", dependencies=[ActiveFamilyDep])
 async def delete_exam_pack(exam_pack: str, request: Request) -> dict:
     db = request.app.state.db
+    principal: Principal = request.state.principal
+    fam_id = principal.family_id
     pack = exam_pack.strip()
     if not pack:
         raise HTTPException(status_code=400, detail="Tên bộ đề không hợp lệ.")
-    cnt_row = await db.fetch_one("SELECT COUNT(*) AS c FROM questions WHERE exam_pack = ?", (pack,))
+    scope_sql = (
+        "(family_id IS NULL OR family_id = ?)"
+        if principal.is_super_admin
+        else "family_id = ?"
+    )
+    cnt_row = await db.fetch_one(
+        f"SELECT COUNT(*) AS c FROM questions WHERE exam_pack = ? AND {scope_sql}",
+        (pack, fam_id),
+    )
     deleted = int(cnt_row["c"]) if cnt_row else 0
-    await db.execute("DELETE FROM questions WHERE exam_pack = ?", (pack,))
+    if deleted == 0:
+        raise HTTPException(status_code=404, detail="Không tìm thấy bộ đề.")
+    await db.execute(
+        f"DELETE FROM questions WHERE exam_pack = ? AND {scope_sql}", (pack, fam_id)
+    )
 
-    # Unpin deleted pack from any child profile
-    profiles = await db.fetch_all("SELECT id, pinned_exam_packs_json FROM child_profiles")
+    # Unpin deleted pack from this family's child profiles
+    profiles = await db.fetch_all(
+        "SELECT id, pinned_exam_packs_json FROM child_profiles WHERE family_id = ?",
+        (fam_id,),
+    )
     for p in profiles:
         try:
             pins = json.loads(p.get("pinned_exam_packs_json") or "[]")
@@ -574,15 +720,23 @@ async def delete_exam_pack(exam_pack: str, request: Request) -> dict:
                 (json.dumps(next_pins, ensure_ascii=False), p["id"]),
             )
     await db.conn.commit()
-    await request.app.state.hub.broadcast_to_tv("config_updated", {"scope": "profiles"})
-    await request.app.state.hub.broadcast_to_parents("config_updated", {"scope": "profiles"})
+    await request.app.state.hub.broadcast_to_tv(
+        "config_updated", {"scope": "profiles"}, family_id=fam_id
+    )
+    await request.app.state.hub.broadcast_to_parents(
+        "config_updated", {"scope": "profiles"}, family_id=fam_id
+    )
     return {"ok": True, "deleted": deleted}
 
 
-@questions_router.post("", status_code=status.HTTP_201_CREATED)
+@questions_router.post("", status_code=status.HTTP_201_CREATED, dependencies=[ActiveFamilyDep])
 async def create_question(body: QuestionCreate, request: Request) -> dict:
     db = request.app.state.db
-    sub = await db.fetch_one("SELECT id FROM subjects WHERE id = ?", (body.subject_id,))
+    fam_id = request.state.family_id
+    sub = await db.fetch_one(
+        "SELECT id FROM subjects WHERE id = ? AND (family_id IS NULL OR family_id = ?)",
+        (body.subject_id, fam_id),
+    )
     if not sub:
         raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
     qid = f"q_{uuid.uuid4().hex[:12]}"
@@ -590,12 +744,13 @@ async def create_question(body: QuestionCreate, request: Request) -> dict:
     await db.execute(
         """
         INSERT INTO questions (
-            id, subject_id, grade_group, topic, prompt, options_json,
+            id, family_id, subject_id, grade_group, topic, prompt, options_json,
             answer_index, explain, tts_text, image_url, exam_pack, source, enabled, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)
         """,
         (
             qid,
+            fam_id,
             body.subject_id,
             normalize_grade(body.grade_group),
             body.topic.strip(),
@@ -615,18 +770,27 @@ async def create_question(body: QuestionCreate, request: Request) -> dict:
     return _serialize_question(row)
 
 
-@questions_router.patch("/{question_id}")
+@questions_router.patch("/{question_id}", dependencies=[ActiveFamilyDep])
 async def update_question(question_id: str, body: QuestionPatch, request: Request) -> dict:
     db = request.app.state.db
+    principal: Principal = request.state.principal
+    fam_id = principal.family_id
     existing = await db.fetch_one("SELECT * FROM questions WHERE id = ?", (question_id,))
     if not existing:
         raise HTTPException(status_code=404, detail="Không tìm thấy câu hỏi.")
+    _check_content_writable(
+        existing,
+        principal,
+        "Không tìm thấy câu hỏi.",
+        "Câu hỏi thuộc kho chuẩn Pipo, chỉ cho phép đọc.",
+    )
     nullable = {"tts_text", "image_url"}
     data = {
         k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k in nullable
     }
     if "subject_id" in data and not await db.fetch_one(
-        "SELECT id FROM subjects WHERE id = ?", (data["subject_id"],)
+        "SELECT id FROM subjects WHERE id = ? AND (family_id IS NULL OR family_id = ?)",
+        (data["subject_id"], fam_id),
     ):
         raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
     if "grade_group" in data:
@@ -657,13 +821,24 @@ async def update_question(question_id: str, body: QuestionPatch, request: Reques
     return _serialize_question(row)
 
 
-@questions_router.delete("/{question_id}")
+@questions_router.delete("/{question_id}", dependencies=[ActiveFamilyDep])
 async def delete_question(question_id: str, request: Request) -> dict:
-    await request.app.state.db.execute("DELETE FROM questions WHERE id = ?", (question_id,))
+    db = request.app.state.db
+    principal: Principal = request.state.principal
+    existing = await db.fetch_one("SELECT * FROM questions WHERE id = ?", (question_id,))
+    if not existing:
+        raise HTTPException(status_code=404, detail="Không tìm thấy câu hỏi.")
+    _check_content_writable(
+        existing,
+        principal,
+        "Không tìm thấy câu hỏi.",
+        "Câu hỏi thuộc kho chuẩn Pipo, chỉ cho phép đọc.",
+    )
+    await db.execute("DELETE FROM questions WHERE id = ?", (question_id,))
     return {"ok": True}
 
 
-@questions_router.post("/import")
+@questions_router.post("/import", dependencies=[ActiveFamilyDep])
 async def import_questions_raw(body: RawImportRequest, request: Request) -> dict:
     try:
         return await import_questions_into_db(
@@ -672,12 +847,13 @@ async def import_questions_raw(body: RawImportRequest, request: Request) -> dict
             fmt=body.format,
             default_subject_id=body.default_subject_id,
             default_grade_group=body.default_grade_group,
+            family_id=request.state.family_id,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@questions_router.post("/import-file")
+@questions_router.post("/import-file", dependencies=[ActiveFamilyDep])
 async def import_questions_file(
     request: Request,
     file: UploadFile = File(...),
@@ -697,22 +873,26 @@ async def import_questions_file(
             fmt=fmt,
             default_subject_id=default_subject_id,
             default_grade_group=default_grade_group,
+            family_id=request.state.family_id,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@questions_router.post("/ai-generate")
+@questions_router.post("/ai-generate", dependencies=[ActiveFamilyDep])
 async def ai_generate_questions(body: AiGenerateRequest, request: Request) -> dict:
     db = request.app.state.db
-    sub = await db.fetch_one("SELECT * FROM subjects WHERE id = ?", (body.subject_id,))
+    fam_id = request.state.family_id
+    sub = await db.fetch_one(
+        "SELECT * FROM subjects WHERE id = ? AND (family_id IS NULL OR family_id = ?)",
+        (body.subject_id, fam_id),
+    )
     if not sub:
         raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
 
-    try:
-        connections = await resolve_ai_connections(db, body.connection_id)
-        items, ai_usage = await generate_questions_with_ai(
-            connections=connections,
+    async def _exec(conns: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        return await generate_questions_with_ai(
+            connections=conns,
             thinking_level_override=body.thinking_level,
             subject_name=sub["name"],
             grade_group=body.grade_group,
@@ -720,8 +900,31 @@ async def ai_generate_questions(body: AiGenerateRequest, request: Request) -> di
             count=body.count,
             tts_enabled=bool(sub["tts_enabled"]),
         )
+
+    try:
+        items, ai_usage = await run_hybrid_ai(
+            db,
+            fam_id,
+            _exec,
+            connection_id=body.connection_id,
+            lock=getattr(request.app.state, "ai_quota_lock", None),
+        )
+    except AiQuotaExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Không sinh được đề AI: {exc}") from exc
+
+    principal: Principal = request.state.principal
+    await audit_from_principal(
+        db,
+        principal,
+        category="ai",
+        action="generate",
+        summary=f"{actor_label(principal)} sinh {len(items)} câu hỏi AI môn {sub['name']} ({body.grade_group})",
+        target_type="subject",
+        target_id=body.subject_id,
+        meta={"count": len(items), "source": ai_usage.get("source"), "quota_charged": ai_usage.get("quota_charged")},
+    )
 
     saved_count = 0
     if body.save and items:
@@ -730,12 +933,13 @@ async def ai_generate_questions(body: AiGenerateRequest, request: Request) -> di
             await db.conn.execute(
                 """
                 INSERT INTO questions (
-                    id, subject_id, grade_group, topic, prompt, options_json,
+                    id, family_id, subject_id, grade_group, topic, prompt, options_json,
                     answer_index, explain, tts_text, source, enabled, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai', 1, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ai', 1, ?)
                 """,
                 (
                     f"ai_{uuid.uuid4().hex[:12]}",
+                    fam_id,
                     body.subject_id,
                     body.grade_group,
                     item["topic"],
@@ -753,7 +957,7 @@ async def ai_generate_questions(body: AiGenerateRequest, request: Request) -> di
     return {"generated": items, "saved_count": saved_count, "ai_usage": ai_usage}
 
 
-@questions_router.post("/smart-import/analyze")
+@questions_router.post("/smart-import/analyze", dependencies=[ActiveFamilyDep])
 async def smart_import_analyze(
     request: Request,
     file: UploadFile | None = File(default=None),
@@ -769,6 +973,7 @@ async def smart_import_analyze(
     thinking_level: str | None = Form(default=None),
 ) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
     media_dir = request.app.state.settings.media_dir
     filename = file.filename if file and file.filename else ""
     raw_bytes = await file.read() if file is not None else None
@@ -781,7 +986,10 @@ async def smart_import_analyze(
         "suggested_exam_pack": "Đề ôn thi",
     }
 
-    subjects_rows = await db.fetch_all("SELECT * FROM subjects ORDER BY sort_order, created_at")
+    subjects_rows = await db.fetch_all(
+        "SELECT * FROM subjects WHERE family_id IS NULL OR family_id = ? ORDER BY sort_order, created_at",
+        (fam_id,),
+    )
     matched_subject: dict[str, Any] | None = None
     if subject_id:
         matched_subject = next((s for s in subjects_rows if s["id"] == subject_id), None)
@@ -799,8 +1007,13 @@ async def smart_import_analyze(
     resolved_pack = (exam_pack or "").strip() or (meta.get("suggested_exam_pack") or "Đề ôn thi")
     tts_enabled = bool(matched_subject["tts_enabled"]) if matched_subject else (resolved_subject_name.lower() == "tiếng anh")
 
-    used = await db.fetch_all("SELECT DISTINCT image_url FROM questions WHERE image_url IS NOT NULL")
-    await asyncio.to_thread(remove_orphan_media, media_dir, {str(r["image_url"]) for r in used})
+    used_q = await db.fetch_all("SELECT DISTINCT image_url FROM questions WHERE image_url IS NOT NULL")
+    used_av = await db.fetch_all("SELECT DISTINCT avatar_url FROM child_profiles WHERE avatar_url != ''")
+    used_mf = await db.fetch_all("SELECT filename FROM media_files")
+    keep_urls = {str(r["image_url"]) for r in used_q} | {str(r["avatar_url"]) for r in used_av} | {
+        f"/api/media/{r['filename']}" for r in used_mf
+    }
+    await asyncio.to_thread(remove_orphan_media, media_dir, keep_urls)
 
     try:
         # Reading a PDF or DOCX takes seconds: in a thread, so the TV and other phones keep being served.
@@ -815,6 +1028,20 @@ async def smart_import_analyze(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Không đọc được tệp đề thi: {exc}") from exc
 
+    # Record extracted image ownership so other families cannot fetch them
+    ts_img = now_iso(db.settings.timezone)
+    img_iter = extracted.images.values() if isinstance(extracted.images, dict) else extracted.images
+    for img_url in img_iter:
+        if isinstance(img_url, str) and "/api/media/" in img_url:
+            fname = img_url.split("/api/media/", 1)[-1].strip()
+            if fname:
+                await db.conn.execute(
+                    "INSERT OR IGNORE INTO media_files (filename, family_id, kind, created_at) VALUES (?, ?, 'question', ?)",
+                    (fname, fam_id, ts_img),
+                )
+    if extracted.images:
+        await db.conn.commit()
+
     use_mode = mode.strip().lower()
     if use_mode not in ("tools", "ai"):
         use_mode = "tools"
@@ -822,16 +1049,38 @@ async def smart_import_analyze(
     ai_usage: dict[str, Any] | None = None
     try:
         if use_mode == "ai":
-            connections = await resolve_ai_connections(db, connection_id)
-            items, warnings, ai_usage = await analyze_with_ai(
-                extracted,
-                connections=connections,
-                thinking_level_override=thinking_level,
-                subject_id=resolved_subject_id,
-                subject_name=resolved_subject_name,
-                grade_group=resolved_grade,
-                tts_enabled=tts_enabled,
-                max_questions=max_questions,
+            async def _exec_import(
+                conns: list[dict[str, Any]],
+            ) -> tuple[tuple[list[dict[str, Any]], list[str]], dict[str, Any]]:
+                imp_items, imp_warnings, imp_usage = await analyze_with_ai(
+                    extracted,
+                    connections=conns,
+                    thinking_level_override=thinking_level,
+                    subject_id=resolved_subject_id,
+                    subject_name=resolved_subject_name,
+                    grade_group=resolved_grade,
+                    tts_enabled=tts_enabled,
+                    max_questions=max_questions,
+                )
+                return (imp_items, imp_warnings), imp_usage
+
+            (items, warnings), ai_usage = await run_hybrid_ai(
+                db,
+                fam_id,
+                _exec_import,
+                connection_id=connection_id,
+                lock=getattr(request.app.state, "ai_quota_lock", None),
+            )
+            principal: Principal = request.state.principal
+            await audit_from_principal(
+                db,
+                principal,
+                category="ai",
+                action="smart_import",
+                summary=f"{actor_label(principal)} phân tích đề bằng AI ({resolved_subject_name} · {resolved_grade}): {len(items)} câu",
+                target_type="exam_pack",
+                target_id=resolved_pack,
+                meta={"count": len(items), "source": ai_usage.get("source"), "quota_charged": ai_usage.get("quota_charged")},
             )
         else:
             items, warnings = await asyncio.to_thread(
@@ -841,6 +1090,8 @@ async def smart_import_analyze(
                 grade_group=resolved_grade,
                 max_questions=min(max(max_questions, 1), 60),
             )
+    except AiQuotaExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Phân tích đề thi thất bại: {exc}") from exc
 
@@ -862,9 +1113,10 @@ async def smart_import_analyze(
     }
 
 
-@questions_router.post("/smart-import/commit", status_code=status.HTTP_201_CREATED)
+@questions_router.post("/smart-import/commit", status_code=status.HTTP_201_CREATED, dependencies=[ActiveFamilyDep])
 async def smart_import_commit(body: SmartImportCommitRequest, request: Request) -> dict:
     db = request.app.state.db
+    fam_id = request.state.family_id
     ts = now_iso(db.settings.timezone)
 
     subject_id = (body.subject_id or "").strip()
@@ -872,15 +1124,19 @@ async def smart_import_commit(body: SmartImportCommitRequest, request: Request) 
 
     if not subject_id and body.new_subject is not None:
         sid = _slugify(body.new_subject.name)
-        max_order_row = await db.fetch_one("SELECT COALESCE(MAX(sort_order), 0) AS m FROM subjects")
+        max_order_row = await db.fetch_one(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM subjects WHERE family_id IS NULL OR family_id = ?",
+            (fam_id,),
+        )
         sort_order = int(max_order_row["m"]) + 1 if max_order_row else 1
         await db.conn.execute(
             """
-            INSERT INTO subjects (id, name, icon, color, bg, tts_enabled, is_builtin, has_generator, sort_order, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+            INSERT INTO subjects (id, family_id, name, icon, color, bg, tts_enabled, is_builtin, has_generator, sort_order, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
             """,
             (
                 sid,
+                fam_id,
                 body.new_subject.name.strip(),
                 body.new_subject.icon,
                 body.new_subject.color,
@@ -890,7 +1146,10 @@ async def smart_import_commit(body: SmartImportCommitRequest, request: Request) 
                 ts,
             ),
         )
-        profiles_all = await db.fetch_all("SELECT id, subject_weights_json FROM child_profiles")
+        profiles_all = await db.fetch_all(
+            "SELECT id, subject_weights_json FROM child_profiles WHERE family_id = ?",
+            (fam_id,),
+        )
         for p in profiles_all:
             weights = json.loads(p["subject_weights_json"] or "{}")
             weights.setdefault(sid, 0)
@@ -910,7 +1169,10 @@ async def smart_import_commit(body: SmartImportCommitRequest, request: Request) 
 
     if not subject_id:
         raise HTTPException(status_code=400, detail="Vui lòng chọn môn học hoặc tạo môn học mới.")
-    sub_exists = await db.fetch_one("SELECT id FROM subjects WHERE id = ?", (subject_id,))
+    sub_exists = await db.fetch_one(
+        "SELECT id FROM subjects WHERE id = ? AND (family_id IS NULL OR family_id = ?)",
+        (subject_id, fam_id),
+    )
     if not sub_exists:
         raise HTTPException(status_code=404, detail="Môn học không tồn tại.")
 
@@ -921,15 +1183,24 @@ async def smart_import_commit(body: SmartImportCommitRequest, request: Request) 
     saved_ids: list[str] = []
     for item in body.questions:
         qid = f"imp_{uuid.uuid4().hex[:12]}"
+        clean_img = item.image_url.strip() if item.image_url else None
+        if clean_img and "/api/media/" in clean_img:
+            fname = clean_img.split("/api/media/", 1)[-1].strip()
+            if fname:
+                await db.conn.execute(
+                    "INSERT OR IGNORE INTO media_files (filename, family_id, kind, created_at) VALUES (?, ?, 'question', ?)",
+                    (fname, fam_id, ts),
+                )
         await db.conn.execute(
             """
             INSERT INTO questions (
-                id, subject_id, grade_group, topic, prompt, options_json,
+                id, family_id, subject_id, grade_group, topic, prompt, options_json,
                 answer_index, explain, tts_text, image_url, exam_pack, source, enabled, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 qid,
+                fam_id,
                 subject_id,
                 norm_grade,
                 item.topic.strip() or "Ôn thi",
@@ -938,7 +1209,7 @@ async def smart_import_commit(body: SmartImportCommitRequest, request: Request) 
                 item.answer_index,
                 item.explain.strip(),
                 item.tts_text.strip() if item.tts_text else None,
-                item.image_url.strip() if item.image_url else None,
+                clean_img,
                 pack_name,
                 source_tag,
                 ts,
@@ -946,11 +1217,12 @@ async def smart_import_commit(body: SmartImportCommitRequest, request: Request) 
         )
         saved_ids.append(qid)
 
-    # Optionally assign grade, minimum subject weight, and pinned exam pack to selected children
+    # Optionally assign grade, minimum subject weight, and pinned exam pack to selected children in this family
     updated_children: list[str] = []
     for child_id in dict.fromkeys(c.strip() for c in body.assign_child_ids if c.strip()):
         profile = await db.fetch_one(
-            "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (child_id,)
+            "SELECT * FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+            (child_id, fam_id),
         )
         if not profile:
             continue
@@ -977,20 +1249,25 @@ async def smart_import_commit(body: SmartImportCommitRequest, request: Request) 
             """
             UPDATE child_profiles
             SET quiz_grades_json = ?, subject_weights_json = ?, pinned_exam_packs_json = ?
-            WHERE id = ?
+            WHERE id = ? AND family_id = ?
             """,
             (
                 json.dumps(next_qg, ensure_ascii=False),
                 json.dumps(weights),
                 json.dumps(next_pins, ensure_ascii=False),
                 child_id,
+                fam_id,
             ),
         )
         updated_children.append(child_id)
 
     await db.conn.commit()
-    await request.app.state.hub.broadcast_to_tv("config_updated", {"scope": "profiles"})
-    await request.app.state.hub.broadcast_to_parents("config_updated", {"scope": "profiles"})
+    await request.app.state.hub.broadcast_to_tv(
+        "config_updated", {"scope": "profiles"}, family_id=fam_id
+    )
+    await request.app.state.hub.broadcast_to_parents(
+        "config_updated", {"scope": "profiles"}, family_id=fam_id
+    )
 
     return {
         "ok": True,

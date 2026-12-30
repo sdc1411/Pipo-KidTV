@@ -61,6 +61,8 @@ export interface ChildProfile {
 
 export interface Subject {
   id: string;
+  family_id?: string | null;
+  is_shared?: boolean;
   name: string;
   icon: string;
   color: string;
@@ -74,6 +76,8 @@ export interface Subject {
 
 export interface Question {
   id: string;
+  family_id?: string | null;
+  is_shared?: boolean;
   subject_id: string;
   grade_group: string;
   topic: string;
@@ -105,6 +109,7 @@ export interface ExamPackSummary {
   grade_group: string;
   question_count: number;
   image_count: number;
+  is_shared?: boolean;
   created_at: string;
 }
 
@@ -125,6 +130,10 @@ export interface SmartImportDraftQuestion {
 
 export type AiProvider = "gemini" | "openai" | "claude";
 export type ThinkingLevel = "" | "low" | "medium" | "high" | "xhigh" | "max";
+export type AiRoutingMode = "own_first" | "pool_first";
+export type QuestionScope = "all" | "shared" | "private";
+export type UserRole = "super_admin" | "owner" | "member";
+export type FamilyStatus = "active" | "suspended" | "expired";
 
 export interface AiConnection {
   id: string;
@@ -137,6 +146,7 @@ export interface AiConnection {
   thinking_level: ThinkingLevel;
   priority: number;
   enabled: boolean;
+  is_system_pool?: boolean;
   last_test_status: string | null;
   last_tested_at: string | null;
   created_at: string;
@@ -161,6 +171,12 @@ export interface AiUsageSummary {
   cost_usd: number | null;
   cost_vnd: number | null;
   fallback_notes?: string[];
+  source?: "own" | "pool";
+  quota_charged?: boolean;
+  quota_used?: number;
+  quota_limit?: number;
+  quota_remaining?: number | null;
+  ai_routing?: AiRoutingMode;
 }
 
 export interface SmartImportAnalyzeResponse {
@@ -219,6 +235,7 @@ export interface OvertimeRequest {
   reason: string;
   status: "pending" | "approved" | "denied";
   decided_by?: string | null;
+  decided_by_name?: string;
   created_at: string;
   decided_at?: string | null;
 }
@@ -314,6 +331,8 @@ export interface SystemSettings {
   ai_api_key_set: boolean;
   ai_api_key_masked: string;
   ai_connections_count?: number;
+  ai_routing?: AiRoutingMode;
+  ai_pool_available?: boolean;
   tv_apk_version_code: number;
   tv_apk_version_name: string;
   tv_apk_available?: boolean;
@@ -333,6 +352,8 @@ export interface RewardItem {
   child_id: string;
   enabled: boolean;
   sort_order: number;
+  created_by?: string;
+  created_by_name?: string;
   created_at?: string;
 }
 
@@ -352,6 +373,7 @@ export interface RewardRedemption {
   minutes_value: number;
   status: "pending" | "fulfilled" | "rejected";
   decided_by?: string | null;
+  decided_by_name?: string;
   created_at: string;
   decided_at?: string | null;
 }
@@ -394,6 +416,8 @@ export interface StarTransaction {
   source: string;
   reason: string;
   ref_id: string;
+  actor_user_id?: string;
+  actor_name?: string;
   created_at: string;
 }
 
@@ -402,6 +426,220 @@ export interface RewardsOverview {
   redemptions: RewardRedemption[];
   star_stats: ChildStarStat[];
   transactions: StarTransaction[];
+}
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_emoji: string;
+  role: UserRole;
+  family_id: string;
+}
+
+export interface AuthPermissions {
+  manage_members: boolean;
+  manage_family_settings: boolean;
+  manage_platform: boolean;
+  manage_children: boolean;
+  manage_devices: boolean;
+  operate_daily: boolean;
+}
+
+export interface AuthMeResponse {
+  user: AuthUser;
+  family: {
+    id: string;
+    name: string;
+    status: FamilyStatus;
+    expires_at: string | null;
+    limits: {
+      max_children: number;
+      max_devices: number;
+      ai_monthly_quota: number;
+    };
+    usage: {
+      children: number;
+      devices: number;
+      ai_used: number;
+    };
+  };
+  permissions: AuthPermissions;
+}
+
+export interface ActivationCheckResponse {
+  ok: boolean;
+  code: string;
+  note: string;
+  limits: {
+    max_children: number;
+    max_devices: number;
+    ai_monthly_quota: number;
+  };
+  duration_days: number | null;
+  valid_until: string | null;
+  estimated_expires_at: string | null;
+}
+
+export interface FamilySummary {
+  family: {
+    id: string;
+    name: string;
+    status: FamilyStatus;
+    expires_at: string | null;
+    days_left: number | null;
+    expiring_soon: boolean;
+    created_at: string;
+  };
+  limits: {
+    max_children: number;
+    max_devices: number;
+    ai_monthly_quota: number;
+    unlimited_children: boolean;
+    unlimited_devices: boolean;
+  };
+  usage: {
+    children: number;
+    devices: number;
+    devices_online: number;
+    members: number;
+    ai_used_month: number;
+    ai_month: string;
+    has_own_ai_key: boolean;
+  };
+  permissions: AuthPermissions;
+}
+
+export interface FamilyMember {
+  id: string;
+  family_id: string;
+  username: string;
+  display_name: string;
+  avatar_emoji: string;
+  role: UserRole;
+  active: boolean;
+  created_by: string;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface AuditItem {
+  id: string;
+  actor_user_id: string;
+  actor_name: string;
+  actor_kind: "user" | "bot" | "device" | "system";
+  category: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  summary: string;
+  meta: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AuditActor {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_emoji: string;
+  label: string;
+  role: UserRole;
+  active: boolean;
+}
+
+export interface FamilyAiSettings {
+  ai_routing: AiRoutingMode;
+  has_own_key: boolean;
+  own_connections_count: number;
+  system_pool_available: boolean;
+}
+
+export interface FamilyAiUsage extends FamilyAiSettings {
+  month: string;
+  used: number;
+  quota: number;
+  remaining: number | null;
+  unlimited: boolean;
+}
+
+export interface AdminStats {
+  families: {
+    total: number;
+    active: number;
+    expiring: number;
+    expired: number;
+    suspended: number;
+  };
+  devices: {
+    total: number;
+    online: number;
+    online_tv: number;
+    online_mobile: number;
+  };
+  activation_codes_unused: number;
+  ai_usage: {
+    month: string;
+    used: number;
+    cap: number;
+  };
+  server: {
+    version: string;
+    apk_version_name: string;
+    apk_version_code: number;
+    public_base_url: string;
+  };
+}
+
+export interface AdminFamily {
+  id: string;
+  name: string;
+  status: FamilyStatus;
+  effective_status: FamilyStatus;
+  expiring_soon: boolean;
+  days_left: number | null;
+  max_children: number;
+  max_devices: number;
+  ai_monthly_quota: number;
+  expires_at: string | null;
+  notes: string;
+  created_at: string;
+  owner_username: string;
+  owner_display_name: string;
+  members_count: number;
+  children_count: number;
+  devices_total: number;
+  devices_online: number;
+  ai_used: number;
+  has_byok: boolean;
+  is_owner_family: boolean;
+}
+
+export interface AdminActivationCode {
+  id: string;
+  code: string;
+  note: string;
+  max_children: number;
+  max_devices: number;
+  ai_monthly_quota: number;
+  duration_days: number | null;
+  valid_until: string | null;
+  status: "unused" | "used" | "revoked";
+  effective_status: "unused" | "used" | "revoked" | "expired";
+  used_family_id?: string | null;
+  used_family_name?: string;
+  used_at?: string | null;
+  invite_url: string;
+  created_at: string;
+}
+
+export interface AdminPlatform {
+  public_base_url: string;
+  default_ai_monthly_quota: number;
+  server_ai_monthly_cap: number;
+  tv_apk_version_code: number;
+  tv_apk_version_name: string;
+  tv_apk_available: boolean;
+  apk_distribution: Array<{ version: string; count: number }>;
 }
 
 export type TabKey = "live" | "msg" | "profile" | "bank" | "sys";

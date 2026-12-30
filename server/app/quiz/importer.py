@@ -6,7 +6,7 @@ import json
 import uuid
 from typing import Any
 
-from app.db.database import Database
+from app.db.database import OWNER_FAMILY_ID, Database
 from app.quiz.grades import normalize_grade
 from app.timeutil import now_iso
 
@@ -139,9 +139,17 @@ async def import_questions_into_db(
     default_subject_id: str | None = None,
     default_grade_group: str | None = None,
     source: str = "import",
+    *,
+    family_id: str = OWNER_FAMILY_ID,
 ) -> dict[str, Any]:
     parsed = parse_questions_payload(content, fmt)
-    existing_subjects = {r["id"] for r in await db.fetch_all("SELECT id FROM subjects")}
+    existing_subjects = {
+        r["id"]
+        for r in await db.fetch_all(
+            "SELECT id FROM subjects WHERE family_id IS NULL OR family_id = ?",
+            (family_id,),
+        )
+    }
     ts = now_iso(db.settings.timezone)
 
     inserted = 0
@@ -156,12 +164,13 @@ async def import_questions_into_db(
         await db.conn.execute(
             """
             INSERT INTO questions (
-                id, subject_id, grade_group, topic, prompt, options_json,
+                id, family_id, subject_id, grade_group, topic, prompt, options_json,
                 answer_index, explain, tts_text, source, enabled, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
             """,
             (
                 qid,
+                family_id,
                 sid,
                 gg,
                 item["topic"],

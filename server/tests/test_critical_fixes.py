@@ -224,7 +224,7 @@ def test_bots_ignore_everyone_when_allow_list_is_empty(
     worker = getattr(app_instance.state, worker_name)
     commands: list[str] = []
 
-    async def record(event: str, payload: dict) -> int:
+    async def record(event: str, payload: dict, **kwargs) -> int:
         commands.append(payload.get("command", event))
         return 1
 

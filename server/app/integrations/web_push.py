@@ -6,7 +6,7 @@ import json
 import logging
 from typing import Any
 
-from app.db.database import Database
+from app.db.database import OWNER_FAMILY_ID, Database
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +103,7 @@ async def send_web_push(
     body: str,
     url: str = "/",
     *,
+    family_id: str = OWNER_FAMILY_ID,
     force: bool = False,
 ) -> dict[str, Any]:
     if not is_web_push_supported():
@@ -114,7 +115,20 @@ async def send_web_push(
             "detail": "Server chưa cài pywebpush.",
         }
     if not force:
-        enabled = (await db.get_setting("web_push_enabled", "false")).lower() == "true"
+        from app.integrations.bot_manager import is_family_active
+
+        if not await is_family_active(db, family_id):
+            return {
+                "ok": False,
+                "sent": 0,
+                "total": 0,
+                "removed": 0,
+                "detail": "Tài khoản gia đình đã hết hạn hoặc đang tạm khóa.",
+            }
+        raw_enabled = await db.get_family_setting(family_id, "web_push_enabled", "")
+        if not raw_enabled and family_id == OWNER_FAMILY_ID:
+            raw_enabled = await db.get_setting("web_push_enabled", "false")
+        enabled = raw_enabled.lower() == "true"
         if not enabled:
             return {
                 "ok": False,
@@ -124,7 +138,10 @@ async def send_web_push(
                 "detail": "Web Push đang tắt.",
             }
 
-    subs = await db.fetch_all("SELECT id, endpoint, p256dh, auth FROM push_subscriptions")
+    subs = await db.fetch_all(
+        "SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE family_id = ?",
+        (family_id,),
+    )
     if not subs:
         return {
             "ok": False,
@@ -155,7 +172,10 @@ async def send_web_push(
         if ok:
             sent += 1
         elif should_delete:
-            await db.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (sub["endpoint"],))
+            await db.execute(
+                "DELETE FROM push_subscriptions WHERE endpoint = ? AND family_id = ?",
+                (sub["endpoint"], family_id),
+            )
             removed += 1
 
     if sent > 0:
@@ -167,8 +187,15 @@ async def send_web_push(
     return {"ok": sent > 0, "sent": sent, "total": len(subs), "removed": removed, "detail": detail}
 
 
-async def notify_web_push(db: Database, title: str, body: str, url: str = "/") -> int:
-    res = await send_web_push(db, title, body, url, force=False)
+async def notify_web_push(
+    db: Database,
+    title: str,
+    body: str,
+    url: str = "/",
+    *,
+    family_id: str = OWNER_FAMILY_ID,
+) -> int:
+    res = await send_web_push(db, title, body, url, family_id=family_id, force=False)
     return int(res["sent"])
 
 

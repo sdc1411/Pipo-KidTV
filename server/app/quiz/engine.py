@@ -48,13 +48,22 @@ async def generate_quiz_pack(
     count: int | None = None,
     exclude_ids: list[str] | None = None,
     subject_id: str | None = None,
+    *,
+    family_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    profile = await db.fetch_one(
-        "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (child_id,)
-    )
+    if family_id:
+        profile = await db.fetch_one(
+            "SELECT * FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+            (child_id, family_id),
+        )
+    else:
+        profile = await db.fetch_one(
+            "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (child_id,)
+        )
     if not profile:
         raise ValueError(f"Không tìm thấy hồ sơ bé: {child_id}")
 
+    fam_id = str(profile.get("family_id") or family_id or "fam_owner")
     total = int(count) if count and count > 0 else int(profile["questions_to_unlock"])
     primary_grade = normalize_grade(profile.get("grade_group") or profile.get("grade"))
     raw_qg = profile.get("quiz_grades_json") or "[]"
@@ -66,7 +75,10 @@ async def generate_quiz_pack(
     target_num = grade_number(primary_grade) or 4
 
     raw_weights = json.loads(profile["subject_weights_json"] or "{}")
-    subjects_rows = await db.fetch_all("SELECT * FROM subjects ORDER BY sort_order, created_at")
+    subjects_rows = await db.fetch_all(
+        "SELECT * FROM subjects WHERE family_id IS NULL OR family_id = ? ORDER BY sort_order, created_at",
+        (fam_id,),
+    )
     subjects_by_id = {s["id"]: s for s in subjects_rows}
 
     valid_weights = {
@@ -171,8 +183,9 @@ async def generate_quiz_pack(
             f"""
             SELECT * FROM questions
             WHERE exam_pack IN ({pin_ph}) AND enabled = 1
+              AND (family_id IS NULL OR family_id = ?)
             """,
-            tuple(pinned_packs),
+            (*pinned_packs, fam_id),
         )
         for row in prioritize_rows(pinned_rows):
             if len(picked) >= total:
@@ -196,8 +209,9 @@ async def generate_quiz_pack(
             f"""
             SELECT * FROM questions
             WHERE subject_id = ? AND grade_group IN ({placeholders}) AND enabled = 1
+              AND (family_id IS NULL OR family_id = ?)
             """,
-            (sid, *quiz_grades),
+            (sid, *quiz_grades, fam_id),
         )
         db_exact = prioritize_rows(db_exact)
 
@@ -206,8 +220,9 @@ async def generate_quiz_pack(
             f"""
             SELECT * FROM questions
             WHERE subject_id = ? AND grade_group NOT IN ({placeholders}) AND enabled = 1
+              AND (family_id IS NULL OR family_id = ?)
             """,
-            (sid, *quiz_grades),
+            (sid, *quiz_grades, fam_id),
         )
         db_other = prioritize_rows(db_other)
         # Stable sort after the shuffle: nearest grade first, questions the TV asked to skip last.
@@ -375,12 +390,21 @@ async def record_quiz_completion(
     earn_bonus: bool = False,
     base_goal: int | None = None,
     submission_id: str | None = None,
+    *,
+    family_id: str | None = None,
 ) -> dict[str, Any]:
-    profile = await db.fetch_one(
-        "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (child_id,)
-    )
+    if family_id:
+        profile = await db.fetch_one(
+            "SELECT * FROM child_profiles WHERE id = ? AND family_id = ? AND archived = 0",
+            (child_id, family_id),
+        )
+    else:
+        profile = await db.fetch_one(
+            "SELECT * FROM child_profiles WHERE id = ? AND archived = 0", (child_id,)
+        )
     if not profile:
         raise ValueError(f"Không tìm thấy hồ sơ bé: {child_id}")
+    fam_id = str(profile.get("family_id") or family_id or "fam_owner")
 
     tz_name = db.settings.timezone
     now_dt = now_local(tz_name)
@@ -466,10 +490,10 @@ async def record_quiz_completion(
         )
         await db.conn.execute(
             """
-            INSERT INTO star_transactions (id, child_id, delta, balance_after, source, reason, ref_id, created_at)
-            VALUES (?, ?, ?, ?, 'quiz', ?, '', ?)
+            INSERT INTO star_transactions (id, family_id, child_id, delta, balance_after, source, reason, ref_id, created_at)
+            VALUES (?, ?, ?, ?, ?, 'quiz', ?, '', ?)
             """,
-            (f"stx_{uuid.uuid4().hex[:12]}", child_id, stars_earned, new_stars, reason, ts),
+            (f"stx_{uuid.uuid4().hex[:12]}", fam_id, child_id, stars_earned, new_stars, reason, ts),
         )
 
     usage = await get_or_create_daily_usage(db, child_id, today)
